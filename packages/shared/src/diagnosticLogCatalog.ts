@@ -2321,7 +2321,7 @@ export const diagnosticModules: readonly string[] = [
   "packages/ui/src/lib/providerBusinessError.ts",
   "packages/ui/src/lib/quickPickConversationNavigation.ts",
   "packages/ui/src/lib/registryProviderView.ts",
-  "packages/ui/src/lib/remarkParenMath.ts",
+  "packages/ui/src/lib/remarkTexDelimiters.ts",
   "packages/ui/src/lib/remoteAgentServiceGeneration.ts",
   "packages/ui/src/lib/remoteConnectionDialogState.ts",
   "packages/ui/src/lib/remoteConnectionDockerOptions.ts",
