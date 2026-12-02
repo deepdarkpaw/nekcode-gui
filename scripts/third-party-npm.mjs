@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, readdir, realpath } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, posix, relative } from "node:path";
 import { promisify } from "node:util";
 import { resolveSpawnRuntimeOptions } from "./spawn-command.mjs";
 
@@ -245,6 +245,31 @@ export function assertNoticeOverrideVersions(overrides, currentPackages, lockedP
   }
 }
 
+/** Bind a publisher's later notice to the exact published implementations, not a nearby version label. */
+export function assertPublishedSourceBlobs(key, base, map, expected) {
+  const fail = () => {
+    throw new Error(`Published source map differs from reviewed Git blobs: ${key}`);
+  };
+  if (
+    !Array.isArray(map.sources) ||
+    !Array.isArray(map.sourcesContent) ||
+    map.sourceRoot ||
+    map.sources.length !== map.sourcesContent.length ||
+    map.sources.length !== Object.keys(expected).length ||
+    !map.sources.length
+  )
+    fail();
+  const seen = new Set();
+  for (const [index, source] of map.sources.entries()) {
+    if (typeof source !== "string" || typeof map.sourcesContent[index] !== "string") fail();
+    const path = posix.join(base, source);
+    const bytes = Buffer.from(map.sourcesContent[index]);
+    const oid = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+    if (!Object.hasOwn(expected, path) || seen.has(path) || oid !== expected[path]) fail();
+    seen.add(path);
+  }
+}
+
 export async function collectNpmNotices(root, overrides) {
   root = await realpath(root);
   const { required, projects } = await readWorkspaceProductionGraph(root);
@@ -261,6 +286,15 @@ export async function collectNpmNotices(root, overrides) {
     const { pkg, directory } = installedPackage;
     const notices = await readPackageNotices(directory);
     const override = overrides.find((record) => record.package === key);
+    const evidence = override?.reviewEvidence;
+    if (evidence?.publishedSourceBlobs) {
+      const map = JSON.parse(await readFile(join(directory, evidence.sourceMap), "utf8"));
+      const sourceBase = posix.join(
+        pkg.repository?.directory ?? "",
+        posix.dirname(evidence.sourceMap),
+      );
+      assertPublishedSourceBlobs(key, sourceBase, map, evidence.publishedSourceBlobs);
+    }
     if (override?.file) {
       const bytes = await readFile(join(root, override.file));
       if (hashBytes(bytes) !== override.sha256) throw new Error(`Changed upstream notice: ${key}`);

@@ -4,7 +4,28 @@
     "parentPackage": "@napi-rs/canvas@0.1.100",
     "revision": "fe2718df5f53a681087be6f0539045ca1b4b8c09",
     "source": "https://github.com/Brooooooklyn/canvas/tree/db337893b9b53483050ca7b24c6d306e4da06741/skia",
-    "reviewRequired": "Skia core notice retained. Per-platform linked third-party libraries and their exact build provenance still require a complete audit.",
+    "reviewRequired": "The eight installed native modules match publisher release digests. The historical release has no per-binary SBOM or verified link inventory; source pins and the later SBOM generator do not establish all libraries linked into those binaries.",
+    "releaseAudit": {
+      "checkedOn": "2026-12-02",
+      "publishedBinaries": "https://github.com/Brooooooklyn/canvas/releases/tag/v0.1.100",
+      "moduleBuild": "https://github.com/Brooooooklyn/canvas/actions/runs/24946011177",
+      "staticArchiveRelease": "https://github.com/Brooooooklyn/canvas/releases/tag/skia-fe2718df",
+      "archiveSelection": "https://github.com/Brooooooklyn/canvas/blob/db337893b9b53483050ca7b24c6d306e4da06741/scripts/utils.mjs",
+      "archiveBuildRun": "https://github.com/Brooooooklyn/canvas/actions/runs/24434836912/attempts/1",
+      "archiveBuildCommit": "594334986001969e003d548988e7be89a57f9218",
+      "observedModuleSha256": {
+        "skia.darwin-arm64.node": "a9c429727b4a133e34e60c5ffa7f701541ffe941afa9574abe6273a1648c342d",
+        "skia.darwin-x64.node": "acf5855324808f5ab6461b91b09b193b29a2516004035d7139a17eab211dc743",
+        "skia.linux-arm64-gnu.node": "03e173f76f574969cc8cc945bfbb9ddb050a961350564467136045465827628f",
+        "skia.linux-arm64-musl.node": "e76d9425c6cd74ae27bb639fa3950cb1c0a5a03ab337f0074f3f8de448f4f99d",
+        "skia.linux-x64-gnu.node": "059a0873c1114a8a59195f6c4bc76eab9c4e928251003cd501b59bc8aaaf3fa0",
+        "skia.linux-x64-musl.node": "0396e3f0d1cec95684ace216b2fe397532901ed628ab5572f511a1786cbe361c",
+        "skia.win32-arm64-msvc.node": "7a5d6d46e3e8be87c998dc7dfd4a840ef42eee16872a0504a877bff8584e5e46",
+        "skia.win32-x64-msvc.node": "0f76fb0648fbff832856f6ce202059fc3fa38be7ad925300e96935906ea11132"
+      },
+      "limitations": "The release workflow downloads platform-specific static archives under a submodule-derived tag. Archive upload times coincide with the cited build jobs, but the original job logs have expired. No Cargo.lock was found at the module release commit. Later attested SBOMs do not prove the contents of 0.1.100. Desktop packaging excludes optional @napi-rs/canvas packages; this conservative source inventory is broader than a desktop installer.",
+      "upstreamSbomChange": "https://github.com/Brooooooklyn/canvas/pull/1351"
+    },
     "notices": [
       {
         "source": "https://raw.githubusercontent.com/google/skia/fe2718df5f53a681087be6f0539045ca1b4b8c09/LICENSE",

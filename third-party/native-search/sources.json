@@ -3157,7 +3157,15 @@
     {
       "id": "rust-standard-library",
       "version": "6a6eaca656978778f7c1c750ee0c3db87f8bffb2",
-      "url": "https://github.com/rust-lang/rust/tree/6a6eaca656978778f7c1c750ee0c3db87f8bffb2",
+      "url": "https://github.com/microsoft/ripgrep-prebuilt/blob/7ea8b7eb6c0de96fe4275bba5e88cb49297af42e/build/windows.yml",
+      "provenance": {
+        "producerRelease": "https://github.com/microsoft/ripgrep-prebuilt/releases/tag/v14.1.1-1",
+        "toolchain": "ms-1.88",
+        "targets": ["win32-arm64", "win32-x64"],
+        "binaryMember": "rg.exe",
+        "observation": "The GitHub release SHA-256 matches the pinned input archive for each Windows target. In both rg.exe files the rustc source path for library/alloc/src/collections/btree/node.rs contains this exact revision. The release pipeline selects ms-1.88 from Microsoft's RustTools feed, not the upstream stable compiler.",
+        "remaining": "The exact revision did not resolve in rust-lang/rust, and the toolchain feed requires authentication. Obtain the original notices for this build from the producer; upstream Rust 1.88 is not a substitute."
+      },
       "notices": []
     },
     {
