@@ -34,6 +34,8 @@ vi.mock("@/prompt-editor/ChatPromptEditor.js", async () => {
       const [text, setText] = useState("");
       const ref = useRef(text);
       ref.current = text;
+      const change = useRef(props.onChange);
+      change.current = props.onChange;
       useLayoutEffect(() => {
         if (!props.inputApiRef) return;
         props.inputApiRef.current = {
@@ -42,7 +44,10 @@ vi.mock("@/prompt-editor/ChatPromptEditor.js", async () => {
           getEditorStateJson: () => undefined,
           focus: () => {},
           focusAtEnd: () => {},
-          clear: () => setText(""),
+          clear: () => {
+            setText("");
+            if (ref.current) queueMicrotask(() => change.current?.(""));
+          },
         } as unknown as NonNullable<typeof props.inputApiRef.current>;
       }, [props.inputApiRef]);
       return (
@@ -275,6 +280,73 @@ it("does not bring a sent image back from the autosaved draft after the send suc
   expect(owner.draft?.attachments).toBeUndefined();
   expect(pastedChips()).toBe(0);
 });
+
+it.each([false, true])(
+  "shows the direct input before host admission and rolls back only an untouched draft (edited=%s)",
+  async (edited) => {
+    const gate = Promise.withResolvers<ConversationComposerSendResult>();
+    const send = vi.fn(() => gate.promise);
+    renderWithDraftOwner("/slow-host", send);
+    await waitFor(() => expect(pastedChips()).toBe(1));
+    const submit = screen.getByRole("button", { name: "Invoke editor submit" });
+    fireEvent.click(submit);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    const feedback = screen.getByText("Sending…").closest('[role="status"]');
+    expect(feedback?.textContent).toContain("describe it");
+    expect(editorValue()).toBe("");
+    if (edited) fireEvent.change(screen.getByRole("textbox"), { target: { value: "next draft" } });
+    fireEvent.click(submit);
+    await act(async () => gate.reject(new Error("admission refused")));
+    expect(screen.queryByText("Sending…")).toBeNull();
+    expect(editorValue()).toBe(edited ? "next draft" : "describe it");
+    expect(pastedChips()).toBe(1);
+    expect(send).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each([false, true])(
+  "hands the local receipt to the live conversation without a gap (input frame first=%s)",
+  async (frameFirst) => {
+    const gate = Promise.withResolvers<ConversationComposerSendResult>();
+    const props = {
+      snapshot,
+      sessionId: "child",
+      workspacePath: "/receipt",
+      composerDraft: { text: "repeat", updatedAt: 1 },
+      updateComposerContent: vi.fn(),
+      replaceComposerDraft: vi.fn(),
+      onSendText: vi.fn(() => gate.promise),
+      onStop: vi.fn(),
+      onSelectModel: vi.fn(),
+      onSelectThought: vi.fn(),
+      onSwitchMode: vi.fn(),
+      attachmentPut: vi.fn(),
+      autoFocusEnabled: false,
+    };
+    const view = render(<ConversationComposer {...props} inputActivityRevision={10} />, {
+      wrapper,
+    });
+    await waitFor(() => expect(editorValue()).toBe("repeat"));
+    fireEvent.click(screen.getByRole("button", { name: "Invoke editor submit" }));
+    await waitFor(() => expect(props.onSendText).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("Sending…").closest('[role="status"]')?.textContent).toContain(
+      "repeat",
+    );
+    const publish = () =>
+      view.rerender(<ConversationComposer {...props} inputActivityRevision={11} />);
+    if (frameFirst) publish();
+    await act(async () => gate.resolve("started"));
+    if (!frameFirst) {
+      expect(
+        screen.getByText("Submitted. Syncing task history…").closest('[role="status"]')
+          ?.textContent,
+      ).toContain("repeat");
+      publish();
+    }
+    expect(screen.queryByText("Sending…")).toBeNull();
+    expect(screen.queryByText("Submitted. Syncing task history…")).toBeNull();
+  },
+);
 
 it("drops a removed image from the autosaved draft", async () => {
   const owner = renderWithDraftOwner(

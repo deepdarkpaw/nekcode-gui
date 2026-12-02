@@ -249,6 +249,7 @@ export function harness(
     createSessionProcess: (request) => {
       // 新建会话没有 sessionPath；恢复只能恢复这一个磁盘会话。
       if (request.sessionPath !== undefined) assert.equal(request.sessionPath, sessionPath);
+      let mode = "agent";
       const session = createProcess((command) => {
         const overridden = options.historyOverride?.(command);
         if (overridden !== undefined) return overridden;
@@ -311,8 +312,9 @@ export function harness(
         if (command.type === "extension_call") {
           if (command.method === "nek.get_subagent_transcript")
             return { result: { messages: options.subagentMessages ?? [] } };
+          if (command.method === "nek.set_mode") mode = (command.params as { mode: string }).mode;
           return {
-            result: { mode: "agent", todos: [], plans: [], subagents: options.subagents ?? [] },
+            result: { mode, todos: [], plans: [], subagents: options.subagents ?? [] },
           };
         }
         if (command.type === "prompt") return { disposition: "started" };

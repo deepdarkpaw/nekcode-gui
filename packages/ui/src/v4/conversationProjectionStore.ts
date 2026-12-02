@@ -26,7 +26,7 @@ import {
   type TopicFrameDeliveryKind,
 } from "@zcode/shared/zcode-protocol-v4";
 import { logger } from "@/logger.js";
-import { applyConversationLiveDeltas } from "./conversationLiveDeltas.js";
+import { applyConversationLiveDeltas, hasNewProjectedInput } from "./conversationLiveDeltas.js";
 import type { HistoryViewportAnchor } from "./conversationHistoryBoundary.js";
 import {
   ConversationHistoryWindow,
@@ -120,6 +120,8 @@ export interface OptimisticCommand {
   commandId: string;
   type: string;
   issuedAt: number;
+  inputActivityAtDispatch?: number;
+  subscriptionAtDispatch?: string | null;
 }
 
 export interface ConversationStoreState {
@@ -132,6 +134,8 @@ export interface ConversationStoreState {
   /** Renderer 首帧 timing；与 snapshot 一起通知，避免 UI 读取到半更新的诊断状态。 */
   rendererTiming?: SessionOpenRendererTiming;
   optimisticCommands: readonly OptimisticCommand[];
+  /** Advances only on published input activity, never on local history pagination or a command ACK. */
+  inputActivityRevision: number;
   /** loadOlder 在途标记（防止重复点击/重入）。 */
   loadingOlder: boolean;
   historyError: string | null;
@@ -173,6 +177,7 @@ const INITIAL_STATE: ConversationStoreState = {
   lastError: null,
   rendererTiming: undefined,
   optimisticCommands: [],
+  inputActivityRevision: 0,
   loadingOlder: false,
   historyError: null,
   historyRequest: null,
@@ -354,6 +359,7 @@ export class ConversationProjectionStore {
   private planQueryPending = false;
   /** accepted input 的 projection confirmation watchdog；不承载命令，也不生成本地事实。 */
   private readonly acceptedInputProjectionTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private nativeInputWatch?: ReturnType<typeof setTimeout>;
   // hydrated/not-enough-queries 终态缓存。过去仅以
   // logEpoch 判定有效，同一 epoch 内追加 real-user query 后仍永久命中。现追加
   // directoryRevision——real-user query 增删会递增该 revision，使终态失效重探测。
@@ -422,6 +428,13 @@ export class ConversationProjectionStore {
   }
 
   private setState(patch: Partial<ConversationStoreState>): void {
+    if (
+      this.nativeInputWatch !== undefined &&
+      (patch.status !== undefined || patch.inputActivityRevision !== undefined)
+    ) {
+      clearTimeout(this.nativeInputWatch);
+      this.nativeInputWatch = undefined;
+    }
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
   }
@@ -457,7 +470,11 @@ export class ConversationProjectionStore {
     };
     this.initialSubscribeAckAt = null;
     this.connectInFlight += 1;
-    this.setState({ status: "connecting", rendererTiming: this.sessionOpenRendererTiming });
+    this.setState({
+      status: "connecting",
+      lastError: null,
+      rendererTiming: this.sessionOpenRendererTiming,
+    });
     try {
       const result = await this.transport.subscribe({
         topic: this.topic,
@@ -477,12 +494,7 @@ export class ConversationProjectionStore {
         void this.transport.unsubscribe(result.ack.subscriptionId);
         return;
       }
-      // 线上 fault.subscription.notOwned 卡死的根因：connect() 只在发起时
-      // discardRecovery，subscribe ACK 的 await 窗口内旧订阅仍可能创建 same-sub recovery；
-      // 而 host scope 在新 ACK remember() 时已按 ownershipKey 静默驱逐旧订阅，该 recovery
-      // 的在途 resync 注定被 notOwned 拒绝。换代成功即丢弃旧 recovery——新订阅的 initial
-      // 会原子替换整个投影，旧恢复流已无意义；否则其迟到失败会把 live 的新订阅打成 error。
-      this.discardRecovery();
+      // The replacement owns recovery from here; activation below releases only its staged frames.
       this.runtimeRecycleRetryAttempt = 0;
       this.initialSubscribeAckAt = monotonicNow();
       this.setState({
@@ -601,7 +613,7 @@ export class ConversationProjectionStore {
     this.generation += 1;
     this.invalidateHistory();
     // 旧 subscriptionId 属于已死 runtime，不得再 unsubscribe（host 侧 owner 已失效）。
-    this.setState({ status: "connecting", subscriptionId: null });
+    this.setState({ status: "connecting", subscriptionId: null, lastError: null });
     // 不能只 dormant 等 available：agent 懒启动，dispose 后无人拉起时该信号永不到达，
     // 面板会永久转圈。退避重连自身会拉起 runtime；available 先到则复位计数并即时重连。
     if (this.scheduleRuntimeRecycleReconnect(this.generation)) return;
@@ -674,7 +686,9 @@ export class ConversationProjectionStore {
     frame: ConversationTopicFrame,
     delivery?: { deliveryKind: TopicFrameDeliveryKind },
   ): void {
-    if (this.closed) return;
+    // connect() has already captured the resume base. A late old frame must neither change
+    // that base nor fail recovery while the replacement subscribe is waiting for its ACK.
+    if (this.closed || this.state.status === "connecting") return;
     // 代际防护：旧订阅的迟到帧直接丢弃。
     if (frame.subscriptionId !== this.state.subscriptionId) return;
     const awaitingInitial =
@@ -738,6 +752,9 @@ export class ConversationProjectionStore {
       const boundedSnapshot = this.historyWindow.reset(frame.payload.snapshot);
       this.setState({
         snapshot: boundedSnapshot,
+        ...(hasNewProjectedInput(this.state.snapshot, boundedSnapshot) && {
+          inputActivityRevision: this.state.inputActivityRevision + 1,
+        }),
         planDirectoryRevision: this.state.planDirectoryRevision + 1,
         // snapshot 整体替换后 real-user query 集合可能已变，终态缓存必须失效。
         turnNavigatorDirectoryRevision: this.state.turnNavigatorDirectoryRevision + 1,
@@ -848,6 +865,9 @@ export class ConversationProjectionStore {
     );
     this.setState({
       snapshot: next,
+      ...(hasNewProjectedInput(current, next, frame.payload.deltas) && {
+        inputActivityRevision: this.state.inputActivityRevision + 1,
+      }),
       historyError: this.boundaryHistoryError(),
       // row.removed 已给出权威裁剪边界，可以同步删掉缓存目录中的旧分支计划；
       // 完整 query 继续负责补回 wire tail 之外、但仍属于当前分支的早期计划。
@@ -925,7 +945,7 @@ export class ConversationProjectionStore {
     recoveryEvent = false,
     options: { contentFault?: boolean; historyAction?: PromiseWithResolvers<void> } = {},
   ): void {
-    if (this.closed) return;
+    if (this.closed || this.state.status === "connecting") return;
     const subscriptionId = this.state.subscriptionId;
     if (!subscriptionId) {
       void this.connect({ forceSnapshot: true });
@@ -1100,7 +1120,7 @@ export class ConversationProjectionStore {
     this.discardRecovery();
     this.awaitingInitial = null;
     this.subscriptionHasAppliedBase = false;
-    this.setState({ status: "connecting", subscriptionId: null });
+    this.setState({ status: "connecting", subscriptionId: null, lastError: null });
     // proxy handoff 不等于 CLI runtime 重启；强制 snapshot 会把用户已加载的
     // older rows 替换回 tail window。handoff 保留一致 projection 水位，由服务端按
     // logEpoch/seq 裁决 resume 或 snapshot；真实 runtime restart 仍保持 full subscribe。
@@ -1583,7 +1603,16 @@ export class ConversationProjectionStore {
   markCommandPending(command: OptimisticCommand): void {
     if (this.closed) return;
     this.setState({
-      optimisticCommands: [...this.state.optimisticCommands, command],
+      optimisticCommands: [
+        ...this.state.optimisticCommands,
+        command.type === "sendText"
+          ? {
+              ...command,
+              inputActivityAtDispatch: this.state.inputActivityRevision,
+              subscriptionAtDispatch: this.state.subscriptionId,
+            }
+          : command,
+      ],
     });
   }
 
@@ -1595,10 +1624,28 @@ export class ConversationProjectionStore {
    * 这里不伪造消息，只在有限窗口后复用既有 same-sub recovery；权威 projection 一旦出现
    * queue/user row，watchdog 立即收口。
    */
-  expectAcceptedInputProjection(commandId: string): void {
+  expectAcceptedInputProjection(commandId: string, projection?: "topicActivity" | "none"): void {
     if (this.closed || this.acceptedInputProjectionTimers.has(commandId)) return;
     const command = this.state.optimisticCommands.find((item) => item.commandId === commandId);
     if (!command || !ACCEPTED_INPUT_COMMAND_TYPES.has(command.type)) return;
+    if (projection) {
+      this.settleCommand(commandId);
+      // nek confirms admission by ACK, not by stamping renderer IDs on durable messages.
+      // Share one silence watch per topic; normal input activity on either side of the ACK wins.
+      if (
+        projection === "topicActivity" &&
+        this.nativeInputWatch === undefined &&
+        this.state.status === "live" &&
+        this.state.subscriptionId === command.subscriptionAtDispatch &&
+        this.state.inputActivityRevision === command.inputActivityAtDispatch
+      ) {
+        this.nativeInputWatch = setTimeout(() => {
+          this.nativeInputWatch = undefined;
+          this.requestRecovery();
+        }, ACCEPTED_INPUT_PROJECTION_GRACE_MS);
+      }
+      return;
+    }
     if (hasAcceptedInputProjection(this.state.snapshot, commandId)) {
       this.settleCommand(commandId);
       return;

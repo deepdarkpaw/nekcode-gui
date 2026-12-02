@@ -13,7 +13,7 @@ import type {
   LiveHistoryPreview,
 } from "@zcode/shared/zcode-protocol-v4";
 import { appendConversationRowStream } from "@zcode/shared/zcode-protocol-v4";
-import { streamAppendJsonBytes } from "./nekProjectionBytes.js";
+import { replaceRowByteLedger, streamAppendJsonBytes } from "./nekProjectionBytes.js";
 import { buildControlProjection, buildConversationSnapshot } from "./nekProjectionSnapshot.js";
 
 /**
@@ -364,7 +364,7 @@ export class NekProjectionStore {
     const pending = new Map(this.pendingStream);
     const upserts = new Set(this.needsUpsert);
     const state = this.pendingState;
-    this.replaceRows(rows, byEntity, nextRowId);
+    this.replaceRows(rows, byEntity, nextRowId, previous);
     this.pendingState = state;
     for (const row of rows) {
       const old = previous.get(row.rowId);
@@ -383,18 +383,15 @@ export class NekProjectionStore {
     rows: readonly ConversationRow[],
     byEntity: Map<string, number>,
     nextRowId: number,
+    previous?: ReadonlyMap<number, ConversationRow>,
   ): void {
-    if (rows.length > this.maxWindowRows)
-      throw new Error("nek projected row limit exceeded; request fewer complete turns");
-    const sizes = rows.map((row) => Buffer.byteLength(JSON.stringify(row), "utf8"));
-    if (sizes.reduce((total, size) => total + size, 0) > this.maxWindowBytes)
-      throw new Error("nek rendered history exceeds 16 MB; request fewer complete turns");
-    this.rowBytes.clear();
-    this.renderedBytes = 0;
-    rows.forEach((row, index) => {
-      this.rowBytes.set(row.rowId, sizes[index]!);
-      this.renderedBytes += sizes[index]!;
-    });
+    this.renderedBytes = replaceRowByteLedger(
+      rows,
+      this.maxWindowRows,
+      this.maxWindowBytes,
+      this.rowBytes,
+      previous,
+    );
     this.rows.length = 0;
     this.rows.push(...rows);
     this.byEntity.clear();

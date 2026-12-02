@@ -179,6 +179,7 @@ import type { ComposerSubmissionConfig } from "@/v4/composer/composerSubmissionC
 import { resolveAttachableShareContext } from "@/lib/conversationShareContext.js";
 
 const MODEL_SELECTION_LOADING_STATE: ModelSelectionState = { status: "loading" };
+const SEND_PREVIEW_CHARS = 512;
 
 export interface ConversationComposerSendOptions {
   /** 点击发送时复制的配置；null 表示未完成选择，Host 不得从 Session 补齐。 */
@@ -197,7 +198,19 @@ export interface ConversationComposerSendOptions {
   sharedContextRefs?: Array<{ kind: "shared_context_import"; context_id: string }>;
 }
 
-export type ConversationComposerSendResult = "sent" | "blocked" | "confirmationRequired";
+export type ConversationComposerSendResult =
+  | "started"
+  | "sent"
+  | "blocked"
+  | "confirmationRequired";
+
+interface SendingInput {
+  scopeKey: string;
+  preview?: string;
+  atInputRevision: number;
+  logEpoch?: string;
+  admitted?: boolean;
+}
 function getComposerAttachmentTypeLabel(filename: string, mimeType: string): string {
   const leaf = filename.split(/[\\/]/u).at(-1) ?? filename;
   const dotIndex = leaf.lastIndexOf(".");
@@ -331,6 +344,7 @@ function arePromptHistoryEntriesEqual(left: readonly string[], right: readonly s
 
 interface ConversationComposerProps {
   snapshot: ConversationSnapshot | null;
+  inputActivityRevision?: number;
   /** 草稿 scope（sessionId；draft 态 null → "__draft__" scope）。 */
   sessionId?: string | null;
   /** Skill catalog authority；草稿预热完成后为 prewarmSessionId，不改变 task/draft 身份。 */
@@ -454,6 +468,7 @@ function formatAttachmentLineCount(attachment: ChatComposerAttachment, locale: s
 
 function ConversationComposerImpl({
   snapshot,
+  inputActivityRevision = 0,
   sessionId = null,
   skillCatalogSessionId = sessionId,
   draftMode = false,
@@ -511,7 +526,15 @@ function ConversationComposerImpl({
   const workspaceKey = workspaceIdentity?.trim() || workspacePath;
   const configPickerScopeKey = `${workspaceKey}\0${draftScopeId}`;
   const [text, setText] = useState("");
-  const [pending, setPending] = useState(false);
+  const [sending, setSending] = useState<SendingInput | null>(null);
+  const pending = sending !== null && !sending.admitted;
+  const displayPreview =
+    sending?.preview !== undefined &&
+    sending.scopeKey === configPickerScopeKey &&
+    sending.logEpoch === snapshot?.logEpoch &&
+    sending.atInputRevision === inputActivityRevision &&
+    !snapshot?.control.lastError;
+  if (sending?.admitted && !displayPreview) setSending(null);
   const [configPickerState, setConfigPickerState] = useState<{
     scopeKey: string;
     activePicker: V4ComposerConfigPicker | null;
@@ -1177,7 +1200,31 @@ function ConversationComposerImpl({
       }
 
       pendingRef.current = true;
-      setPending(true);
+      const submittedScope = pasteScopeKeyRef.current;
+      const current = snapshotRef.current;
+      // This is feedback on the click, not a transcript row or a claim that nek accepted it.
+      const directInput = Boolean(
+        sessionId &&
+        current?.inputRouting.mode === "startNow" &&
+        !current.control.canStop &&
+        !trimmed.startsWith("/") &&
+        !heldQueueDisposition,
+      );
+      const preview = trimmed || attachmentsApi.attachments[0]?.filename || "";
+      let keepReceipt = false;
+      setSending({
+        scopeKey: submittedScope,
+        logEpoch: current?.logEpoch,
+        atInputRevision: inputActivityRevision,
+        ...(directInput
+          ? {
+              preview:
+                preview.length > SEND_PREVIEW_CHARS
+                  ? `${preview.slice(0, SEND_PREVIEW_CHARS)}…`
+                  : preview,
+            }
+          : {}),
+      });
       // 本地耗时诊断复用队列确认前的观测，不创建或发送遥测事件。
       const localTtft =
         existingLocalTtft ??
@@ -1216,7 +1263,11 @@ function ConversationComposerImpl({
         }
         suppressDraftPersistRef.current = false;
         draftSubmissionClaimed = false;
-        if (editorClearedOptimistically && contentRevisionRef.current === cleanupRevision) {
+        if (
+          editorClearedOptimistically &&
+          pasteScopeKeyRef.current === submittedScope &&
+          contentRevisionRef.current === cleanupRevision
+        ) {
           if (submittedDraft.editorStateJson) {
             inputApiRef.current?.setEditorStateJson(submittedDraft.editorStateJson);
           } else {
@@ -1246,7 +1297,7 @@ function ConversationComposerImpl({
       try {
         // 二次门禁：只消费预传完成的 ref，不在点击发送时回落上传。
         const readyAttachmentRefs = await attachmentsApi.prepareForSend();
-        if (readyAttachmentRefs === null) {
+        if (readyAttachmentRefs === null || pasteScopeKeyRef.current !== submittedScope) {
           if (localTtft) getLocalTtftObserver()?.exclude(localTtft, "rejected");
 
           return;
@@ -1281,12 +1332,10 @@ function ConversationComposerImpl({
           }
         }
         claimSubmittedDraft();
-        if (requestedDelivery === "startNow") {
-          // 原子抢占需要等旧 turn 退出并提交新 TurnStarted ACK；
-          // 若编辑器也等整条链路才清空，用户会误以为快捷键未生效。
-          // 先清空可见正文；命令拒绝时用冻结 editor state 原样恢复。
-          inputApiRef.current?.clear();
+        if (directInput || requestedDelivery === "startNow") {
+          // 先记录本地清空，再通知编辑器。Lexical 可能稍后才回报同一次 change。
           updateText("");
+          inputApiRef.current?.clear();
           cleanupRevision = contentRevisionRef.current;
           editorClearedOptimistically = true;
         }
@@ -1334,11 +1383,15 @@ function ConversationComposerImpl({
 
           return;
         }
+        keepReceipt = directInput && sendResult === "started";
         setHeldQueueConfirmation(null);
         // 暂存内容只有在发送成功后才移交给 task；失败仍保留为可重试草稿。
         await attachmentsApi.adoptSentAttachments(submittedAttachmentIds);
         // Bug 原因：发送等待期间产生的新正文属于下一次 Submission，旧 ACK 不能清除。
-        if (contentRevisionRef.current === cleanupRevision) {
+        if (
+          pasteScopeKeyRef.current === submittedScope &&
+          contentRevisionRef.current === cleanupRevision
+        ) {
           inputApiRef.current?.clear();
           updateText("");
           // 正文已交出去，本次折叠的原文不再需要留在内存里。
@@ -1364,10 +1417,13 @@ function ConversationComposerImpl({
         // ACK 侧失败已由 SessionPane 落定；能走到这里的是 composer 自身链路异常。
       } finally {
         pendingRef.current = false;
-        setPending(false);
+        setSending((previous) =>
+          keepReceipt && previous ? { ...previous, admitted: true } : null,
+        );
       }
     },
     [
+      inputActivityRevision,
       attachmentsApi,
       conversationSelectionReferences,
       draftConfig,
@@ -1395,6 +1451,9 @@ function ConversationComposerImpl({
   // Lexical onChange（首字符也稳定回传，见 LexicalChatInput.TextContentPlugin）。
   const handleEditorChange = useCallback(
     (value: string) => {
+      // Do not treat our own clear notification as a new edit: rejection must still restore
+      // the frozen editor state, including the original text behind a folded paste marker.
+      if (pendingRef.current && value === "" && textRef.current === "") return;
       updateText(value);
       // 标记行被删掉的粘贴块立即释放，不留下看不见的内存块。
       const remaining = pruneLargePasteBlocks(value, pasteBlocksRef.current);
@@ -2076,6 +2135,23 @@ function ConversationComposerImpl({
         className="hidden"
         onChange={attachmentsApi.handleAttachmentInputChange}
       />
+      {displayPreview && !awaitingCompactionSend ? (
+        <div
+          role="status"
+          className="mb-2 ml-auto w-fit max-w-full rounded-xl bg-surface px-3 py-2"
+        >
+          <span className="text-ui-sm text-foreground-subtle">
+            {intl.formatMessage({
+              id: sending.admitted ? "chat.composer.syncingInput" : "chat.composer.sendingInput",
+            })}
+          </span>
+          {sending.preview && (
+            <p className="line-clamp-3 whitespace-pre-wrap break-words text-ui-base">
+              {sending.preview}
+            </p>
+          )}
+        </div>
+      ) : null}
       {visibleError ? (
         // 仅展示附件错误会漏掉会话级 lastError，任务失败后也应在输入框上方显示原因。
         // 这里复用旧 ChatErrorBanner 壳，只接收 SessionPane 已归一化后的当前错误。

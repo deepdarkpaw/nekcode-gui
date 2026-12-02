@@ -232,18 +232,14 @@ export class NekHistoryStreamProjection {
     for (const old of oldRows) {
       const entity = old.entityId ? (aliases.get(old.entityId) ?? old.entityId) : undefined;
       const persisted = canonical.get(entity);
-      const turnId = aliases.get(old.turnId) ?? old.turnId;
-      // A target read must not rewind a newer live stream; only matching event identities migrate.
-      const row = persisted
-        ? {
-            ...old,
-            rowId: persisted.rowId,
-            entityId: persisted.entityId,
-            turnId: persisted.turnId,
-          }
-        : turnId !== old.turnId
-          ? { ...old, turnId }
-          : old;
+      const rowId = persisted?.rowId ?? old.rowId;
+      const entityId = persisted?.entityId ?? old.entityId;
+      const turnId = persisted?.turnId ?? aliases.get(old.turnId) ?? old.turnId;
+      // Keep the immutable row (and its byte measurement) unless its identity actually migrates.
+      const row =
+        rowId === old.rowId && entityId === old.entityId && turnId === old.turnId
+          ? old
+          : { ...old, rowId, entityId, turnId };
       replacements.set(old.rowId, row.rowId);
       merged.set(entity ?? row.rowId, row);
     }

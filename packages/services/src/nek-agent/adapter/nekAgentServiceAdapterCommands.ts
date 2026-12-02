@@ -94,6 +94,7 @@ export async function sendConversationCommand(
       return acceptedCommand(envelope, revision, {
         type: "inputAccepted",
         delivery: acceptedDelivery(result.disposition, result.delivery),
+        projection: result.disposition === "handled" ? "none" : "topicActivity",
         inputId: envelope.commandId,
       });
     }
@@ -286,13 +287,13 @@ async function applySelection(
 ): Promise<void> {
   const model = asRecord(payload.modelSelection);
   const thinking = selectionThinking(model, payload);
-  if (model) {
-    await service.setModel({ sessionKey, ...modelSelectionOf(model) });
-  }
-  // set_model 会按模型支持等级夹取旧值，必须在它之后应用本次输入框的明确选择。
-  if (thinking !== undefined) await service.setThinkingLevel({ sessionKey, level: thinking });
   const requestedMode = submissionMode(payload);
-  if (requestedMode !== undefined) await service.setMode({ sessionKey, mode: requestedMode });
+  if (model || thinking || requestedMode)
+    await service.applyInputSelection(sessionKey, {
+      model: model ? modelSelectionOf(model) : undefined,
+      thinking,
+      mode: requestedMode,
+    });
 }
 
 async function setModeFromPayload(

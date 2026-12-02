@@ -34,7 +34,7 @@ export interface NekModelRuntimeHandle {
 export interface NekModelRuntimeLease {
   run<T>(
     kind: "selection" | "input",
-    command: () => Promise<T>,
+    command: (requiresModelRebind: boolean) => Promise<T>,
     context?: NekModelReadContext,
   ): Promise<T>;
   reload(context?: NekModelReadContext): Promise<NekReloadResult>;

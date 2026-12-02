@@ -141,7 +141,10 @@ export class NekModelRuntimeOwner {
           assertLive();
           // No await between the final identity check and the actual RPC submission.
           assertModelRead(context);
-          const value = await waitForModelRead(command(), context);
+          const value = await waitForModelRead(
+            command(kind === "selection" && needsRebind),
+            context,
+          );
           assertLive();
           assertModelRead(context);
           if (!result.deferred && (kind === "input" || value != null)) needsRebind = false;

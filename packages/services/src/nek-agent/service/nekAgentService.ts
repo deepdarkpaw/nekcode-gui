@@ -9,6 +9,7 @@ import { NekPlanSessionBase } from "./nekPlanSession.js";
 import { deleteUnusedCreatedSessions } from "./nekUnusedSessionCleanup.js";
 import { NekPendingInputCancelledError } from "./nekPendingInputQueue.js";
 import { bumpStateEpoch } from "./nekSessionSnapshotLoader.js";
+import { applyNekInputSelection, type NekInputSelection } from "./nekSessionModelRuntime.js";
 import { findNekUserImage, parseNekUserImageRef } from "../projection/nekUserImages.js";
 import { resolveNekSessionAttachment } from "./nekSessionAttachments.js";
 /** 用户图片缓存上限（base64 字符数，约 24 MB 原始字节）。 */
@@ -168,6 +169,13 @@ export class NekAgentService extends NekPlanSessionBase implements Methods {
       throw error;
     }
   };
+  async applyInputSelection(sessionKey: string, selection: NekInputSelection): Promise<void> {
+    await this.withSession(sessionKey, async () => {
+      const cwd = this.requireRecord(sessionKey).cwd;
+      if (await applyNekInputSelection(this.commandContext().writableTarget(sessionKey), selection))
+        this.emit({ type: "catalog_changed", topic: "config", cwd });
+    });
+  }
   readonly setModel: Methods["setModel"] = this.forInput(commands.setModel, "config");
   readonly cycleModel: Methods["cycleModel"] = this.forKey(commands.cycleModel, "config");
   readonly setThinkingLevel: Methods["setThinkingLevel"] = this.forInput(

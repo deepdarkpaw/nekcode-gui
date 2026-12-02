@@ -2162,6 +2162,8 @@ const zhCN: Record<string, string> = {
   "chat.composer.draftRuntimeRebuilding": "正在重新准备任务，请稍候",
   "chat.composer.sendAfterCompaction": "压缩完成后发送",
   "chat.composer.compactionSendPending": "正在等待压缩完成，完成后自动发送",
+  "chat.composer.sendingInput": "正在发送…",
+  "chat.composer.syncingInput": "已提交，正在同步记录…",
   "chat.composer.deferredSendCancelled": "压缩没有完成，消息没有发送；草稿已保留，可重试",
   "chat.attachments.upload.remoteMaterializationRequired":
     "远端附件未完成物化，已阻止发送本地路径。",

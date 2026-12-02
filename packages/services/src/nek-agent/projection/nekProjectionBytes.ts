@@ -1,5 +1,27 @@
 import type { ConversationRow, StreamablePath } from "@zcode/shared/zcode-protocol-v4";
 
+/** Reuse exact byte measurements only for retained, immutable rows; validate before installing the window. */
+export function replaceRowByteLedger(
+  rows: readonly ConversationRow[],
+  maxRows: number,
+  maxBytes: number,
+  ledger: Map<number, number>,
+  previous?: ReadonlyMap<number, ConversationRow>,
+): number {
+  if (rows.length > maxRows)
+    throw new Error("nek projected row limit exceeded; request fewer complete turns");
+  const sizes = rows.map((row) => {
+    const measured = previous?.get(row.rowId) === row ? ledger.get(row.rowId) : undefined;
+    return measured ?? Buffer.byteLength(JSON.stringify(row), "utf8");
+  });
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  if (total > maxBytes)
+    throw new Error("nek rendered history exceeds 16 MB; request fewer complete turns");
+  ledger.clear();
+  rows.forEach((row, index) => ledger.set(row.rowId, sizes[index]!));
+  return total;
+}
+
 /** Exact encoded-row growth without serializing the already-rendered stream prefix on each token. */
 export function streamAppendJsonBytes(
   row: ConversationRow,

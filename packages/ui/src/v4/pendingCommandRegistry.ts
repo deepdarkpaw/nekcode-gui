@@ -172,6 +172,11 @@ class PendingCommandRegistry {
     }
     entry = this.remapCreatedSession(entry, ack);
     if (ack.status === "accepted" || ack.status === "duplicate") {
+      if (ack.result?.type === "inputAccepted" && ack.result.projection) {
+        // Native admission is definitive; its transcript cannot reconcile a renderer command ID.
+        this.settle(entry.sessionId, entry.commandId);
+        return;
+      }
       this.clearRecovery(entry);
       return;
     }

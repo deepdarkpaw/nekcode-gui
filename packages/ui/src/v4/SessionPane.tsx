@@ -197,7 +197,11 @@ import { focusAtEnd } from "@/lib/typeToFocus.js";
 import { useV4Conversation } from "@/v4/V4ConversationContext.js";
 import { useNekSubagentFeed } from "@/nek/feed/useNekSubagentFeed.js";
 import { useNekStatusStore } from "@/nek/status/store.js";
-import { useConversationProjection } from "@/v4/useConversationProjection.js";
+import {
+  currentPaneLease,
+  useConversationProjection,
+  type PaneSessionBinding,
+} from "@/v4/useConversationProjection.js";
 import { usePendingCommandRecovery } from "@/v4/usePendingCommandRecovery.js";
 import { shouldFocusTimelineAfterComposerSend } from "@/v4/promptScrollFocusPolicy.js";
 import {
@@ -501,7 +505,8 @@ export function SessionPane({
   // SessionPane 已位于目标 Workspace 的 ServiceProvider 内，直接订阅该 Host Service；
   // 不再从展示组件二次解析 workspace/remote 路由。
 
-  const [lease, setLease] = useState<SessionLease | null>(null);
+  const [binding, setBinding] = useState<PaneSessionBinding | null>(null);
+  const lease = currentPaneLease(binding, layer, sessionId);
   const state = useConversationProjection(lease);
   const snapshot = state.snapshot;
   const sessionLocked = snapshot?.sessionId === sessionId && !!snapshot.control.readOnly;
@@ -1321,7 +1326,10 @@ export function SessionPane({
       ) {
         // ACK 只代表 CLI admission；若自己的 conversation topic 随后静默，store watchdog
         // 会在宽限期后复用同一 owned subscription 恢复权威 row/queue，不重放 command。
-        lease.store.expectAcceptedInputProjection(envelope.commandId);
+        lease.store.expectAcceptedInputProjection(
+          envelope.commandId,
+          ack.result?.type === "inputAccepted" ? ack.result.projection : undefined,
+        );
       }
 
       // 生产构建 renderer 日志关闭，ack 摘要写入有界调试缓冲供 e2e/现场 probe。
@@ -2024,7 +2032,7 @@ export function SessionPane({
 
   useEffect(() => {
     if (!effectiveSessionId) {
-      setLease(null);
+      setBinding(null);
       return;
     }
     const nextLease = layer.acquire(effectiveSessionId);
@@ -2033,12 +2041,12 @@ export function SessionPane({
     const offOnlineModelTransition = nextLease.store.onOnlineModelTransition((transition) => {
       onlineModelTransitionHandlerRef.current(effectiveSessionId, nextLease.store, transition);
     });
-    setLease(nextLease);
+    setBinding({ layer, paneSessionId: sessionId, lease: nextLease });
     return () => {
       offOnlineModelTransition();
       nextLease.release();
     };
-  }, [layer, effectiveSessionId]);
+  }, [layer, sessionId, effectiveSessionId]);
 
   useEffect(() => {
     if (!sessionId || !lease || snapshot?.sessionId !== sessionId) return;
@@ -2353,6 +2361,7 @@ export function SessionPane({
       if (heldQueueDisposition === "clearQueueAndSend") {
         settleCurrentQueueInputs(sessionId);
       }
+      if (ack.result?.type === "inputAccepted" && ack.result.delivery === "startNow") return "started" as const;
     },
     [
       dispatchCommand,
@@ -2445,7 +2454,7 @@ export function SessionPane({
         if (shouldFocusLatest) {
           focusTimelineToLatest();
         }
-        return "sent";
+        return sendResult === "started" ? "started" : "sent";
       } catch (error) {
         if (isNekPendingInputCancelled(error)) {
           // 压缩中暂存的输入被撤回：命令从未到过 CLI，草稿由 Composer 原路径恢复。
@@ -3540,6 +3549,7 @@ export function SessionPane({
       draftConfig={draftConfig}
       composerDraft={composerDraft}
       replaceComposerDraft={replaceComposerDraft}
+      inputActivityRevision={state.inputActivityRevision}
       submissionReady={composerSubmissionReady && !showLiveHistoryNotice && !modelCycle.pending}
       updateComposerContent={updateComposerContent}
       createSubmissionFromComposer={createSubmissionFromComposer}
@@ -3829,7 +3839,7 @@ export function SessionPane({
           </div>
         ) : null}
 
-        {errored || (connecting && state.lastError) ? (
+        {errored ? (
           <SessionSubscriptionErrorPanel
             key={timelineScrollMemoryKey}
             detail={state.lastError ?? null}
@@ -3889,6 +3899,10 @@ export function SessionPane({
                   <div data-testid={TID_CHAT_EMPTY} className="w-full">
                     <ConversationDraftEmptyState />
                   </div>
+                ) : connecting && !timelineSnapshot ? (
+                  <p role="status" className="text-ui-sm text-foreground-subtle">
+                    {intl.formatMessage({ id: "common.loading" })}
+                  </p>
                 ) : null
               }
               centerEmptyStateWithDock={isDraft}

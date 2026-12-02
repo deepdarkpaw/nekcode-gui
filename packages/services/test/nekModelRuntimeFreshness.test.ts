@@ -76,6 +76,58 @@ test("MR2: external same-ID api/baseUrl changes are content-fenced before watche
   }
 });
 
+test("warm composer inputs skip unchanged settings but rebind a reloaded same-ID model before sending", async () => {
+  const h = runtimeHarness();
+  try {
+    const opened = await h.open();
+    await h.agentService.service.setModel(selection(opened.sessionKey));
+    const session = h.sessions[0]!;
+    const send = (commandId: string) =>
+      h.agentService.sendNekConversationCommandV4({
+        target: { workspacePath: "/project" },
+        envelope: {
+          commandId,
+          clientId: "test",
+          issuedAt: 1,
+          sessionId: opened.sessionId,
+          type: "sendText",
+          payload: {
+            text: "repeat",
+            modelSelection: {
+              providerId: "CPA",
+              modelId: "old",
+              options: { reasoningLevel: "medium" },
+            },
+            planEnabled: false,
+          },
+        },
+      });
+    const before = session.commands.length;
+    await send("one");
+    const unchanged = session.commands.slice(before);
+    assert.ok(unchanged.some((c) => c.type === "prompt"));
+    assert.ok(
+      !unchanged.some(
+        (c) =>
+          c.type === "set_model" ||
+          c.type === "set_thinking_level" ||
+          (c.type === "extension_call" && c.method === "nek.set_mode"),
+      ),
+    );
+    h.executor.setFile(modelsPath, modelsText("old", "http://changed", "openai-responses"));
+    const start = session.commands.length;
+    await send("two");
+    const writes = session.commands
+      .slice(start)
+      .map((c) => c.type)
+      .filter((t) => ["reload", "set_model", "set_thinking_level", "steer"].includes(t));
+    assert.deepEqual(writes, ["reload", "set_model", "set_thinking_level", "steer"]);
+    assert.equal(session.selected()?.baseUrl, "http://changed");
+  } finally {
+    await h.dispose();
+  }
+});
+
 test("MR3: no sessions means no spawning; missing/empty models do not trigger per-input reloads", async () => {
   const h = runtimeHarness();
   try {

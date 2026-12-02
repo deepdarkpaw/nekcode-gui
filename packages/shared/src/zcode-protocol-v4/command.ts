@@ -332,6 +332,9 @@ export const commandResultSchema = z.discriminatedUnion("type", [
     // projection commit，不能把 messageId 作为输入 accepted 的必要条件。
     type: z.literal("inputAccepted"),
     delivery: z.enum(["startNow", "queue", "guide"]),
+    // Native nek rows/queue items don't carry renderer command IDs. Monitor topic liveness,
+    // not an impossible per-command match. A locally handled command has no input row.
+    projection: z.enum(["topicActivity", "none"]).optional(),
     inputId: z.string(),
     messageId: z.string().optional(),
   }),

@@ -5,6 +5,32 @@ import {
   type ConversationSnapshot,
 } from "@zcode/shared/zcode-protocol-v4";
 
+/** A new visible input is activity on this subscription, not proof of a particular command's identity. */
+export function hasNewProjectedInput(
+  previous: ConversationSnapshot | null,
+  next: ConversationSnapshot,
+  deltas?: readonly ConversationDelta[],
+): boolean {
+  if (!previous || previous.logEpoch !== next.logEpoch) return true;
+  if (previous.queue !== next.queue && next.queue.items.length) {
+    const known = new Set(previous.queue.items.map((item) => item.queueItemId));
+    if (next.queue.items.some((item) => !known.has(item.queueItemId))) return true;
+  }
+  const isUser = (row: ConversationRow) => row.kind === "userInput" && row.origin === "realUser";
+  if (
+    deltas &&
+    !deltas.some(
+      (delta) => (delta.op === "row.appended" || delta.op === "row.upserted") && isUser(delta.row),
+    )
+  )
+    return false;
+  const last = next.rows.window.findLast(isUser);
+  return Boolean(
+    last &&
+    !previous.rows.window.some((row) => row.rowId === last.rowId && row.entityId === last.entityId),
+  );
+}
+
 /** Frame-local identity admission, not another accepted body store. */
 function canonicalAppends(
   snapshot: ConversationSnapshot,

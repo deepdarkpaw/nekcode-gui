@@ -264,10 +264,15 @@ test("LS6/LS7: sequence gaps, reset, retired epoch and timed-out chunks require 
   x.decoder.dispose();
 });
 
-async function integration(initial: NekSessionEntry[] = [], wrongTargetView = false) {
+async function integration(
+  initial: NekSessionEntry[] = [],
+  wrongTargetView = false,
+  onSummary?: () => Promise<void>,
+) {
   const entries = [...initial];
   const summary = { ...historySummary, id: sessionId, path: sessionPath };
-  const transport = createProcess((command) => {
+  const transport = createProcess(async (command) => {
+    if (command.type === "read_history_page" && command.view === "summary") await onSummary?.();
     const result = fixtureHistory(entries, command, summary);
     return wrongTargetView && command.type === "read_history_page" && command.view === "target"
       ? { ...(result as NekHistoryPage), view: "entries" }
@@ -374,6 +379,52 @@ test("LS1: writable negotiation precedes bootstrap; replies/UI/auth route withou
     await h.close();
   }
 });
+
+test(
+  "a committed user input reaches subscribers before a slow summary, without re-encoding the long prior answer",
+  { timeout: 5000 },
+  async (t) => {
+    const reading = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const user = { role: "user", timestamp: 1, content: "same question" };
+    const h = await integration(
+      [
+        stored("first", null, user),
+        stored("answer", "first", assistant([{ type: "text", text: "x".repeat(512 * 1024) }])),
+      ],
+      false,
+      () => {
+        reading.resolve();
+        return release.promise;
+      },
+    );
+    try {
+      const previous = h.projector.rows.window.find((row) => row.kind === "assistantText");
+      assert.ok(previous);
+      const stringify = JSON.stringify;
+      let encodedPrevious = 0;
+      t.mock.method(JSON, "stringify", (value: unknown, ...args: unknown[]) => {
+        if (value === previous) encodedPrevious++;
+        return Reflect.apply(stringify, JSON, [value, ...args]);
+      });
+      const append = h.append(stored("second", "answer", user));
+      await reading.promise;
+      assert.deepEqual(
+        h
+          .rendered()
+          .rows.window.filter((row) => row.kind === "userInput")
+          .map((row) => row.entityId),
+        ["entry:first:user", "entry:second:user"],
+      );
+      assert.equal(encodedPrevious, 0);
+      release.resolve();
+      await append;
+    } finally {
+      release.resolve();
+      await h.close();
+    }
+  },
+);
 
 test("HT2/LS3/LS4/LS8: target locators reconcile tool output and user images with complete-turn page budget reads", async () => {
   const h = await integration();

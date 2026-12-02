@@ -1,6 +1,49 @@
 import type { NekModelRuntimeFreshness } from "@zcode/shared/nek-protocol";
 import type { NekRpcProcess } from "../nekRpcProcess.js";
-import type { NekSessionRecord } from "./types.js";
+import type { NekAgentCommandTarget } from "./nekAgentServiceCommands.js";
+import {
+  isNekState,
+  type NekMode,
+  type NekModelSelection,
+  type NekSessionRecord,
+  type NekThoughtLevel,
+} from "./types.js";
+
+export interface NekInputSelection {
+  model?: NekModelSelection;
+  thinking?: NekThoughtLevel;
+  mode?: NekMode;
+}
+
+/** A composer submits its entire selection every time. Only actual changes should append history. */
+export async function applyNekInputSelection(
+  { client, modelRuntime }: NekAgentCommandTarget,
+  { model, thinking, mode }: NekInputSelection,
+): Promise<boolean> {
+  const apply = async (requiresModelRebind: boolean) => {
+    const [state, extension] = await Promise.all([
+      model || thinking ? client.call({ type: "get_state" }) : undefined,
+      mode ? client.call({ type: "extension_call", method: "nek.get_state" }) : undefined,
+    ]);
+    const activeMode = isNekState(extension?.result) ? extension.result.mode : undefined;
+    if (mode && !activeMode) throw new Error("nek returned an invalid mode state");
+    // An identical ID after a models.json reload can denote a different endpoint/model object.
+    const changeModel =
+      model &&
+      (requiresModelRebind ||
+        state?.model?.provider !== model.provider ||
+        state.model.id !== model.modelId);
+    if (changeModel) await client.call({ type: "set_model", ...model });
+    // Switching/rebinding a model can reset its effective thinking level.
+    const changeThinking = thinking && (changeModel || state?.thinkingLevel !== thinking);
+    if (changeThinking) await client.call({ type: "set_thinking_level", level: thinking });
+    const changeMode = mode && activeMode !== mode;
+    if (changeMode)
+      await client.call({ type: "extension_call", method: "nek.set_mode", params: { mode } });
+    return Boolean(changeModel || changeThinking || changeMode);
+  };
+  return model && modelRuntime ? await modelRuntime.run("selection", apply) : await apply(false);
+}
 
 /** Retire the model admission lease before releasing event subscriptions/process identity. */
 export function detachNekSessionProcess(record: NekSessionRecord): void {

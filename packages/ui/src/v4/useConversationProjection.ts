@@ -1,6 +1,22 @@
 import { useSyncExternalStore } from "react";
 import type { ConversationStoreState } from "@/v4/conversationProjectionStore.js";
-import type { SessionLease } from "@/v4/sessionDataLayer.js";
+import type { SessionDataLayer, SessionLease } from "@/v4/sessionDataLayer.js";
+
+export interface PaneSessionBinding {
+  layer: SessionDataLayer;
+  /** null while the pane is displaying a draft backed by a prewarmed session. */
+  paneSessionId: string | null;
+  lease: SessionLease;
+}
+
+/** A pane can render a new target before the effect has acquired its lease. */
+export function currentPaneLease(
+  binding: PaneSessionBinding | null,
+  layer: SessionDataLayer,
+  sessionId: string | null,
+): SessionLease | null {
+  return binding?.layer === layer && binding.paneSessionId === sessionId ? binding.lease : null;
+}
 
 const CLOSED_STATE: ConversationStoreState = {
   status: "closed",
@@ -8,6 +24,7 @@ const CLOSED_STATE: ConversationStoreState = {
   subscriptionId: null,
   lastError: null,
   optimisticCommands: [],
+  inputActivityRevision: 0,
   loadingOlder: false,
   historyError: null,
   historyRequest: null,

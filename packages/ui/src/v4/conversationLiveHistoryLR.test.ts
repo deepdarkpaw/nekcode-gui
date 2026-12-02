@@ -20,6 +20,9 @@ import {
   liveStore,
 } from "./liveHistoryRenderer.testFixtures.js";
 import type { ConversationProjectionStore } from "./conversationProjectionStore.js";
+import { SessionDataLayer } from "./sessionDataLayer.js";
+import type { ConversationTransport } from "./transport.js";
+import { currentPaneLease } from "./useConversationProjection.js";
 vi.mock("@/logger.js", () => ({
   logger: { warn: vi.fn(), debug: vi.fn(), lifecycle: { info: vi.fn(), warn: vi.fn() } },
 }));
@@ -35,6 +38,97 @@ async function setup(initial = livePage(0, 20)) {
 }
 
 describe("LR bounded live history renderer", () => {
+  it("native ACKs don't trigger history resync on a healthy input stream, but a silent topic is recovered once", async () => {
+    const h = await setup();
+    vi.useFakeTimers();
+    try {
+      const mark = (id: string) =>
+        h.store.markCommandPending({ type: "sendText", commandId: id, issuedAt: 0 });
+      const accept = (id: string) => h.store.expectAcceptedInputProjection(id, "topicActivity");
+      const user = (rowId: number) =>
+        h.send([
+          {
+            op: "row.appended",
+            row: {
+              kind: "userInput",
+              origin: "realUser",
+              text: "same",
+              rowId,
+              entityId: `user:${rowId}`,
+              turnId: "turn:19",
+              createdAt: 1,
+              createdAtSeq: 1,
+              attachments: [],
+            },
+          },
+        ]);
+      const initial = h.store.getState().inputActivityRevision;
+      mark("before");
+      user(201);
+      accept("before");
+      mark("after");
+      accept("after");
+      user(202);
+      mark("handled");
+      h.store.expectAcceptedInputProjection("handled", "none");
+      expect(h.store.getState().inputActivityRevision).toBe(initial + 2);
+      expect(h.store.getState().optimisticCommands).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(h.transport.resync).not.toHaveBeenCalled();
+      mark("quiet");
+      accept("quiet");
+      mark("quiet2");
+      accept("quiet2");
+      h.send([{ op: "row.delta", rowId: 191, path: "text", append: "not an input" }]);
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(h.transport.resync).toHaveBeenCalledTimes(1);
+      expect(h.transport.sendCommand).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("an old failed lease cannot flash in the next pane render before its acquisition effect", async () => {
+    const h = await setup();
+    const transport = {
+      ...h.transport,
+      onFrame: () => () => {},
+    } as unknown as ConversationTransport;
+    const layer = new SessionDataLayer({ transport });
+    const replacement = new SessionDataLayer({ transport });
+    try {
+      h.transport.subscribe.mockRejectedValueOnce(new Error("previous session failed"));
+      const lease = layer.acquire("old");
+      await vi.waitFor(() => expect(lease.store.getState().status).toBe("error"));
+      const binding = { layer, paneSessionId: "old", lease };
+      expect(currentPaneLease(binding, layer, "old")).toBe(lease);
+      expect(currentPaneLease(binding, layer, "other")).toBeNull();
+      expect(currentPaneLease(binding, replacement, "old")).toBeNull();
+      expect(currentPaneLease(binding, layer, null)).toBeNull();
+    } finally {
+      layer.dispose();
+      replacement.dispose();
+    }
+  });
+
+  it("clears a failed attempt as soon as a new subscription starts, while preserving a real terminal error", async () => {
+    const h = await setup();
+    h.transport.subscribe.mockRejectedValueOnce(new Error("disk read failed"));
+    await h.store.retry();
+    expect(h.store.getState()).toMatchObject({ status: "error", lastError: "disk read failed" });
+    const gate = deferredValue<Awaited<ReturnType<typeof h.transport.subscribe>>>();
+    h.transport.subscribe.mockReturnValueOnce(gate.promise);
+    const attempt = h.store.retry();
+    expect(h.store.getState()).toMatchObject({ status: "connecting", lastError: null });
+    h.store.handleAssemblyFault("subscription", "online");
+    h.send([{ op: "row.appended", row: liveRow(99) }]);
+    expect(h.transport.resync).not.toHaveBeenCalled();
+    expect(h.store.getState().snapshot?.rows.window.at(-1)?.turnId).not.toBe("turn:99");
+    gate.resolve({ ack: { subscriptionId: "retry", mode: "snapshot", logEpoch: "epoch" } });
+    await attempt;
+    expect(h.store.getState()).toMatchObject({ status: "live", lastError: null });
+  });
+
   it("LR1: exact removals preserve other older pages, canonical appends sort and dedupe row/entity identities", async () => {
     const h = await setup(livePage(10, 30, 40));
     h.transport.historyPage.mockResolvedValueOnce(livePage(0, 10, 40));

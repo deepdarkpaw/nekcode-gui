@@ -379,12 +379,14 @@ export class NekHistoryStreamSession {
         if (!this.current(generation)) return;
         this.record.projector!.applyHistoryTarget(prepared, event.entryId);
         const expected = this.expectedPlanSession;
-        if (
-          expected?.adopted &&
-          page.entries.some((entry) => entry.id === event.entryId && entry.role === "user")
-        ) {
-          this.clearExpectedPlanSession();
-          expected.started();
+        if (page.entries.some((entry) => entry.id === event.entryId && entry.role === "user")) {
+          // The committed input and its owning turn are ready. Do not wait for more locators,
+          // the boundary summary RPC or the next stream flush to show it.
+          this.record.projector!.flushNow();
+          if (expected?.adopted) {
+            this.clearExpectedPlanSession();
+            expected.started();
+          }
         }
         this.seen.add(event.entryId);
         if (this.seen.size > 4096) this.seen.delete(this.seen.values().next().value!);

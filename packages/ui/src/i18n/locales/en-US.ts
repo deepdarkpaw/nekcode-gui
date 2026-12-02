@@ -2297,6 +2297,8 @@ const enUS: Record<string, string> = {
   "chat.composer.sendAfterCompaction": "Send after compaction",
   "chat.composer.compactionSendPending":
     "Waiting for compaction to finish; the message sends automatically afterwards",
+  "chat.composer.sendingInput": "Sending…",
+  "chat.composer.syncingInput": "Submitted. Syncing task history…",
   "chat.composer.deferredSendCancelled":
     "Compaction did not finish, so the message was not sent. Your draft is kept — you can retry.",
   "chat.attachments.upload.remoteMaterializationRequired":
