@@ -100,6 +100,7 @@ import {
 } from "@/v4/composer/composerPromptContexts.js";
 import { ConversationSelectionReferenceChip } from "@/v4/composer/ConversationSelectionReferenceChip.js";
 import { ConversationFileRewindDialog } from "@/v4/ConversationFileRewindDialog.js";
+import { userInputBubbleClass } from "./LocalUserInput.js";
 import { ConversationUserInputBody } from "@/v4/ConversationUserInputBody.js";
 import { ConversationUserInputContent } from "@/v4/ConversationUserInputContent.js";
 import { ConversationExtensionErrors } from "@/v4/ConversationExtensionErrors.js";
@@ -1169,10 +1170,7 @@ const UserInputRowView = memo(function UserInputRowView({
         // 附件和上下文引用只属于消息行，不属于气泡；否则仅附件消息会留下空气泡。
         // 同一 row 会渲染在主会话和 Subagent 侧栏，固定宽度会忽略实际宿主宽度。
         // 气泡保留 flex item 的自动宽度；宿主至少 624px 时再以 36rem 封顶并保留 48px 余量。
-        <div
-          data-v4-user-input-bubble="true"
-          className="flex max-w-full flex-col gap-2 rounded-xl rounded-tr-xs border border-border bg-surface px-4 py-3 text-ui-base text-foreground @min-[624px]/conversation:max-w-xl"
-        >
+        <div data-v4-user-input-bubble="true" className={userInputBubbleClass}>
           {hasVisibleText ? (
             <ConversationUserInputBody contentText={visibleText} rowId={row.rowId}>
               <ConversationUserInputContent text={visibleText} />

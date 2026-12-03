@@ -112,6 +112,7 @@ import {
 import type { ConversationDropTargetController } from "@/v4/composer/conversationDropTarget.js";
 import { shouldIgnoreEscapeForStopGeneration } from "@/v4/composer/escapeStop.js";
 import { ConversationDraftEmptyState } from "@/v4/ConversationDraftEmptyState.js";
+import { SessionHistoryLoading } from "@/v4/SessionHistoryLoading.js";
 import { ConversationHeader, type PaneWorkspaceBadge } from "@/v4/ConversationHeader.js";
 import { ConversationQueuePanel } from "@/v4/ConversationQueuePanel.js";
 import { projectPendingGuideQueue } from "@/v4/pendingGuideProjection.js";
@@ -3900,9 +3901,7 @@ export function SessionPane({
                     <ConversationDraftEmptyState />
                   </div>
                 ) : connecting && !timelineSnapshot ? (
-                  <p role="status" className="text-ui-sm text-foreground-subtle">
-                    {intl.formatMessage({ id: "common.loading" })}
-                  </p>
+                  <SessionHistoryLoading label={intl.formatMessage({ id: "chat.history.opening" })} />
                 ) : null
               }
               centerEmptyStateWithDock={isDraft}

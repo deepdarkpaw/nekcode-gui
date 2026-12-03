@@ -1145,6 +1145,7 @@ const zhCN: Record<string, string> = {
   "terminal.closeTab": "关闭 {title}",
   "terminal.contextMenu.copy": "复制",
   "terminal.contextMenu.paste": "粘贴",
+  "chat.history.opening": "正在读取消息",
   "chat.history.loadingOlderMessages": "正在加载更早消息...",
   "chat.history.loadOlderMessages": "加载更早的轮次",
   "chat.history.loadOlderTurns": "加载更早的记录（还有 {count} 轮）",
@@ -2162,8 +2163,6 @@ const zhCN: Record<string, string> = {
   "chat.composer.draftRuntimeRebuilding": "正在重新准备任务，请稍候",
   "chat.composer.sendAfterCompaction": "压缩完成后发送",
   "chat.composer.compactionSendPending": "正在等待压缩完成，完成后自动发送",
-  "chat.composer.sendingInput": "正在发送…",
-  "chat.composer.syncingInput": "已提交，正在同步记录…",
   "chat.composer.deferredSendCancelled": "压缩没有完成，消息没有发送；草稿已保留，可重试",
   "chat.attachments.upload.remoteMaterializationRequired":
     "远端附件未完成物化，已阻止发送本地路径。",

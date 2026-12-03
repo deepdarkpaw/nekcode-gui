@@ -32,6 +32,7 @@ import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
 import { ConversationTurnGroup } from "@/v4/ConversationTurnGroup.js";
+import { LocalUserInputSink, LocalUserInputView, type LocalUserInput } from "./LocalUserInput.js";
 import { ConversationPendingGuideList } from "@/v4/ConversationPendingGuideList.js";
 import { ConversationTurnNavigator } from "@/v4/ConversationTurnNavigator.js";
 import { syncConversationShareSelectionPanelLayout } from "@/v4/conversationShareSelectionPanelLayout.js";
@@ -480,7 +481,8 @@ function ConversationTimelineImpl({
       .filter((row) => row.origin === "realUser")
       .map((row) => ({ unitIndex, rowId: row.rowId })),
   );
-  const centeredEmptyLayout = centerEmptyStateWithDock && renderUnits.length === 0;
+  const [localInput, setLocalInput] = useState<LocalUserInput | null>(null);
+  const centeredEmptyLayout = centerEmptyStateWithDock && renderUnits.length === 0 && !localInput;
   const responsiveCenteredEmptyLayout = centeredEmptyLayout && !compactEmptyStateWithDock;
   // 高频值经 ref 供稳定回调读取（不进依赖数组）。
   const rowsRef = useRef(rows);
@@ -1059,6 +1061,12 @@ function ConversationTimelineImpl({
     notifyScrollObserversAfterCommit,
     syncTurnNavigatorViewport,
   ]);
+
+  const shownLocalInput = useRef<LocalUserInput | null>(null);
+  useLayoutEffect(() => {
+    if (localInput && localInput !== shownLocalInput.current) scrollToBottom();
+    shownLocalInput.current = localInput;
+  }, [localInput, scrollToBottom]);
 
   useLayoutEffect(() => {
     const contentColumn = virtualHistoryRef.current;
@@ -2035,13 +2043,13 @@ function ConversationTimelineImpl({
              * mask-repeat:no-repeat，遮罩会退化成平铺，把水印裁成一条横带（表现为水印
              * 只剩半截或整块看不见）。key 不同即强制换新节点，旧遮罩无从继承。
              */}
-            {renderUnits.length === 0 && !hasHeaderSlot ? (
+            {renderUnits.length === 0 && !hasHeaderSlot && !localInput ? (
               <div
                 key="v4-timeline-empty-slot"
                 className={cn(
                   centeredEmptyLayout
                     ? "flex w-full max-w-2xl shrink-0 items-center justify-center"
-                    : "min-h-0 flex-1",
+                    : "grid min-h-0 flex-1 place-items-center",
                   !centeredEmptyLayout && summaryPanelInlineOffsetClassName,
                 )}
               >
@@ -2202,6 +2210,17 @@ function ConversationTimelineImpl({
                     />
                   </div>
                 ) : null}
+                {localInput && (
+                  <div
+                    className={cn(
+                      "relative mx-auto w-full",
+                      contentWidthClassName,
+                      summaryPanelInlineOffsetClassName,
+                    )}
+                  >
+                    <LocalUserInputView input={localInput} />
+                  </div>
+                )}
               </div>
             )}
             {bottomDock ? (
@@ -2243,7 +2262,9 @@ function ConversationTimelineImpl({
                         onClick={handleBackToBottom}
                       />
                     ) : null}
-                    {bottomDock}
+                    <LocalUserInputSink.Provider value={setLocalInput}>
+                      {bottomDock}
+                    </LocalUserInputSink.Provider>
                   </div>
                 </div>
               </div>

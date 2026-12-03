@@ -8,6 +8,7 @@ import {
   updateComposerAttachmentScope,
   useComposerAttachmentUploadStore,
 } from "@/store/composerAttachmentUploadStore.js";
+import { LocalUserInputSink, LocalUserInputView, type LocalUserInput } from "./LocalUserInput.js";
 import type { V4ComposerDraft } from "./composer/composerDraftStore.js";
 import type { ChatPromptEditor } from "@/prompt-editor/ChatPromptEditor.js";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
@@ -120,9 +121,13 @@ const snapshot: ConversationSnapshot = {
   rows: { window: [], totalCount: 0, firstRowId: null },
 };
 function wrapper({ children }: PropsWithChildren) {
+  const [localInput, setLocalInput] = useState<LocalUserInput | null>(null);
   return (
     <ZCodeIntlProvider initialLocale="en-US">
-      <TooltipProvider>{children}</TooltipProvider>
+      <TooltipProvider>
+        {localInput && <LocalUserInputView input={localInput} />}
+        <LocalUserInputSink.Provider value={setLocalInput}>{children}</LocalUserInputSink.Provider>
+      </TooltipProvider>
     </ZCodeIntlProvider>
   );
 }
@@ -291,8 +296,9 @@ it.each([false, true])(
     const submit = screen.getByRole("button", { name: "Invoke editor submit" });
     fireEvent.click(submit);
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-    const feedback = screen.getByText("Sending…").closest('[role="status"]');
-    expect(feedback?.textContent).toContain("describe it");
+    const feedback = screen.getByText("describe it").closest("[data-local-user-input]");
+    expect(feedback?.textContent).toContain(pasted.fileName);
+    expect(screen.queryByText("Sending…")).toBeNull();
     expect(editorValue()).toBe("");
     if (edited) fireEvent.change(screen.getByRole("textbox"), { target: { value: "next draft" } });
     fireEvent.click(submit);
@@ -329,24 +335,51 @@ it.each([false, true])(
     await waitFor(() => expect(editorValue()).toBe("repeat"));
     fireEvent.click(screen.getByRole("button", { name: "Invoke editor submit" }));
     await waitFor(() => expect(props.onSendText).toHaveBeenCalledTimes(1));
-    expect(screen.getByText("Sending…").closest('[role="status"]')?.textContent).toContain(
-      "repeat",
-    );
+    const bubble = screen.getByText("repeat");
+    expect(bubble.closest("[data-local-user-input]")).not.toBeNull();
+    expect(screen.queryByText("Sending…")).toBeNull();
     const publish = () =>
       view.rerender(<ConversationComposer {...props} inputActivityRevision={11} />);
     if (frameFirst) publish();
     await act(async () => gate.resolve("started"));
     if (!frameFirst) {
-      expect(
-        screen.getByText("Submitted. Syncing task history…").closest('[role="status"]')
-          ?.textContent,
-      ).toContain("repeat");
+      expect(screen.getByText("repeat")).toBe(bubble);
       publish();
     }
+    expect(screen.queryByText("repeat")).toBeNull();
     expect(screen.queryByText("Sending…")).toBeNull();
     expect(screen.queryByText("Submitted. Syncing task history…")).toBeNull();
   },
 );
+
+it("shows the first draft message before the session has even been created", async () => {
+  const gate = Promise.withResolvers<ConversationComposerSendResult>();
+  const send = vi.fn(() => gate.promise);
+  render(
+    <ConversationComposer
+      snapshot={null}
+      draftMode
+      workspacePath="/first-send"
+      composerDraft={{ text: "first input", updatedAt: 1 }}
+      updateComposerContent={vi.fn()}
+      replaceComposerDraft={vi.fn()}
+      onSendText={send}
+      onStop={vi.fn()}
+      onSelectModel={vi.fn()}
+      onSelectThought={vi.fn()}
+      onSwitchMode={vi.fn()}
+      attachmentPut={vi.fn()}
+    />,
+    { wrapper },
+  );
+  await waitFor(() => expect(editorValue()).toBe("first input"));
+  fireEvent.click(screen.getByRole("button", { name: "Invoke editor submit" }));
+  expect(document.querySelector("[data-local-user-input]")?.textContent).toBe("first input");
+  await waitFor(() => expect(editorValue()).toBe(""));
+  await act(async () => gate.reject(new Error("not admitted")));
+  expect(document.querySelector("[data-local-user-input]")).toBeNull();
+  expect(editorValue()).toBe("first input");
+});
 
 it("drops a removed image from the autosaved draft", async () => {
   const owner = renderWithDraftOwner(

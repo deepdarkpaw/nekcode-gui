@@ -172,6 +172,7 @@ import {
   type V4ComposerConfigPicker,
 } from "@/v4/composer/configPickerState.js";
 import { ConversationSelectionReferenceChip } from "@/v4/composer/ConversationSelectionReferenceChip.js";
+import { useLocalUserInput, type LocalUserInput } from "./LocalUserInput.js";
 import type { AttachmentPutFn } from "@/v4/composer/attachmentUpload.js";
 
 import type { ComposerSubmissionConfig } from "@/v4/composer/composerSubmissionConfig.js";
@@ -206,8 +207,9 @@ export type ConversationComposerSendResult =
 
 interface SendingInput {
   scopeKey: string;
-  preview?: string;
+  preview?: LocalUserInput;
   atInputRevision: number;
+  priorError: ConversationSnapshot["control"]["lastError"];
   logEpoch?: string;
   admitted?: boolean;
 }
@@ -533,7 +535,7 @@ function ConversationComposerImpl({
     sending.scopeKey === configPickerScopeKey &&
     sending.logEpoch === snapshot?.logEpoch &&
     sending.atInputRevision === inputActivityRevision &&
-    !snapshot?.control.lastError;
+    (!snapshot?.control.lastError || snapshot.control.lastError === sending.priorError);
   if (sending?.admitted && !displayPreview) setSending(null);
   const [configPickerState, setConfigPickerState] = useState<{
     scopeKey: string;
@@ -1141,6 +1143,7 @@ function ConversationComposerImpl({
   const routingAllowsSend = draftMode || (snapshot !== null && mode !== "reject");
   // 压缩中提交的输入由 GUI 暂存：发送 Promise 会一直等到压缩收口，界面必须说明为什么还在转圈。
   const awaitingCompactionSend = pending && isCompactingInputRouting(snapshot?.inputRouting);
+  useLocalUserInput(displayPreview && !awaitingCompactionSend ? (sending.preview ?? null) : null);
   const attachmentsReady = !attachmentsApi.hasUnreadyAttachments;
   // Local commands don't need a complete model selection to be submitted.
   const canSubmitSelection = submissionReady || parseNekBuiltinSlashCommand(text) !== null;
@@ -1204,24 +1207,27 @@ function ConversationComposerImpl({
       const current = snapshotRef.current;
       // This is feedback on the click, not a transcript row or a claim that nek accepted it.
       const directInput = Boolean(
-        sessionId &&
-        current?.inputRouting.mode === "startNow" &&
-        !current.control.canStop &&
-        !trimmed.startsWith("/") &&
+        (draftMode ||
+          (sessionId && current?.inputRouting.mode === "startNow" && !current.control.canStop)) &&
+        !isBuiltinCommand &&
+        (!requestedDelivery || requestedDelivery === "startNow") &&
         !heldQueueDisposition,
       );
-      const preview = trimmed || attachmentsApi.attachments[0]?.filename || "";
       let keepReceipt = false;
       setSending({
         scopeKey: submittedScope,
         logEpoch: current?.logEpoch,
         atInputRevision: inputActivityRevision,
+        priorError: current?.control.lastError ?? null,
         ...(directInput
           ? {
-              preview:
-                preview.length > SEND_PREVIEW_CHARS
-                  ? `${preview.slice(0, SEND_PREVIEW_CHARS)}…`
-                  : preview,
+              preview: {
+                text:
+                  trimmed.length > SEND_PREVIEW_CHARS
+                    ? `${trimmed.slice(0, SEND_PREVIEW_CHARS)}…`
+                    : trimmed,
+                attachments: attachmentsApi.attachments,
+              },
             }
           : {}),
       });
@@ -1424,6 +1430,7 @@ function ConversationComposerImpl({
     },
     [
       inputActivityRevision,
+      draftMode,
       attachmentsApi,
       conversationSelectionReferences,
       draftConfig,
@@ -1629,7 +1636,13 @@ function ConversationComposerImpl({
   );
 
   // ── 附件预览网格 ──
-  const composerAttachments = attachmentsApi.attachments;
+  const composerAttachments = useMemo(() => {
+    const moved =
+      sending?.scopeKey === configPickerScopeKey ? sending.preview?.attachments : undefined;
+    return moved?.length
+      ? attachmentsApi.attachments.filter((item) => !moved.some(({ id }) => id === item.id))
+      : attachmentsApi.attachments;
+  }, [attachmentsApi.attachments, configPickerScopeKey, sending]);
   const orderedComposerAttachments = useMemo(() => {
     // 媒体组（图片/视频）优先、文件在后；组内保持添加顺序。
     const media: (typeof composerAttachments)[number][] = [];
@@ -2135,23 +2148,6 @@ function ConversationComposerImpl({
         className="hidden"
         onChange={attachmentsApi.handleAttachmentInputChange}
       />
-      {displayPreview && !awaitingCompactionSend ? (
-        <div
-          role="status"
-          className="mb-2 ml-auto w-fit max-w-full rounded-xl bg-surface px-3 py-2"
-        >
-          <span className="text-ui-sm text-foreground-subtle">
-            {intl.formatMessage({
-              id: sending.admitted ? "chat.composer.syncingInput" : "chat.composer.sendingInput",
-            })}
-          </span>
-          {sending.preview && (
-            <p className="line-clamp-3 whitespace-pre-wrap break-words text-ui-base">
-              {sending.preview}
-            </p>
-          )}
-        </div>
-      ) : null}
       {visibleError ? (
         // 仅展示附件错误会漏掉会话级 lastError，任务失败后也应在输入框上方显示原因。
         // 这里复用旧 ChatErrorBanner 壳，只接收 SessionPane 已归一化后的当前错误。
