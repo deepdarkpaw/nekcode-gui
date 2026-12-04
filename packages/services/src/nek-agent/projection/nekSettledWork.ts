@@ -1,5 +1,18 @@
-import type { ConversationRow } from "@zcode/shared/zcode-protocol-v4";
+import type { ConversationRow, ReasoningRow } from "@zcode/shared/zcode-protocol-v4";
 import type { NekProjectionStore } from "./nekProjectionStore.js";
+
+/** Freeze an observed reasoning interval once; neither a reload nor a later message end extends it. */
+export function observedReasoningDuration(
+  row: ReasoningRow | undefined,
+  endedAt?: number,
+): number | undefined {
+  return (
+    row?.durationMs ??
+    (row?.state === "streaming" && endedAt !== undefined
+      ? Math.max(0, endedAt - row.createdAt)
+      : undefined)
+  );
+}
 
 /** 已结束主轮没有后续工具结果：只收口未完成行，不伪造成功，也不触碰独立后台工作。 */
 export function settleNekWorkRow(row: ConversationRow, endedAt?: number): ConversationRow {
@@ -10,7 +23,9 @@ export function settleNekWorkRow(row: ConversationRow, endedAt?: number): Conver
   ) {
     return { ...row, status: "cancelled", ...(endedAt === undefined ? {} : { endedAt }) };
   }
-  if ((row.kind === "reasoning" || row.kind === "assistantText") && row.state === "streaming")
+  if (row.kind === "reasoning" && row.state === "streaming")
+    return { ...row, state: "interrupted", durationMs: observedReasoningDuration(row, endedAt) };
+  if (row.kind === "assistantText" && row.state === "streaming")
     return { ...row, state: "interrupted" };
   return row;
 }

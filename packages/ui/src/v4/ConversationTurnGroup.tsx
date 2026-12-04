@@ -261,6 +261,7 @@ function ConversationAssistantWorkItems({
               <ConversationTurnRow
                 key={item.row.rowId}
                 row={item.row}
+                reasoningParts={item.kind === "reasoningGroup" ? item.rows : undefined}
                 context={context}
                 hideAssistantActions={item.row.kind === "assistantText"}
                 assistantCodeCommentProjectionEnabled={assistantCodeCommentProjectionEnabled}

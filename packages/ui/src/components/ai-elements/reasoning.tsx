@@ -29,6 +29,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -58,6 +59,8 @@ export type ReasoningProps = ComponentProps<typeof Collapsible> & {
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   duration?: number;
+  /** Elapsed time from the observed reasoning events, independent of this view's lifetime. */
+  getLiveDurationMs?: (now: number) => number | undefined;
 };
 
 const MS_IN_S = 1000;
@@ -97,6 +100,7 @@ export const Reasoning = memo(
     defaultOpen = false,
     onOpenChange,
     duration: durationProp,
+    getLiveDurationMs,
     children,
     ...props
   }: ReasoningProps) => {
@@ -106,12 +110,14 @@ export const Reasoning = memo(
       onChange: onOpenChange,
       prop: open,
     });
-    const [duration, setDuration] = useControllableState<number | undefined>({
-      defaultProp: undefined,
-      prop: durationProp,
-    });
+    const [, refreshClock] = useReducer((tick: number) => tick + 1, 0);
+    const liveMs =
+      isOpen && isStreaming && durationProp === undefined
+        ? getLiveDurationMs?.(Date.now())
+        : undefined;
+    const ticking = liveMs !== undefined;
+    const duration = liveMs === undefined ? durationProp : Math.max(1, Math.ceil(liveMs / MS_IN_S));
 
-    const startTimeRef = useRef<number | null>(null);
     const contentUnmountDelayRef = useRef<number | null>(null);
     const userInteractedRef = useRef(false);
     const previousAutoCollapseKeyRef = useRef<string | number | null>(null);
@@ -128,35 +134,11 @@ export const Reasoning = memo(
     );
 
     useEffect(() => {
-      if (!isStreaming) {
-        if (startTimeRef.current !== null) {
-          setDuration(Math.ceil((Date.now() - startTimeRef.current) / MS_IN_S));
-        }
-        startTimeRef.current = null;
-        return;
-      }
-
-      if (startTimeRef.current === null) {
-        startTimeRef.current = Date.now();
-      }
-
-      // 收起态展示流式摘要，不需要为了隐藏的耗时每秒触发整块 reasoning 重渲染；
-      // 展开时再按同一个开始时间补算并持续更新时间。
-      if (!isOpen) {
-        return;
-      }
-
-      const updateDuration = () => {
-        if (startTimeRef.current === null) {
-          return;
-        }
-        setDuration(Math.max(1, Math.ceil((Date.now() - startTimeRef.current) / MS_IN_S)));
-      };
-
-      updateDuration();
-      const durationTimer = window.setInterval(updateDuration, MS_IN_S);
-      return () => window.clearInterval(durationTimer);
-    }, [isOpen, isStreaming, setDuration]);
+      // The interval only repaints a visible clock; opening or remounting never starts the clock.
+      if (!ticking) return;
+      const timer = window.setInterval(refreshClock, MS_IN_S);
+      return () => window.clearInterval(timer);
+    }, [ticking]);
 
     useEffect(() => {
       const previousAutoCollapseKey = previousAutoCollapseKeyRef.current;

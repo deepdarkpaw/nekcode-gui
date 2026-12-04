@@ -8,7 +8,7 @@ import type { ConversationRow } from "@zcode/shared/zcode-protocol-v4";
 import type { NekLiveContext } from "./nekLiveTurn.js";
 import { closeTurn, ensureTurn } from "./nekLiveTurn.js";
 import { applyAssistantErrorMarker } from "./nekLiveMessages.js";
-import { settleFailedAssistantResponse } from "./nekSettledWork.js";
+import { observedReasoningDuration, settleFailedAssistantResponse } from "./nekSettledWork.js";
 import { applyCompactionEnd } from "./nekLiveMarkers.js";
 import { projectHistory, type ProjectableHistoryPage } from "./nekHistoryProjection.js";
 import { validateHistoryDisplay } from "./nekHistoryDisplay.js";
@@ -88,12 +88,16 @@ export class NekHistoryStreamProjection {
       if (message?.role === "assistant") {
         if (ctx.turn && typeof message.stopReason === "string")
           ctx.turn.lastStopReason = message.stopReason;
+        const endedAt = ctx.now();
         for (const id of ctx.streamRows.values())
           ctx.store.update(id, (row) =>
             (row.kind === "assistantText" || row.kind === "reasoning") &&
             row.assistantResponseId === ctx.assistantResponseKey
               ? {
                   ...row,
+                  ...(row.kind === "reasoning" && {
+                    durationMs: observedReasoningDuration(row, endedAt),
+                  }),
                   state:
                     message.stopReason === "aborted" || message.stopReason === "error"
                       ? "interrupted"
@@ -119,7 +123,9 @@ export class NekHistoryStreamProjection {
         );
         if (id !== undefined)
           ctx.store.update(id, (row) =>
-            row.kind === "reasoning" ? { ...row, state: "complete" } : row,
+            row.kind === "reasoning"
+              ? { ...row, state: "complete", durationMs: observedReasoningDuration(row, ctx.now()) }
+              : row,
           );
         return true;
       }

@@ -100,6 +100,7 @@ import {
 } from "@/v4/composer/composerPromptContexts.js";
 import { ConversationSelectionReferenceChip } from "@/v4/composer/ConversationSelectionReferenceChip.js";
 import { ConversationFileRewindDialog } from "@/v4/ConversationFileRewindDialog.js";
+import { reasoningDurationMs } from "./conversationReasoningGroup.js";
 import { userInputBubbleClass } from "./LocalUserInput.js";
 import { ConversationUserInputBody } from "@/v4/ConversationUserInputBody.js";
 import { ConversationUserInputContent } from "@/v4/ConversationUserInputContent.js";
@@ -218,6 +219,8 @@ interface ConversationRowViewProps {
   /** user 行的 edit 入口（editUserQuery command，用行内编辑文本替换该轮）。 */
   onEdit?: UserInputEditHandler;
   editWorkspaceRewindAvailability?: EditWorkspaceRewindAvailability;
+  /** A merged thinking block still times each underlying reasoning part separately. */
+  reasoningParts?: readonly ReasoningRow[];
   /** 嵌套在工具 Group 内时去掉 Reasoning 内容的重复左导线与缩进。 */
   reasoningContentVariant?: "default" | "nested";
   /** renderer-only 提交状态；不写入协议 row，也不冒充已 drain 的历史事实。 */
@@ -1372,9 +1375,11 @@ const AssistantTextRowView = memo(function AssistantTextRowView({
 
 const ReasoningRowView = memo(function ReasoningRowView({
   row,
+  parts,
   contentVariant,
 }: {
   row: ReasoningRow;
+  parts?: readonly ReasoningRow[];
   contentVariant?: "default" | "nested";
 }) {
   const streaming = row.state === "streaming";
@@ -1392,6 +1397,7 @@ const ReasoningRowView = memo(function ReasoningRowView({
       <Reasoning
         className="w-full"
         isStreaming={streaming}
+        getLiveDurationMs={(now) => reasoningDurationMs(parts ?? [row], now)}
         autoCollapseKey={streaming ? null : row.state}
         {...(durationSeconds !== undefined ? { duration: durationSeconds } : {})}
       >
@@ -1753,6 +1759,7 @@ function ConversationRowViewImpl({
   assistantPreviewCards,
   assistantCodeCommentCards,
   assistantCodeCommentProjectionEnabled,
+  reasoningParts,
   reasoningContentVariant,
   userInputStatus,
 }: ConversationRowViewProps) {
@@ -1786,7 +1793,11 @@ function ConversationRowViewImpl({
       // 关闭“显示思考过程”只隐藏每轮后续 reasoning；首条 reasoning
       // 是该轮最小必要思考提示，必须由 turn 全序派生的 rowId 保留下来。
       return isConversationReasoningRowVisible(row.rowId, context) ? (
-        <ReasoningRowView row={row} contentVariant={reasoningContentVariant} />
+        <ReasoningRowView
+          row={row}
+          parts={reasoningParts}
+          contentVariant={reasoningContentVariant}
+        />
       ) : null;
     case "turnHeader":
       return <TurnHeaderRowView row={row} />;

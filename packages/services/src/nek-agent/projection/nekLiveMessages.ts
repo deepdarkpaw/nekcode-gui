@@ -28,7 +28,7 @@ import { applySubagentDetails } from "./nekLiveTools.js";
 import { projectNekUserImages } from "./nekUserImages.js";
 import { projectNekUserFiles, readNekStoredAttachments, withNekUserFiles } from "./nekUserFiles.js";
 import { appendToolArgument } from "./nekToolInput.js";
-import { settleFailedAssistantResponse } from "./nekSettledWork.js";
+import { observedReasoningDuration, settleFailedAssistantResponse } from "./nekSettledWork.js";
 
 /**
  * 消息生命周期 → 行。
@@ -133,9 +133,7 @@ export function applyMessageUpdate(
               ...row,
               text: update.content,
               state: "complete",
-              durationMs:
-                row.durationMs ??
-                (observedStart ? Math.max(0, createdAt - row.createdAt) : undefined),
+              durationMs: observedReasoningDuration(row, observedStart ? createdAt : undefined),
             }
           : row,
       );
@@ -266,11 +264,7 @@ function applyAssistantMessage(
           text: block.text,
           state: textState,
           assistantResponseId: responseKey,
-          durationMs:
-            reasoning?.durationMs ??
-            (!streaming && reasoning?.state === "streaming"
-              ? Math.max(0, ctx.now() - reasoning.createdAt)
-              : undefined),
+          durationMs: observedReasoningDuration(reasoning, streaming ? undefined : ctx.now()),
         },
       ),
     );

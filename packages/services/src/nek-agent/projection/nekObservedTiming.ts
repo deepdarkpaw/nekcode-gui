@@ -43,7 +43,9 @@ export function preserveObservedTiming(
       if (key) completed.set(key, row);
     }
     if (row.kind === "reasoning" && row.durationMs !== undefined) {
-      const key = reasoningKey(row);
+      // Once paired by the ordered history locator, the persisted entry is stable across
+      // reloads. The live stream's response ID need not equal the cold projection's ID.
+      const key = row.entityId?.startsWith("entry:") ? row.entityId : reasoningKey(row);
       if (key) thinking.set(key, row);
     }
   }
@@ -55,7 +57,9 @@ export function preserveObservedTiming(
     }
     if (row.kind === "reasoning") {
       const key = reasoningKey(row);
-      const previous = key ? thinking.get(key) : undefined;
+      const previous =
+        (row.entityId ? thinking.get(row.entityId) : undefined) ??
+        (key ? thinking.get(key) : undefined);
       if (previous?.text === row.text)
         return { ...row, createdAt: previous.createdAt, durationMs: previous.durationMs };
     }

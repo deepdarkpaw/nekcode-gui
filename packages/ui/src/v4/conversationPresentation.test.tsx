@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type {
   ConversationRow,
   ReasoningRow,
@@ -944,6 +944,40 @@ it("keeps a manually expanded reasoning block open as consecutive blocks arrive"
   expect(screen.getByText(/thought-2/)).toBeTruthy();
   ui.rerender(view([reasoning(1), reasoning(2), reasoning(3)]));
   expect(screen.getByText(/thought-3/)).toBeTruthy();
+});
+
+it("reopens the same live clock after switching sessions; other sessions and gaps do not count", () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(20_000);
+    const live = { ...reasoning(1), state: "streaming" as const, createdAt: 10_000 };
+    const open = () => fireEvent.click(screen.getByTestId("chat-reasoning-trigger"));
+    let ui = render(view([live]), { wrapper });
+    open();
+    expect(screen.getByText("持续了 10 秒")).toBeTruthy();
+    act(() => vi.advanceTimersByTime(2_000));
+    expect(screen.getByText("持续了 12 秒")).toBeTruthy();
+    open();
+    ui.unmount();
+    ui = render(view([{ ...live, createdAt: 21_000 }]), { wrapper }); // same rowId in another pane
+    open();
+    expect(screen.getByText("持续了 1 秒")).toBeTruthy();
+    ui.unmount();
+    act(() => vi.advanceTimersByTime(8_000));
+    ui = render(view([live]), { wrapper });
+    open();
+    expect(screen.getByText("持续了 20 秒")).toBeTruthy();
+    // The second part starts after a long gap; add the first part's measured 3s only.
+    const finished = { ...live, state: "complete" as const, durationMs: 3_000 };
+    ui.rerender(view([finished, { ...reasoning(2), state: "streaming", createdAt: 28_000 }]));
+    expect(screen.getByText("持续了 5 秒")).toBeTruthy();
+    ui.rerender(view([finished, reasoning(2, 4_000)]));
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(screen.getByText("持续了 7 秒")).toBeTruthy();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
 });
 
 it("unknown thinking durations stay unknown and no longer claim a few seconds", () => {

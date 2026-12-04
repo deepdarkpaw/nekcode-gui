@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type {
   NekAssistantMessage,
+  NekHistoryPage,
+  NekHistoryMetadata,
   NekRpcSessionState,
   NekSessionEntry,
   NekUsage,
 } from "@zcode/shared/nek-protocol";
+import { fixtureHistory } from "./nekHistoryFixture.js";
 import { NekConversationProjector } from "../src/nek-agent/nekConversationProjector.js";
 
 const usage: NekUsage = {
@@ -193,6 +196,77 @@ test("thinking duration ends at thinking_end, not message_end or component mount
     p.dispose();
   }
 });
+
+for (const endAtThinking of [true, false]) {
+  test(`metadata-only ${endAtThinking ? "thinking_end" : "message_end"} preserves the observed interval through locator pairing and reload`, () => {
+    const { p, at } = projector();
+    const input = (rows: NekSessionEntry[]) => ({
+      page: fixtureHistory(rows, { type: "read_history_page" }) as NekHistoryPage,
+      metadata: fixtureHistory(rows, { type: "read_session_metadata" }) as NekHistoryMetadata,
+    });
+    const history = entries();
+    const body = [
+      { pointer: "/message", reason: "persisted_body" as const, resolution: "history" as const },
+    ];
+    const thought = () => p.rows.window.find((row) => row.kind === "reasoning");
+    try {
+      p.loadHistory(input(history.slice(0, 1)));
+      p.handleHistoryEvent(
+        { type: "message_start", message: { role: "assistant", timestamp: 2000 } },
+        body,
+        "stream:1",
+      );
+      at(5000);
+      p.handleHistoryEvent(
+        {
+          type: "message_update",
+          assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "checking" },
+        },
+        [],
+        "stream:2",
+      );
+      at(9000);
+      if (endAtThinking) {
+        p.handleHistoryEvent(
+          {
+            type: "message_update",
+            assistantMessageEvent: { type: "thinking_end", contentIndex: 0 },
+          },
+          [
+            {
+              pointer: "/assistantMessageEvent/content",
+              reason: "redundant_delta",
+              resolution: "history",
+            },
+          ],
+          "stream:3",
+        );
+      }
+      at(20_000);
+      p.handleHistoryEvent(
+        { type: "message_end", message: { role: "assistant", stopReason: "stop" } },
+        body,
+        "stream:4",
+      );
+      const elapsed = endAtThinking ? 4000 : 15_000;
+      assert.equal(thought()?.durationMs, elapsed);
+      const full = input(history);
+      p.applyHistoryTarget(full.page, "a");
+      at(60_000);
+      p.loadHistory(full);
+      assert.equal(thought()?.createdAt, 5000);
+      assert.equal(thought()?.durationMs, elapsed);
+      p.loadHistory(input([history[0]!, { ...history[1]!, id: "different-entry" }]));
+      assert.equal(
+        thought()?.durationMs,
+        undefined,
+        "same text and timestamp on a different entry are not the same interval",
+      );
+    } finally {
+      p.dispose();
+    }
+  });
+}
 
 test("a reasoning end received without its start does not fabricate elapsed time", () => {
   const { p, at } = projector();

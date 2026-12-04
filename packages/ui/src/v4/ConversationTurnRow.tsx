@@ -3,6 +3,7 @@ import type {
   CommandAck,
   ConversationRow,
   ConversationRowTarget,
+  ReasoningRow,
 } from "@zcode/shared/zcode-protocol-v4";
 import type { AssistantPreviewCard } from "@/lib/assistantPreviewCards.js";
 import type { AssistantCodeCommentCard } from "@/lib/assistantCodeComment.js";
@@ -31,6 +32,7 @@ interface ConversationTurnRowProps {
   assistantPreviewCards?: AssistantPreviewCard[];
   assistantCodeCommentCards?: AssistantCodeCommentCard[];
   assistantCodeCommentProjectionEnabled?: boolean;
+  reasoningParts?: readonly ReasoningRow[];
   reasoningContentVariant?: "default" | "nested";
   userInputStatus?: string;
 }
@@ -48,6 +50,7 @@ export function ConversationTurnRow({
   assistantPreviewCards,
   assistantCodeCommentCards,
   assistantCodeCommentProjectionEnabled,
+  reasoningParts,
   reasoningContentVariant,
   userInputStatus,
 }: ConversationTurnRowProps) {
@@ -65,6 +68,7 @@ export function ConversationTurnRow({
       assistantPreviewCards={assistantPreviewCards}
       assistantCodeCommentCards={assistantCodeCommentCards}
       assistantCodeCommentProjectionEnabled={assistantCodeCommentProjectionEnabled}
+      reasoningParts={reasoningParts}
       reasoningContentVariant={reasoningContentVariant}
       userInputStatus={userInputStatus}
     />
