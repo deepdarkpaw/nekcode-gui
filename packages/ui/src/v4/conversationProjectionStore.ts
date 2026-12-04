@@ -26,7 +26,11 @@ import {
   type TopicFrameDeliveryKind,
 } from "@zcode/shared/zcode-protocol-v4";
 import { logger } from "@/logger.js";
-import { applyConversationLiveDeltas, hasNewProjectedInput } from "./conversationLiveDeltas.js";
+import {
+  applyConversationLiveDeltas,
+  hasNewProjectedInput,
+  hasProjectedRunControl,
+} from "./conversationLiveDeltas.js";
 import type { HistoryViewportAnchor } from "./conversationHistoryBoundary.js";
 import {
   ConversationHistoryWindow,
@@ -136,6 +140,8 @@ export interface ConversationStoreState {
   optimisticCommands: readonly OptimisticCommand[];
   /** Advances only on published input activity, never on local history pagination or a command ACK. */
   inputActivityRevision: number;
+  /** Advances on published run/settle control, independently of transcript delivery. */
+  runControlRevision: number;
   /** loadOlder 在途标记（防止重复点击/重入）。 */
   loadingOlder: boolean;
   historyError: string | null;
@@ -178,6 +184,7 @@ const INITIAL_STATE: ConversationStoreState = {
   rendererTiming: undefined,
   optimisticCommands: [],
   inputActivityRevision: 0,
+  runControlRevision: 0,
   loadingOlder: false,
   historyError: null,
   historyRequest: null,
@@ -752,6 +759,9 @@ export class ConversationProjectionStore {
       const boundedSnapshot = this.historyWindow.reset(frame.payload.snapshot);
       this.setState({
         snapshot: boundedSnapshot,
+        ...(hasProjectedRunControl(this.state.snapshot, boundedSnapshot) && {
+          runControlRevision: this.state.runControlRevision + 1,
+        }),
         ...(hasNewProjectedInput(this.state.snapshot, boundedSnapshot) && {
           inputActivityRevision: this.state.inputActivityRevision + 1,
         }),
@@ -865,6 +875,9 @@ export class ConversationProjectionStore {
     );
     this.setState({
       snapshot: next,
+      ...(hasProjectedRunControl(current, next, frame.payload.deltas) && {
+        runControlRevision: this.state.runControlRevision + 1,
+      }),
       ...(hasNewProjectedInput(current, next, frame.payload.deltas) && {
         inputActivityRevision: this.state.inputActivityRevision + 1,
       }),

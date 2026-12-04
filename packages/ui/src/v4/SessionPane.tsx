@@ -3551,6 +3551,8 @@ export function SessionPane({
       composerDraft={composerDraft}
       replaceComposerDraft={replaceComposerDraft}
       inputActivityRevision={state.inputActivityRevision}
+      runControlRevision={state.runControlRevision}
+      awaitingCreatedSessionSnapshot={sessionId !== null && newlyCreatedSessionIdRef.current === sessionId && !snapshot}
       submissionReady={composerSubmissionReady && !showLiveHistoryNotice && !modelCycle.pending}
       updateComposerContent={updateComposerContent}
       createSubmissionFromComposer={createSubmissionFromComposer}

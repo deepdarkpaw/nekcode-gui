@@ -18,6 +18,11 @@ import {
   type ConversationComposerSendResult,
 } from "./ConversationComposer.js";
 
+// These controls need the settings/tab providers; keep the actual send/stop buttons under test.
+vi.mock("@/v4/composer/V4ComposerToolbar.js", () => ({
+  V4ComposerModeSwitch: () => null,
+  V4ComposerModelControls: () => null,
+}));
 vi.mock("@/hooks/usePlatform.js", () => ({
   usePlatform: () => ({}),
   useOptionalPlatform: () => null,
@@ -52,7 +57,12 @@ vi.mock("@/prompt-editor/ChatPromptEditor.js", async () => {
         } as unknown as NonNullable<typeof props.inputApiRef.current>;
       }, [props.inputApiRef]);
       return (
-        <>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            props.onSubmit(ref.current);
+          }}
+        >
           <textarea
             aria-label="Editor"
             placeholder={props.placeholder}
@@ -63,8 +73,11 @@ vi.mock("@/prompt-editor/ChatPromptEditor.js", async () => {
               props.onChange?.(event.target.value);
             }}
           />
-          <button onClick={() => props.onSubmit(ref.current)}>Invoke editor submit</button>
-        </>
+          {props.submitControl}
+          <button type="button" onClick={() => props.onSubmit(ref.current)}>
+            Invoke editor submit
+          </button>
+        </form>
       );
     },
   };
@@ -299,11 +312,14 @@ it.each([false, true])(
     const feedback = screen.getByText("describe it").closest("[data-local-user-input]");
     expect(feedback?.textContent).toContain(pasted.fileName);
     expect(screen.queryByText("Sending…")).toBeNull();
+    expect(screen.getByTestId("v4-stop").hasAttribute("disabled")).toBe(true);
     expect(editorValue()).toBe("");
     if (edited) fireEvent.change(screen.getByRole("textbox"), { target: { value: "next draft" } });
     fireEvent.click(submit);
     await act(async () => gate.reject(new Error("admission refused")));
     expect(screen.queryByText("Sending…")).toBeNull();
+    expect(screen.queryByTestId("v4-stop")).toBeNull();
+    expect(screen.getByTestId("v4-composer-send").hasAttribute("disabled")).toBe(false);
     expect(editorValue()).toBe(edited ? "next draft" : "describe it");
     expect(pastedChips()).toBe(1);
     expect(send).toHaveBeenCalledTimes(1);
@@ -333,7 +349,12 @@ it.each([false, true])(
       wrapper,
     });
     await waitFor(() => expect(editorValue()).toBe("repeat"));
-    fireEvent.click(screen.getByRole("button", { name: "Invoke editor submit" }));
+    fireEvent.click(screen.getByTestId("v4-composer-send"));
+    const starting = screen.getByTestId("v4-stop");
+    expect(starting.getAttribute("aria-busy")).toBe("true");
+    expect(starting.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(starting);
+    expect(props.onStop).not.toHaveBeenCalled();
     await waitFor(() => expect(props.onSendText).toHaveBeenCalledTimes(1));
     const bubble = screen.getByText("repeat");
     expect(bubble.closest("[data-local-user-input]")).not.toBeNull();
@@ -349,6 +370,38 @@ it.each([false, true])(
     expect(screen.queryByText("repeat")).toBeNull();
     expect(screen.queryByText("Sending…")).toBeNull();
     expect(screen.queryByText("Submitted. Syncing task history…")).toBeNull();
+    expect(screen.getByTestId("v4-stop")).toBe(starting); // row and ACK are both in; control is still in transit
+    const running: ConversationSnapshot = {
+      ...snapshot,
+      control: {
+        ...snapshot.control,
+        phase: "running",
+        sessionEnded: false,
+        canStop: true,
+        stopState: "stoppable",
+      },
+    };
+    view.rerender(
+      <ConversationComposer
+        {...props}
+        snapshot={running}
+        inputActivityRevision={11}
+        runControlRevision={1}
+      />,
+    );
+    const stop = screen.getByRole("button", { name: "Stop" });
+    expect(stop.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(stop);
+    expect(props.onStop).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "next prompt" } });
+    expect(screen.getByTestId("v4-composer-send").hasAttribute("disabled")).toBe(false);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    view.rerender(
+      <ConversationComposer {...props} inputActivityRevision={11} runControlRevision={2} />,
+    );
+    expect(screen.queryByTestId("v4-stop")).toBeNull();
+    expect(screen.getByTestId("v4-composer-send")).toBeTruthy();
   },
 );
 
@@ -375,6 +428,7 @@ it("shows the first draft message before the session has even been created", asy
   await waitFor(() => expect(editorValue()).toBe("first input"));
   fireEvent.click(screen.getByRole("button", { name: "Invoke editor submit" }));
   expect(document.querySelector("[data-local-user-input]")?.textContent).toBe("first input");
+  expect(screen.getByTestId("v4-stop").getAttribute("aria-busy")).toBe("true");
   await waitFor(() => expect(editorValue()).toBe(""));
   await act(async () => gate.reject(new Error("not admitted")));
   expect(document.querySelector("[data-local-user-input]")).toBeNull();

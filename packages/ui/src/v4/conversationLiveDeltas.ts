@@ -31,6 +31,41 @@ export function hasNewProjectedInput(
   );
 }
 
+/** A local start indicator hands off to run control, not to an ACK or an echoed user row. */
+export function hasProjectedRunControl(
+  previous: ConversationSnapshot | null,
+  next: ConversationSnapshot,
+  deltas?: readonly ConversationDelta[],
+): boolean {
+  if (!previous || previous.logEpoch !== next.logEpoch) return true;
+  const { control } = next;
+  if (control.canStop !== previous.control.canStop || control.phase !== previous.control.phase)
+    return control.canStop || control.sessionEnded || control.phase === "error";
+  if (!control.sessionEnded) return false;
+  if (deltas) {
+    // A short run can start and finish in one frame. Merely retransmitting the previous
+    // idle control (e.g. clearing an old error) is not a lifecycle transition.
+    let changedHeader = false;
+    for (const d of deltas) {
+      if (d.op === "state.updated" && d.patch.control?.canStop) return true;
+      if (
+        (d.op === "row.appended" || d.op === "row.upserted") &&
+        d.row.kind === "turnHeader" &&
+        d.row.state !== "running"
+      )
+        changedHeader = true;
+    }
+    if (!changedHeader) return false;
+  }
+  const last = next.rows.window.findLast((row) => row.kind === "turnHeader");
+  const prior = previous.rows.window.findLast((row) => row.kind === "turnHeader");
+  return Boolean(
+    last &&
+    last.state !== "running" &&
+    (last.turnId !== prior?.turnId || last.state !== prior.state || last.endedAt !== prior.endedAt),
+  );
+}
+
 /** Frame-local identity admission, not another accepted body store. */
 function canonicalAppends(
   snapshot: ConversationSnapshot,

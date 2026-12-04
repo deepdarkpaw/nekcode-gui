@@ -25,6 +25,7 @@ const CLOSED_STATE: ConversationStoreState = {
   lastError: null,
   optimisticCommands: [],
   inputActivityRevision: 0,
+  runControlRevision: 0,
   loadingOlder: false,
   historyError: null,
   historyRequest: null,

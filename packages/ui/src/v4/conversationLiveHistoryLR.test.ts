@@ -38,6 +38,26 @@ async function setup(initial = livePage(0, 20)) {
 }
 
 describe("LR bounded live history renderer", () => {
+  it("hands the local busy button off on run/settle control, not an unrelated row or ACK", async () => {
+    const h = await setup();
+    const revision = () => h.store.getState().runControlRevision;
+    const initial = revision();
+    h.store.markCommandPending({ type: "sendText", commandId: "direct", issuedAt: 0 });
+    h.store.expectAcceptedInputProjection("direct", "topicActivity");
+    h.append(20);
+    expect(revision()).toBe(initial);
+    const idle = h.store.getState().snapshot!.control;
+    h.send([{ op: "state.updated", patch: { control: { ...idle } } }]);
+    expect(revision()).toBe(initial); // a stale idle sync cannot turn the button back into an arrow
+    const running = { ...idle, phase: "running" as const, sessionEnded: false, canStop: true };
+    h.send([
+      { op: "state.updated", patch: { control: running } },
+      { op: "state.updated", patch: { control: idle } },
+    ]);
+    expect(h.store.getState().snapshot!.control.canStop).toBe(false);
+    expect(revision()).toBe(initial + 1); // even when React never painted the running snapshot
+  });
+
   it("native ACKs don't trigger history resync on a healthy input stream, but a silent topic is recovered once", async () => {
     const h = await setup();
     vi.useFakeTimers();

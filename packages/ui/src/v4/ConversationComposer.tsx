@@ -209,6 +209,7 @@ interface SendingInput {
   scopeKey: string;
   preview?: LocalUserInput;
   atInputRevision: number;
+  atRunControlRevision: number;
   priorError: ConversationSnapshot["control"]["lastError"];
   logEpoch?: string;
   admitted?: boolean;
@@ -347,6 +348,8 @@ function arePromptHistoryEntriesEqual(left: readonly string[], right: readonly s
 interface ConversationComposerProps {
   snapshot: ConversationSnapshot | null;
   inputActivityRevision?: number;
+  runControlRevision?: number;
+  awaitingCreatedSessionSnapshot?: boolean;
   /** 草稿 scope（sessionId；draft 态 null → "__draft__" scope）。 */
   sessionId?: string | null;
   /** Skill catalog authority；草稿预热完成后为 prewarmSessionId，不改变 task/draft 身份。 */
@@ -471,6 +474,8 @@ function formatAttachmentLineCount(attachment: ChatComposerAttachment, locale: s
 function ConversationComposerImpl({
   snapshot,
   inputActivityRevision = 0,
+  runControlRevision = 0,
+  awaitingCreatedSessionSnapshot = false,
   sessionId = null,
   skillCatalogSessionId = sessionId,
   draftMode = false,
@@ -530,13 +535,20 @@ function ConversationComposerImpl({
   const [text, setText] = useState("");
   const [sending, setSending] = useState<SendingInput | null>(null);
   const pending = sending !== null && !sending.admitted;
-  const displayPreview =
+  const currentDirectInput =
     sending?.preview !== undefined &&
     sending.scopeKey === configPickerScopeKey &&
     sending.logEpoch === snapshot?.logEpoch &&
-    sending.atInputRevision === inputActivityRevision &&
     (!snapshot?.control.lastError || snapshot.control.lastError === sending.priorError);
-  if (sending?.admitted && !displayPreview) setSending(null);
+  const displayPreview = currentDirectInput && sending.atInputRevision === inputActivityRevision;
+  // The row and the run-control frame can arrive in either order. Neither an echoed row
+  // nor admission alone is a reason to flash the idle arrow again.
+  const awaitingRunControl =
+    currentDirectInput &&
+    sending.atRunControlRevision === runControlRevision &&
+    !snapshot?.control.canStop &&
+    !snapshot?.control.readOnly;
+  if (sending?.admitted && !displayPreview && !awaitingRunControl) setSending(null);
   const [configPickerState, setConfigPickerState] = useState<{
     scopeKey: string;
     activePicker: V4ComposerConfigPicker | null;
@@ -1155,7 +1167,11 @@ function ConversationComposerImpl({
     attachmentsReady &&
     canSubmitSelection;
   // 旧 UI 状态机：streaming + 空草稿 → Stop；有草稿 → 发送键（入队）。
-  const showStopControl = canStop && !hasDraftToSubmit;
+  const startingRun =
+    !awaitingCompactionSend && (awaitingRunControl || awaitingCreatedSessionSnapshot);
+  const showStopControl =
+    (canStop || startingRun) &&
+    (!hasDraftToSubmit || (pending && currentDirectInput && !awaitingCompactionSend));
 
   useEffect(() => {
     if (!canSend) setSendTooltipOpen(false);
@@ -1218,6 +1234,7 @@ function ConversationComposerImpl({
         scopeKey: submittedScope,
         logEpoch: current?.logEpoch,
         atInputRevision: inputActivityRevision,
+        atRunControlRevision: runControlRevision,
         priorError: current?.control.lastError ?? null,
         ...(directInput
           ? {
@@ -1430,6 +1447,7 @@ function ConversationComposerImpl({
     },
     [
       inputActivityRevision,
+      runControlRevision,
       draftMode,
       attachmentsApi,
       conversationSelectionReferences,
@@ -1618,7 +1636,7 @@ function ConversationComposerImpl({
     ? intl.formatMessage({ id: modifierTooltip.titleId })
     : sendTooltipTitle;
   const resolvedSendTooltipShortcut = modifierTooltip?.shortcut ?? sendShortcut;
-  const stopTooltipTitle = intl.formatMessage({ id: "chat.stop" });
+  const stopTooltipTitle = intl.formatMessage({ id: startingRun ? "chat.preparing" : "chat.stop" });
   const visibleError = error && !shouldSuppressChatErrorBanner(error) ? error : null;
   useEffect(() => {
     if (visibleError)
@@ -2011,16 +2029,20 @@ function ConversationComposerImpl({
           />
         </span>
         {showStopControl ? (
-          <ControlHintTooltip title={stopTooltipTitle} shortcut="Esc">
+          <ControlHintTooltip title={stopTooltipTitle} shortcut={canStop ? "Esc" : undefined}>
             <Button
               type="button"
               variant="secondary"
               size="icon-md"
+              disabled={!canStop}
+              aria-busy={startingRun || undefined}
               onClick={handleStopClick}
               data-testid={TID_V4_STOP}
               aria-label={stopTooltipTitle}
             >
-              <SquareIcon className="size-4 fill-current" />
+              <SquareIcon
+                className={cn("size-4 fill-current", startingRun && "motion-safe:animate-pulse")}
+              />
               <span className="sr-only">{stopTooltipTitle}</span>
             </Button>
           </ControlHintTooltip>
@@ -2076,6 +2098,8 @@ function ConversationComposerImpl({
       sendTooltipTitle,
       sessionId,
       showStopControl,
+      canStop,
+      startingRun,
       stopTooltipTitle,
       workspaceIdentity,
       workspacePath,
