@@ -29,6 +29,13 @@ export function ConversationHistoryHeader({
   const error = navigationError ?? controls.error ?? controls.directory.error;
   const loadingLabel = intl.formatMessage({ id: "chat.message.bodyPreview.loading" });
   const remaining = olderTurnCount(controls.history);
+  if (
+    !controls.history.hasOlder &&
+    !selectionOnly &&
+    !(controls.directoryQuery && controls.directory.hasMore) &&
+    !error
+  )
+    return null;
   return (
     <div className="flex flex-col items-center gap-2 px-4 py-3 text-ui-sm text-foreground-subtle">
       {controls.history.hasOlder ? (
@@ -71,7 +78,11 @@ export function ConversationHistoryHeader({
             variant="outline"
             size="xs"
             successFeedback="none"
-            onClick={controls.directory.error ? controls.directory.reload : controls.retry}
+            onClick={
+              !controls.error && controls.directory.error
+                ? controls.directory.reload
+                : controls.retry
+            }
           >
             {intl.formatMessage({ id: "chat.message.bodyPreview.retry" })}
           </AsyncButton>

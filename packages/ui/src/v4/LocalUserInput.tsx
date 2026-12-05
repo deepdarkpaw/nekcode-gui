@@ -1,5 +1,8 @@
 import { createContext, useContext, useLayoutEffect, useState } from "react";
 import type { ChatComposerAttachment } from "@/lib/chatAttachments.js";
+import { MessageAction, MessageActions } from "@/components/ai-elements/message.js";
+import { ConversationUserInputBody } from "./ConversationUserInputBody.js";
+import { turnContentClass } from "./conversationLayout.js";
 import { ConversationUserInputContent } from "./ConversationUserInputContent.js";
 
 export const userInputBubbleClass =
@@ -48,24 +51,26 @@ function LocalAttachment({ item }: { item: ChatComposerAttachment }) {
 
 export function LocalUserInputView({ input }: { input: LocalUserInput }) {
   return (
-    <div
-      data-local-user-input="true"
-      className="flex flex-col items-end gap-2 px-4 py-3 @md/conversation:px-6"
-    >
-      {input.attachments.length > 0 && (
-        <div className="flex max-w-full flex-wrap justify-end gap-2">
-          {input.attachments.map((item) => (
-            <LocalAttachment key={item.id} item={item} />
-          ))}
-        </div>
-      )}
-      {input.text && (
-        <div className={userInputBubbleClass}>
-          <div className="max-h-[120px] overflow-hidden whitespace-pre-wrap break-words">
-            <ConversationUserInputContent text={input.text} />
+    <section data-local-user-input="true" className={turnContentClass()}>
+      <div className="group/user-row flex flex-col items-end">
+        {input.attachments.length > 0 && (
+          <div className="mb-2 flex max-w-xl flex-wrap justify-end gap-2">
+            {input.attachments.map((item) => (
+              <LocalAttachment key={item.id} item={item} />
+            ))}
           </div>
-        </div>
-      )}
-    </div>
+        )}
+        {input.text && (
+          <div data-v4-user-input-bubble="true" className={userInputBubbleClass}>
+            <ConversationUserInputBody contentText={input.text}>
+              <ConversationUserInputContent text={input.text} />
+            </ConversationUserInputBody>
+          </div>
+        )}
+        <MessageActions aria-hidden="true" className="invisible mt-1">
+          <MessageAction disabled />
+        </MessageActions>
+      </div>
+    </section>
   );
 }

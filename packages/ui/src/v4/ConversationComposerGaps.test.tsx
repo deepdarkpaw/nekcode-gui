@@ -435,6 +435,59 @@ it("shows the first draft message before the session has even been created", asy
   expect(editorValue()).toBe("first input");
 });
 
+it("keeps first input in place across its draft promotion until the user row is visible", async () => {
+  const gate = Promise.withResolvers<ConversationComposerSendResult>();
+  const text = "x".repeat(540);
+  const props = {
+    workspacePath: "/promote",
+    composerDraft: { text, updatedAt: 1 },
+    updateComposerContent: vi.fn(),
+    replaceComposerDraft: vi.fn(),
+    onSendText: () => gate.promise,
+    onStop: vi.fn(),
+    onSelectModel: vi.fn(),
+    onSelectThought: vi.fn(),
+    onSwitchMode: vi.fn(),
+    attachmentPut: vi.fn(),
+  };
+  const view = render(<ConversationComposer {...props} snapshot={null} draftMode />, { wrapper });
+  await waitFor(() => expect(editorValue()).toBe(text));
+  fireEvent.click(screen.getByTestId("v4-composer-send"));
+  const bubble = document.querySelector("[data-local-user-input] [data-v4-user-input-bubble]");
+  expect(bubble?.textContent).toBe(text);
+  await act(async () => gate.resolve("started"));
+  view.rerender(
+    <ConversationComposer {...props} sessionId="child" snapshot={null} promotedDraftSession />,
+  );
+  expect(document.querySelector("[data-v4-user-input-bubble]")).toBe(bubble);
+  view.rerender(
+    <ConversationComposer
+      {...props}
+      sessionId="child"
+      promotedDraftSession
+      snapshot={{
+        ...snapshot,
+        rows: {
+          window: [
+            {
+              kind: "userInput",
+              rowId: 1,
+              turnId: "t",
+              createdAt: 1,
+              createdAtSeq: 1,
+              origin: "realUser",
+              text,
+            },
+          ],
+          totalCount: 1,
+          firstRowId: 1,
+        },
+      }}
+    />,
+  );
+  expect(document.querySelector("[data-local-user-input]")).toBeNull();
+});
+
 it("drops a removed image from the autosaved draft", async () => {
   const owner = renderWithDraftOwner(
     "/project-removed-attachment",

@@ -180,7 +180,6 @@ import type { ComposerSubmissionConfig } from "@/v4/composer/composerSubmissionC
 import { resolveAttachableShareContext } from "@/lib/conversationShareContext.js";
 
 const MODEL_SELECTION_LOADING_STATE: ModelSelectionState = { status: "loading" };
-const SEND_PREVIEW_CHARS = 512;
 
 export interface ConversationComposerSendOptions {
   /** 点击发送时复制的配置；null 表示未完成选择，Host 不得从 Session 补齐。 */
@@ -349,7 +348,7 @@ interface ConversationComposerProps {
   snapshot: ConversationSnapshot | null;
   inputActivityRevision?: number;
   runControlRevision?: number;
-  awaitingCreatedSessionSnapshot?: boolean;
+  promotedDraftSession?: boolean;
   /** 草稿 scope（sessionId；draft 态 null → "__draft__" scope）。 */
   sessionId?: string | null;
   /** Skill catalog authority；草稿预热完成后为 prewarmSessionId，不改变 task/draft 身份。 */
@@ -475,7 +474,7 @@ function ConversationComposerImpl({
   snapshot,
   inputActivityRevision = 0,
   runControlRevision = 0,
-  awaitingCreatedSessionSnapshot = false,
+  promotedDraftSession = false,
   sessionId = null,
   skillCatalogSessionId = sessionId,
   draftMode = false,
@@ -535,12 +534,24 @@ function ConversationComposerImpl({
   const [text, setText] = useState("");
   const [sending, setSending] = useState<SendingInput | null>(null);
   const pending = sending !== null && !sending.admitted;
+  const ownPromotion =
+    promotedDraftSession && sending?.scopeKey === `${workspaceKey}\0${V4_DRAFT_SCOPE_ROOT}`;
   const currentDirectInput =
     sending?.preview !== undefined &&
-    sending.scopeKey === configPickerScopeKey &&
-    sending.logEpoch === snapshot?.logEpoch &&
+    (ownPromotion ||
+      (sending.scopeKey === configPickerScopeKey &&
+        (draftMode || sending.logEpoch === snapshot?.logEpoch))) &&
     (!snapshot?.control.lastError || snapshot.control.lastError === sending.priorError);
-  const displayPreview = currentDirectInput && sending.atInputRevision === inputActivityRevision;
+  // A prewarm can receive the row before promotion, when the draft timeline still hides it.
+  // Retire the receipt only when this pane can actually display the authoritative input.
+  const displayPreview =
+    currentDirectInput &&
+    (draftMode ||
+      (ownPromotion
+        ? !snapshot?.rows.window.some(
+            (row) => row.kind === "userInput" && row.origin === "realUser",
+          )
+        : sending.atInputRevision === inputActivityRevision));
   // The row and the run-control frame can arrive in either order. Neither an echoed row
   // nor admission alone is a reason to flash the idle arrow again.
   const awaitingRunControl =
@@ -1168,7 +1179,7 @@ function ConversationComposerImpl({
     canSubmitSelection;
   // 旧 UI 状态机：streaming + 空草稿 → Stop；有草稿 → 发送键（入队）。
   const startingRun =
-    !awaitingCompactionSend && (awaitingRunControl || awaitingCreatedSessionSnapshot);
+    !awaitingCompactionSend && (awaitingRunControl || (promotedDraftSession && !snapshot));
   const showStopControl =
     (canStop || startingRun) &&
     (!hasDraftToSubmit || (pending && currentDirectInput && !awaitingCompactionSend));
@@ -1239,10 +1250,7 @@ function ConversationComposerImpl({
         ...(directInput
           ? {
               preview: {
-                text:
-                  trimmed.length > SEND_PREVIEW_CHARS
-                    ? `${trimmed.slice(0, SEND_PREVIEW_CHARS)}…`
-                    : trimmed,
+                text: trimmed,
                 attachments: attachmentsApi.attachments,
               },
             }

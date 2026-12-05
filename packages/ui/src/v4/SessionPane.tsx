@@ -2241,7 +2241,7 @@ export function SessionPane({
             if (ack.status === "accepted") {
               prewarm.promote();
               handleDraftSessionCreated(prewarm.sessionId, groupedDraftTaskAtSend);
-              return;
+              return "started" as const;
             }
             // failed ACK 也可能发生在 runtime 已启动、但 TurnStarted projection commit
             // 超时之后；模型工具副作用无法靠 failed ACK 回滚，不能自动换 command 重跑。
@@ -2292,7 +2292,7 @@ export function SessionPane({
             throw new Error("createSession 缺少 sessionId");
           }
           handleDraftSessionCreated(result.sessionId, groupedDraftTaskAtSend);
-          return;
+          return "started" as const;
         }
         // 本地 desktop localPath 是零拷贝 ready，不依赖 attachment transaction；极短窗口内
         // 预热 session 可能还未返回。此时仍可先创建空 session，再提交现成 ref，发送点击内
@@ -2327,7 +2327,7 @@ export function SessionPane({
           throw new Error(sendAck.reasonCode ?? "sendText 被拒绝");
         }
         handleDraftSessionCreated(newSessionId, groupedDraftTaskAtSend);
-        return;
+        return "started" as const;
       }
       // 附件 ref 已在 composer 预传状态机中收口。
       const ack = await dispatchCommand(
@@ -3169,7 +3169,6 @@ export function SessionPane({
   // 若只有 status panel 内部知道自动展开态，而 timeline/composer 未同步调整布局，
   // 宽屏下就会出现面板覆盖内容。因此外层布局也必须使用同一展开状态。
   const shouldUseStatusPanelInlineLayout =
-    !isDraft &&
     shouldUseConversationStatusPanelInlineLayout({
       hasContent: statusPanelModel.hasContent,
       variant: statusPanelVariant,
@@ -3552,7 +3551,7 @@ export function SessionPane({
       replaceComposerDraft={replaceComposerDraft}
       inputActivityRevision={state.inputActivityRevision}
       runControlRevision={state.runControlRevision}
-      awaitingCreatedSessionSnapshot={sessionId !== null && newlyCreatedSessionIdRef.current === sessionId && !snapshot}
+      promotedDraftSession={sessionId !== null && newlyCreatedSessionIdRef.current === sessionId}
       submissionReady={composerSubmissionReady && !showLiveHistoryNotice && !modelCycle.pending}
       updateComposerContent={updateComposerContent}
       createSubmissionFromComposer={createSubmissionFromComposer}

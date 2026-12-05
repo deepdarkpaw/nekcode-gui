@@ -23,6 +23,7 @@ import { cn } from "@/components/lib/utils.js";
 import { Checkbox } from "@/components/ui/checkbox.js";
 import { MessageActions } from "@/components/ai-elements/message.js";
 import { SubagentLinkProvider } from "@/components/ai-elements/subagent-link.js";
+import { turnContentClass } from "./conversationLayout.js";
 import { ConversationWorkWindow } from "./ConversationWorkWindow.js";
 import { ConversationLiveToolResults } from "./ConversationLiveToolResults.js";
 import {
@@ -876,10 +877,7 @@ function ConversationTurnGroupImpl({
       data-turn-key={unit.key}
       // 只含维护型分割线（modelChange / compact）的 unit 没有正文，
       // 继续按普通轮留 pt-14 + pb-5 会让相邻两条分割线之间出现几十像素空白。
-      className={cn(
-        "relative mx-auto flex w-full flex-col gap-5 px-4 @md/conversation:px-6",
-        unit.timelineOnly ? "pt-1 pb-1" : "pt-14 pb-5",
-      )}
+      className={turnContentClass(unit.timelineOnly)}
     >
       {unit.leadingBoundaryRows.map((row) => (
         <ConversationTurnRow

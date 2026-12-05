@@ -41,6 +41,7 @@ import { splitConversationTimelineLiveTail } from "@/v4/conversationTimelineLive
 import {
   getConversationContentWidthClassName,
   getConversationStatusPanelOffsetClassName,
+  timelineColumnClass,
 } from "@/v4/conversationLayout.js";
 import {
   buildConversationTurnRenderUnits,
@@ -2097,7 +2098,7 @@ function ConversationTimelineImpl({
                     // 默认（< 1280px）过渡 width/max-width/transform，让 w-full ↔ max-w-4xl
                     // 的中等宽度切换平滑；≥1280px 触发的面板让位（max-w-6xl + 168px 左移）
                     // 用 @min-[1280px] 降级为只过渡 transform，避免大范围跳变叠加位移抖动。
-                    "relative mx-auto w-full shrink-0 transition-[width,max-width,transform] duration-150 ease-out @min-[1280px]/conversation:transition-[transform]",
+                    timelineColumnClass,
                     contentWidthClassName,
                     summaryPanelInlineOffsetClassName,
                   )}
@@ -2144,7 +2145,7 @@ function ConversationTimelineImpl({
                     data-v4-timeline-content-column="true"
                     className={cn(
                       // ≥1280px 面板让位时降级为只过渡 transform，避免大范围跳变叠加位移抖动。
-                      "relative mx-auto w-full shrink-0 transition-[width,max-width,transform] duration-150 ease-out @min-[1280px]/conversation:transition-[transform]",
+                      timelineColumnClass,
                       contentWidthClassName,
                       summaryPanelInlineOffsetClassName,
                     )}
@@ -2212,8 +2213,9 @@ function ConversationTimelineImpl({
                 ) : null}
                 {localInput && (
                   <div
+                    data-v4-timeline-content-column="true"
                     className={cn(
-                      "relative mx-auto w-full",
+                      timelineColumnClass,
                       contentWidthClassName,
                       summaryPanelInlineOffsetClassName,
                     )}
