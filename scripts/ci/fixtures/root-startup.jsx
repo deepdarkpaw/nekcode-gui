@@ -15,7 +15,6 @@ registerNekSettingsApis(config, host);
 
 const params = new URLSearchParams(location.search);
 const mode = params.get("mode") || "restored";
-const modelMode = params.get("models") || "ready";
 window.startupFixture = {
   calls: [],
   forbidden: [],
@@ -40,7 +39,6 @@ const forbidden = (name) => {
   throw new Error(`Unexpected IO: ${name}`);
 };
 const events = new Map();
-const modelView = { revision: 1, providers: [] };
 const serviceValues = {
   broadcastService: { onMessage: () => ({ dispose() {} }), async send() {} },
   settingService: {
@@ -54,17 +52,11 @@ const serviceValues = {
     },
   },
   modelSelectionService: {
-    // 与 useModelSelectionServiceView 一致：动态失效信号按目标订阅，不携带快照。
-    onDynamicDidChange: () => () => ({ dispose() {} }),
+    // Model selection and retry belong to the consuming pane, never to the startup shell.
+    onDynamicDidChange: () => forbidden("root.modelSelection.subscribe"),
     async getView() {
       fixture.modelReads++;
-      if (modelMode === "pending")
-        return new Promise((resolve) => {
-          fixture.resolveModels = () => resolve(modelView);
-        });
-      if (modelMode === "failure" && fixture.modelReads === 1)
-        throw new Error("Fixture model settings failure");
-      return modelView;
+      return forbidden("root.modelSelection.getView");
     },
   },
   nekWorkspaceConfigService: {

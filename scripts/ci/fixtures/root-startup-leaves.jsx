@@ -1,6 +1,6 @@
 import { useTabStore } from "../../../packages/ui/src/store/TabStoreProvider.js";
 
-// 只替换重型显示叶子；Root、模型读取、TabStore/恢复和平台编排均使用产品实现。
+// 只替换重型显示叶子；Root、TabStore/恢复和平台编排均使用产品实现。
 export function RootWorkspaceContent({ workspaceShellPath, isSettingsTabActive }) {
   const addSettingsTab = useTabStore((state) => state.openSettingsTab);
   return (

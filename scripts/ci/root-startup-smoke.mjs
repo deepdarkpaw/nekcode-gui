@@ -101,12 +101,12 @@ try {
     await page.getByRole("region", { name: "Workspace ready" }).waitFor();
   };
   for (const mode of ["restored", "initial", "empty"]) {
-    await visit(`mode=${mode}&models=pending`);
+    await visit(`mode=${mode}`);
     assert.equal(
       await page.getByTestId("workspace-path").innerText(),
       `/fixture/${mode === "empty" ? "default" : mode}`,
     );
-    assert.equal(await page.evaluate(() => window.startupFixture.modelReads), 1);
+    assert.equal(await page.evaluate(() => window.startupFixture.modelReads), 0);
     assert.equal(await page.evaluate(() => window.startupFixture.reloadListeners), 1);
     assert.equal(
       await page.evaluate(() => window.startupFixture.directoryCreates),
@@ -115,22 +115,9 @@ try {
     );
     await page.getByRole("button", { name: "Open settings", exact: true }).click();
     await page.getByRole("region", { name: "Settings ready" }).waitFor();
-    await page.evaluate(() => window.startupFixture.resolveModels());
     assert.deepEqual(await page.evaluate(() => window.startupFixture.forbidden), []);
   }
-  for (const locale of ["zh-CN", "en-US"]) {
-    await visit(`mode=restored&models=failure&locale=${locale}`);
-    const retry = page.getByRole("button", {
-      name: locale === "zh-CN" ? "重试" : "Retry",
-      exact: true,
-    });
-    await retry.waitFor();
-    await retry.click();
-    await retry.waitFor({ state: "hidden" });
-    assert.equal(await page.getByTestId("workspace-path").innerText(), "/fixture/restored");
-    assert.equal(await page.evaluate(() => window.startupFixture.modelReads), 2);
-  }
-  await visit("mode=initial&platform=web&models=pending");
+  await visit("mode=initial&platform=web");
   assert.equal(await page.getByTestId("workspace-path").innerText(), "/fixture/initial");
   for (const recovery of ["retry", "folder"]) {
     const zh = recovery === "retry";
@@ -181,22 +168,18 @@ try {
   await page.evaluate(() => window.startupFixture.resolveDirectory());
   await page.getByTestId("root-startup-loading").waitFor({ state: "hidden" });
   assert.equal(await page.getByTestId("workspace-path").innerText(), "/fixture/newly-opened");
-  await page.goto(
-    `http://127.0.0.1:${server.address().port}/?mode=directory-pending&models=pending`,
-  );
+  await page.goto(`http://127.0.0.1:${server.address().port}/?mode=directory-pending`);
   await page.waitForFunction(() => typeof window.startupFixture.resolveDirectory === "function");
   await page.evaluate(() => window.startupFixture.unmount());
   await page.getByText("Unmounted", { exact: true }).waitFor();
-  await page.evaluate(() => {
-    window.startupFixture.resolveDirectory();
-    window.startupFixture.resolveModels();
-  });
+  await page.evaluate(() => window.startupFixture.resolveDirectory());
+  assert.deepEqual(await page.evaluate(() => window.startupFixture.forbidden), []);
   assert.deepEqual(await page.evaluate(() => window.startupFixture.platformListeners), {});
   assert.equal(await page.evaluate(() => window.startupFixture.reloadListeners), 0);
   assert.deepEqual(requests, []);
   assert.deepEqual(errors, []);
   console.log(
-    "Root startup walkthrough passed: pending models never block restoration/settings; model error retry, initial/empty/restored workspace, directory failure/cancel/retry/alternative folder, late results/unmount, Web entry, no Renderer OAuth IO.",
+    "Root startup walkthrough passed: no shell-owned model reads/subscription, initial/empty/restored workspace, settings, directory failure/cancel/retry/alternative folder, late results/unmount, Web entry, no Renderer OAuth IO.",
   );
 } catch (error) {
   const page = browser?.contexts()[0]?.pages()[0];
