@@ -221,6 +221,8 @@ export class NekAgentStatusChannel {
   private readonly entries = new Map<string, WorkspaceFeedEntry>();
   /** workspacePath → 该路径下的订阅键（同一路径可能有多个 workspaceIdentity）。 */
   private readonly keysByPath = new Map<string, Set<string>>();
+  /** At most one passive read per live writer. Lifecycle frames can overtake its metadata RPCs. */
+  private readonly pendingSnapshots = new Map<string, { compacting?: boolean }>();
   private subscriberCount = 0;
   private detachService: (() => void) | undefined;
 
@@ -249,15 +251,17 @@ export class NekAgentStatusChannel {
   }
 
   /** 会话被关闭：renderer 必须丢掉该会话的本地状态。 */
-  publishClosed(target: NekWorkspaceTarget, sessionKey: string): void {
+  publishClosed(target: NekWorkspaceTarget, sessionId: string, recordKey = sessionId): void {
+    this.pendingSnapshots.delete(recordKey);
     if (this.subscriberCount === 0) return;
-    this.fire(target.workspacePath, { kind: "closed", sessionKey });
+    this.fire(target.workspacePath, { kind: "closed", sessionKey: sessionId });
   }
 
   dispose(): void {
     this.detachService?.();
     this.detachService = undefined;
     this.subscriberCount = 0;
+    this.pendingSnapshots.clear();
     for (const entry of this.entries.values()) entry.emitter.dispose();
     this.entries.clear();
     this.keysByPath.clear();
@@ -295,12 +299,14 @@ export class NekAgentStatusChannel {
     if (keys && keys.size === 0) this.keysByPath.delete(entry.workspacePath);
     entry.emitter.dispose();
     if (this.subscriberCount > 0) return;
+    this.pendingSnapshots.clear();
     this.detachService?.();
     this.detachService = undefined;
   }
 
   private publishServiceEvent(event: NekAgentServiceEvent): void {
     if (event.type === "process_exit") {
+      this.pendingSnapshots.delete(event.session.sessionKey);
       this.fire(event.session.cwd, {
         kind: "event",
         sessionKey: event.session.sessionId,
@@ -311,6 +317,10 @@ export class NekAgentStatusChannel {
     if (event.type !== "rpc_event") return;
     const projected = projectNekStatusEvent(event.event);
     if (!projected) return;
+    if (projected.type === "compaction_start" || projected.type === "compaction_end") {
+      const pending = this.pendingSnapshots.get(event.session.sessionKey);
+      if (pending) pending.compacting = projected.type === "compaction_start";
+    }
     this.fire(event.session.cwd, {
       kind: "event",
       sessionKey: event.session.sessionId,
@@ -331,17 +341,31 @@ export class NekAgentStatusChannel {
   }
 
   private async publishSnapshot(workspacePath: string, sessionKey: string): Promise<void> {
+    if (this.pendingSnapshots.has(sessionKey)) return;
+    const pending: { compacting?: boolean } = {};
+    this.pendingSnapshots.set(sessionKey, pending);
     try {
       const snapshot = await this.service.getStatusSnapshot(sessionKey);
-      if (!snapshot || !this.keysByPath.has(workspacePath)) return;
+      if (
+        !snapshot ||
+        this.pendingSnapshots.get(sessionKey) !== pending ||
+        !this.keysByPath.has(workspacePath)
+      )
+        return;
       this.fire(workspacePath, {
         kind: "snapshot",
         sessionKey: snapshot.sessionKey,
-        snapshot: boundNekStatusSnapshot(snapshot),
+        snapshot: boundNekStatusSnapshot({
+          ...snapshot,
+          compacting: pending.compacting ?? snapshot.compacting,
+        }),
       });
     } catch (error) {
       // 快照失败不能静默：没有快照时状态卡保持上一份数据，日志给出可追的失败原因。
       this.logger?.warn("failed to publish nek status snapshot", error);
+    } finally {
+      if (this.pendingSnapshots.get(sessionKey) === pending)
+        this.pendingSnapshots.delete(sessionKey);
     }
   }
 

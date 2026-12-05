@@ -197,6 +197,41 @@ export const useNekStatusStore = create<NekStatusStoreStateWithSession>((set) =>
   reset: () => set({ sessions: EMPTY_SESSIONS, currentSessionKey: null }),
 }));
 
+/** Reserve synchronously (including across panes), then settle only this exact request. */
+export async function runSessionCompact(
+  sessionKey: string,
+  compact: () => Promise<void>,
+  describeError: (error: unknown) => string,
+): Promise<void> {
+  const request = { pending: true } as const;
+  useNekStatusStore.setState((state) => {
+    const session = state.sessions[sessionKey];
+    if (
+      !session?.stats ||
+      session.compaction?.phase === "running" ||
+      session.compactRequest?.pending
+    )
+      return state;
+    return {
+      sessions: { ...state.sessions, [sessionKey]: { ...session, compactRequest: request } },
+    };
+  });
+  if (useNekStatusStore.getState().sessions[sessionKey]?.compactRequest !== request) return;
+  let result: NekSessionStatus["compactRequest"];
+  try {
+    await compact();
+  } catch (error) {
+    result = { pending: false, error: describeError(error) };
+  }
+  useNekStatusStore.setState((state) => {
+    const session = state.sessions[sessionKey];
+    if (session?.compactRequest !== request) return state;
+    return {
+      sessions: { ...state.sessions, [sessionKey]: { ...session, compactRequest: result } },
+    };
+  });
+}
+
 export function selectNekSessionStatus(
   state: NekStatusStoreStateWithSession,
   sessionKey: string,

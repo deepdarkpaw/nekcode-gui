@@ -209,6 +209,42 @@ test("keeps duplicate and out-of-order status events unchanged", () => {
   assert.equal(retry.errorMessage.length, NEK_STATUS_FRAME_MAX_TEXT);
 });
 
+test("a late snapshot cannot resurrect an ended compaction or borrow another session's start", async () => {
+  const h = createFakeChannelService();
+  const gate = Promise.withResolvers<NekStatusSnapshot>();
+  h.service.getStatusSnapshot = () => gate.promise;
+  const channel = new NekAgentStatusChannel(h.service, undefined);
+  const target = { workspacePath: "/workspace" };
+  const frames: NekStatusFrame[] = [];
+  const sub = channel.onDynamic(target)((frame) => frames.push(frame));
+  try {
+    channel.publish(target, "record-1");
+    h.emitRpc({ type: "compaction_end", reason: "manual", aborted: false, willRetry: false });
+    h.emitRpc(
+      { type: "compaction_start", reason: "threshold" },
+      session({ sessionKey: "record-2", sessionId: "s2" }),
+    );
+    gate.resolve({ ...snapshot(), compacting: true });
+    await gate.promise;
+    assert.deepEqual(
+      frames.map((frame) => [
+        frame.sessionKey,
+        frame.kind === "snapshot"
+          ? frame.snapshot.compacting
+          : frame.kind === "event" && frame.event.type,
+      ]),
+      [
+        ["s1", "compaction_end"],
+        ["s2", "compaction_start"],
+        ["s1", false],
+      ],
+    );
+  } finally {
+    sub.dispose();
+    channel.dispose();
+  }
+});
+
 test("routes frames by workspace path for path and identity scoped subscriptions", () => {
   const fake = createFakeChannelService();
   const channel = new NekAgentStatusChannel(fake.service, undefined);

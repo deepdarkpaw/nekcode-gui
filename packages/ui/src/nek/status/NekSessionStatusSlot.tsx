@@ -62,6 +62,7 @@ export function NekSessionStatusSlot({ sessionKey, callbacks }: NekSessionStatus
         abort={statusActions.abort}
       />
       <NekCompactionBannerView
+        key={sessionKey}
         sessionKey={sessionKey}
         abortCompaction={statusActions.abortCompaction}
       />

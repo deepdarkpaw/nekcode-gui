@@ -244,7 +244,7 @@ export class NekAgentServiceAdapter implements IZCodeAgentService, NekAgentServi
     const result = await this.service.closeSession(binding.sessionKey);
     this.bindings.remove(input, input.sessionId);
     // nek status feed：会话关闭后 renderer 必须丢掉本地状态，不能继续显示上一次的行。
-    this.status.publishClosed(binding.target, binding.sessionId);
+    this.status.publishClosed(binding.target, binding.sessionId, binding.sessionKey);
     return result;
   }
 

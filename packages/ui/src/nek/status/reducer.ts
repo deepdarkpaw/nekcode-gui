@@ -159,7 +159,7 @@ export function reduceNekStatusEvent(
       };
     case "session_snapshot": {
       // 快照是权威事实，但仍要遵守 ST-1/ST-2：子代理走 mergeStateSubagents（终态不回退）。
-      // 压缩原因与排队正文只在事件里有，所以快照只用来"收掉"已经结束的压缩横幅与空队列。
+      // 迟订阅也要显示正在压缩，但不能凭快照捏造原因和开始时间。
       const merged = mergeStateSubagents(state, sessionKey, event.payload.state.subagents, now);
       return {
         state: updateTimestamp(
@@ -176,7 +176,11 @@ export function reduceNekStatusEvent(
             todos: event.payload.state.todos.slice(0, NEK_STATUS_MAX_TODOS),
             plans: event.payload.state.plans.slice(-NEK_STATUS_MAX_PLANS),
             activePlanPath: event.payload.state.activePlanPath,
-            compaction: event.payload.compacting ? merged.state.compaction : null,
+            compaction: !event.payload.compacting
+              ? null
+              : merged.state.compaction?.phase === "running"
+                ? merged.state.compaction
+                : { phase: "running" },
             queue:
               event.payload.pendingMessageCount === 0
                 ? { steering: [], followUp: [] }
@@ -226,6 +230,7 @@ export function reduceNekStatusEvent(
             running: false,
             retry: null,
             compaction: null,
+            compactRequest: undefined,
             queue: { steering: [], followUp: [] },
           },
           now,

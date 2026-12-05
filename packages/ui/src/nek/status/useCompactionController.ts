@@ -42,7 +42,7 @@ export function useCompactionController({
 }: CompactionControllerProps): CompactionController {
   const status = useNekStatusStore((state) => state.sessions[sessionKey]);
   const compaction = status?.compaction ?? null;
-  const now = useNowTicker(compaction?.phase === "running");
+  const now = useNowTicker(compaction?.phase === "running" && compaction.startedAt !== undefined);
   const cancelAction = useAsyncAction(abortCompaction, { successFeedbackMs: 0 });
   const dismissAction = useAsyncAction(
     async () => {
@@ -100,15 +100,18 @@ export function useCompactionController({
       onKeyDown: () => undefined,
     };
   }
-  const elapsedMs = Math.max(0, now - compaction.startedAt);
+  const elapsedMs =
+    compaction.startedAt === undefined ? undefined : Math.max(0, now - compaction.startedAt);
   return {
     view: {
       visible: true,
       phase: "running",
       reason: compaction.reason,
-      message: REASON_MESSAGES[compaction.reason],
+      message: compaction.reason
+        ? REASON_MESSAGES[compaction.reason]
+        : { id: "nek.status.usage.compacting" },
       elapsedMs,
-      elapsed: formatDuration(elapsedMs),
+      elapsed: elapsedMs === undefined ? undefined : formatDuration(elapsedMs),
       ...(status?.notices.at(-1)?.id === "nek.status.compaction.aborted"
         ? { notice: { id: "nek.status.compaction.aborted" } }
         : {}),

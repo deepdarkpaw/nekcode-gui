@@ -180,6 +180,72 @@ describe("retry, compaction, and usage controllers", () => {
     expect(result.current.view.state === "ready" && result.current.view.level).toBe("danger");
   });
 
+  it("keeps concurrent compactions and late RPC failures with their originating session across tab switches", async () => {
+    const store = useNekStatusStore.getState();
+    const a = Promise.withResolvers<void>();
+    const b = Promise.withResolvers<void>();
+    const actions = { a: vi.fn(() => a.promise), b: vi.fn(() => b.promise) };
+    for (const id of ["a", "b"]) store.setStats(id, { ...stats(), sessionId: id });
+    const { result, rerender } = renderHook(
+      ({ id }: { id: keyof typeof actions }) =>
+        useUsageIndicatorController({ sessionKey: id, onCompact: actions[id] }).actions.compact,
+      { initialProps: { id: "a" }, wrapper: intlWrapper },
+    );
+    act(() => {
+      void result.current.run();
+    });
+    expect(result.current.pending).toBe(true);
+    rerender({ id: "b" });
+    expect(result.current.enabled).toBe(true);
+    expect(result.current.pending).toBe(false);
+    act(() => {
+      void result.current.run();
+    });
+    rerender({ id: "a" });
+    expect(result.current.pending).toBe(true);
+    await act(async () => {
+      await result.current.run();
+    });
+    expect(actions.a).toHaveBeenCalledTimes(1);
+    rerender({ id: "b" });
+    await act(async () => {
+      a.reject(new Error("A only"));
+    });
+    expect(result.current.pending).toBe(true);
+    expect(result.current.error).toBeUndefined();
+    await act(async () => {
+      b.resolve();
+    });
+    expect(result.current.enabled).toBe(true);
+    rerender({ id: "a" });
+    expect(result.current.error).toBe("A only");
+    expect(result.current.enabled).toBe(true);
+  });
+
+  it("restores only the observed session's running compaction from a late snapshot", () => {
+    const store = useNekStatusStore.getState();
+    store.consumeEvent("a", {
+      type: "session_snapshot",
+      payload: {
+        sessionKey: "a",
+        running: false,
+        compacting: true,
+        pendingMessageCount: 0,
+        stats: stats(),
+        state: { mode: "agent", plans: [], todos: [], subagents: [] },
+      },
+    });
+    const { result, rerender } = renderHook(
+      ({ id }) => useCompactionController({ sessionKey: id, abortCompaction: vi.fn() }).view,
+      { initialProps: { id: "a" }, wrapper: intlWrapper },
+    );
+    expect(result.current.visible).toBe(true);
+    expect(result.current.reason).toBeUndefined();
+    expect(result.current.elapsed).toBeUndefined();
+    rerender({ id: "b" });
+    expect(result.current.visible).toBe(false);
+  });
+
   it("US-6: disables compact during compaction and calls it otherwise", async () => {
     useNekStatusStore.getState().setStats("s", stats(), 0);
     const onCompact = vi.fn().mockResolvedValue(undefined);

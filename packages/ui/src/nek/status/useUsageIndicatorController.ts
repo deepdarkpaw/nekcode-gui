@@ -1,6 +1,7 @@
 import { useMemo } from "react";
-import { useAsyncAction } from "@/hooks/useAsyncAction.js";
-import { useNekStatusStore } from "./store.js";
+import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { describeAsyncError } from "@/lib/asyncAction.js";
+import { runSessionCompact, useNekStatusStore } from "./store.js";
 import {
   ACTION_BUSY,
   type StatusActionHandle,
@@ -41,8 +42,9 @@ export function useUsageIndicatorController({
 }: UsageIndicatorControllerProps): UsageIndicatorController {
   const status = useNekStatusStore((state) => state.sessions[sessionKey]);
   const stats = status?.stats;
-  const compactAction = useAsyncAction(onCompact, { successFeedbackMs: 0 });
-  const pending = compactAction.state.status === "pending";
+  const { intl } = useZCodeIntl();
+  const request = status?.compactRequest;
+  const pending = request?.pending === true;
   const compacting = status?.compaction?.phase === "running";
   const compact: StatusActionHandle = useMemo(
     () => ({
@@ -53,13 +55,14 @@ export function useUsageIndicatorController({
         : pending
           ? { disabledReason: ACTION_BUSY }
           : {}),
-      pending,
-      error: compactAction.state.status === "error" ? compactAction.state.message : undefined,
-      run: async () => {
-        if (stats && !compacting && !pending) await compactAction.run();
-      },
+      pending: pending || compacting,
+      error: request?.pending === false ? request.error : undefined,
+      run: () =>
+        runSessionCompact(sessionKey, onCompact, (error) =>
+          describeAsyncError(error, intl.formatMessage({ id: "ui.asyncAction.failed" })),
+        ),
     }),
-    [compactAction, compacting, pending, stats],
+    [compacting, pending, request, stats, sessionKey, onCompact, intl],
   );
 
   if (!stats) {

@@ -56,8 +56,9 @@ export type RetryState =
 
 export interface CompactionRunningState {
   phase: "running";
-  reason: "manual" | "threshold" | "overflow";
-  startedAt: number;
+  /** A late subscriber may know only that compaction is running. */
+  reason?: "manual" | "threshold" | "overflow";
+  startedAt?: number;
 }
 
 export interface CompactionFailedState {
@@ -88,6 +89,8 @@ export interface NekSessionStatus {
   queue: NekStatusQueue;
   retry: RetryState | null;
   compaction: CompactionState | null;
+  /** Manual RPC feedback belongs to the session, independently of the mounted pane. */
+  compactRequest?: { pending: true } | { pending: false; error: string };
   stats?: NekSessionStats;
   statsStale: boolean;
   statsRefreshPending: boolean;
