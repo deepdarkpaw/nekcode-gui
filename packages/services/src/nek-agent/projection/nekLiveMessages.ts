@@ -20,11 +20,12 @@ import {
   isRedactedThinking,
   toEpochMs,
 } from "./nekRows.js";
-import { mergeToolResultRow } from "./nekToolResultRow.js";
+import { bashResultRow, mergeToolResultRow } from "./nekToolResultRow.js";
 import { NEK_PLAN_PREVIEW } from "./nekPlanArtifact.js";
 import { closeTurn, currentTurnId, ensureTurn, rowIdentity } from "./nekLiveTurn.js";
 import type { NekLiveContext } from "./nekLiveTurn.js";
-import { applySubagentDetails } from "./nekLiveTools.js";
+import { noticeSubagent } from "./nekSubagentRecords.js";
+import { applySubagentDetails, applySubagentProgress } from "./nekLiveTools.js";
 import { projectNekUserImages } from "./nekUserImages.js";
 import { projectNekUserFiles, readNekStoredAttachments, withNekUserFiles } from "./nekUserFiles.js";
 import { appendToolArgument } from "./nekToolInput.js";
@@ -364,6 +365,8 @@ function applyToolResultMessage(ctx: NekLiveContext, result: NekToolResultMessag
  * 它们不生成任何可见行，用户输入原样显示，`@agent:`/`@skill:` 的高亮由渲染层负责。
  */
 function applyCustomMessage(ctx: NekLiveContext, message: NekCustomMessage): void {
+  const finished = noticeSubagent(message);
+  if (finished) applySubagentProgress(ctx, finished);
   const files = readNekStoredAttachments(message);
   if (files) {
     // 同一次 durable submission 的事件顺序为 user -> attachments；start/end 重放均为幂等 upsert。
@@ -391,28 +394,13 @@ function applyBashExecutionMessage(ctx: NekLiveContext, bash: NekBashExecutionMe
   const timestamp = toEpochMs(bash.timestamp);
   const entityId = `bash:${timestamp}`;
   const rowId = ctx.store.allocate(entityId);
-  const failed = bash.exitCode !== undefined && bash.exitCode !== 0;
   ctx.store.add(
-    buildToolCallRow(rowIdentity(entityId, rowId, currentTurnId(ctx), timestamp), {
-      toolCallId: entityId,
-      toolName: "bash",
-      status: failed ? "error" : "success",
-      inputText: bash.command,
-      input: { command: bash.command },
-      output: {
-        text: bash.output,
-        display: {
-          kind: "bash_output",
-          output: bash.output.slice(0, 150_000),
-          truncated: bash.truncated,
-          ...(bash.fullOutputPath ? { outputPath: bash.fullOutputPath } : {}),
-        },
-      },
-      ...(failed
-        ? { error: { code: "exit_code", message: `exit ${bash.exitCode ?? "unknown"}` } }
-        : {}),
-      endedAt: timestamp,
-    }),
+    bashResultRow(
+      rowIdentity(entityId, rowId, currentTurnId(ctx), timestamp),
+      bash.command,
+      bash,
+      timestamp,
+    ),
   );
 }
 

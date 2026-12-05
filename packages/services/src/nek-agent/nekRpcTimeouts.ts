@@ -1,4 +1,6 @@
-import type { NekRpcCommandType } from "@zcode/shared/nek-protocol";
+import { setTimeout as delay } from "node:timers/promises";
+import { NekRpcBusyError } from "./nekRpcErrors.js";
+import type { NekModelReadContext, NekRpcCommandType } from "@zcode/shared/nek-protocol";
 
 /**
  * 每类命令的等待上限。
@@ -51,6 +53,46 @@ export const NEK_RPC_COMMAND_TIMEOUTS_MS: Readonly<Partial<Record<NekRpcCommandT
   get_project_trust: 60_000,
   set_project_trust: 60_000,
 };
+
+const RETRYABLE_READS = new Set<NekRpcCommandType>([
+  "get_info",
+  "get_state",
+  "get_session_stats",
+  "list_sessions",
+  "read_history_page",
+  "read_history_directory",
+  "read_history_subagent",
+  "read_session_metadata",
+  "get_model_catalog",
+  "get_available_models",
+  "get_model_scope",
+  "auth_status",
+  "list_resources",
+]);
+
+/** Retry one refused read, never a timeout or a mutation. Both attempts share the original deadline. */
+export async function withNekReadAdmission<T>(
+  command: NekRpcCommandType,
+  budget: number,
+  context: NekModelReadContext | undefined,
+  send: (deadline: number) => Promise<T>,
+): Promise<T> {
+  const deadline = Math.min(Date.now() + budget, context?.deadline ?? Infinity);
+  try {
+    return await send(deadline);
+  } catch (error) {
+    const waitMs = 100;
+    if (
+      !(error instanceof NekRpcBusyError) ||
+      !RETRYABLE_READS.has(command) ||
+      Date.now() + waitMs >= deadline
+    )
+      throw error;
+    context?.signal?.throwIfAborted();
+    await delay(waitMs, undefined, { signal: context?.signal });
+    return await send(deadline);
+  }
+}
 
 /** 某条命令的等待上限：调用方显式传入的优先，其次命令表，最后每个 client 的默认值。 */
 export function resolveNekRpcTimeoutMs(

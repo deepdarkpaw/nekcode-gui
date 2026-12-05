@@ -255,7 +255,15 @@ export class NekLocator {
 
   /** 解析启动器路径：配置 → PATH → 平台默认位置。 */
   async resolveLauncherPath(): Promise<string> {
-    const configured = this.options.configuredPath?.trim();
+    const explicit = this.options.configuredPath?.trim();
+    const override = this.deps.env.NEK_GUI_LAUNCHER_PATH?.trim();
+    if (!explicit && override && !platformPath(this.deps.platform).isAbsolute(override)) {
+      throw new NekLocatorError(
+        "failed",
+        "NEK_GUI_LAUNCHER_PATH must be an absolute launcher path",
+      );
+    }
+    const configured = explicit || override;
     if (configured) {
       const found = await findExisting(this.deps, configured);
       if (found) return found;

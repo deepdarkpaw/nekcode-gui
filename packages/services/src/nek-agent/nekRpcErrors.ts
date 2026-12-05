@@ -16,6 +16,17 @@ export class NekRpcCommandError extends Error {
   }
 }
 
+/** The nek scheduler refused admission; the command did not run. Other command failures are not retry signals. */
+export class NekRpcBusyError extends NekRpcCommandError {
+  readonly code = "NEK_RPC_BUSY";
+}
+
+export function nekCommandFailure(command: string, detail: string, id: string): NekRpcCommandError {
+  return /^nek is busy: \d+ requests are already waiting\. Retry when some finish\.$/u.test(detail)
+    ? new NekRpcBusyError(command, detail, id)
+    : new NekRpcCommandError(command, detail, id);
+}
+
 /** 命令在预算内没有响应。进程仍然健康，调用方可以重试。 */
 export class NekRpcTimeoutError extends Error {
   constructor(

@@ -19,13 +19,13 @@ import { NekExtensionUiRouter } from "./nekExtensionUiRouter.js";
 import { attachNekJsonlReader, serializeNekJsonLine } from "./jsonl.js";
 import {
   NekRpcClosedError,
-  NekRpcCommandError,
+  nekCommandFailure,
   NekRpcProcessExitedError,
   NekRpcTimeoutError,
   NekRpcWriteError,
 } from "./nekRpcErrors.js";
 import { attachNekStderrReader, NekStderrRingBuffer } from "./nekStderrRing.js";
-import { resolveNekRpcTimeoutMs } from "./nekRpcTimeouts.js";
+import { resolveNekRpcTimeoutMs, withNekReadAdmission } from "./nekRpcTimeouts.js";
 
 /**
  * nek `--mode rpc` 的 JSONL over stdio 客户端（与传输无关）。
@@ -182,18 +182,29 @@ export class NekRpcClient {
     command: NekRpcCommandOfType<C>,
     context?: NekModelReadContext,
   ): Promise<unknown> {
+    const budget = resolveNekRpcTimeoutMs(
+      command.type,
+      this.options.timeouts,
+      this.options.defaultTimeoutMs,
+    );
+    return withNekReadAdmission(command.type, budget, context, (deadline) =>
+      this.callOnce(command, deadline, context),
+    );
+  }
+
+  private async callOnce<C extends NekRpcCommandType>(
+    command: NekRpcCommandOfType<C>,
+    deadline: number,
+    context?: NekModelReadContext,
+  ): Promise<unknown> {
     context?.signal?.throwIfAborted();
     const id = typeof command.id === "string" && command.id !== "" ? command.id : this.allocateId();
-    const payload = { ...command, id };
     return await new Promise<NekRpcResponseDataFor<C>>((resolve, reject) => {
       if (this.stateValue !== "open") {
         reject(new NekRpcClosedError(`nek RPC client is ${this.stateValue}`));
         return;
       }
-      const timeoutMs = Math.min(
-        resolveNekRpcTimeoutMs(command.type, this.options.timeouts, this.options.defaultTimeoutMs),
-        context?.deadline === undefined ? Infinity : Math.max(0, context.deadline - Date.now()),
-      );
+      const timeoutMs = Math.max(0, deadline - Date.now());
       if (timeoutMs === 0) {
         reject(new NekRpcTimeoutError(command.type, timeoutMs, id));
         return;
@@ -220,7 +231,7 @@ export class NekRpcClient {
       });
       context?.signal?.addEventListener("abort", abort, { once: true });
       try {
-        this.write(payload);
+        this.write({ ...command, id });
       } catch (error) {
         detach();
         clearTimeout(timer);
@@ -386,7 +397,7 @@ export class NekRpcClient {
       return;
     }
     const detail = typeof record.error === "string" ? record.error : "unknown error";
-    pending.reject(new NekRpcCommandError(pending.command, detail, id));
+    pending.reject(nekCommandFailure(pending.command, detail, id));
   }
 
   private dispatch(event: NekRpcEvent): void {

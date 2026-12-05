@@ -38,6 +38,11 @@ test("serializeNekJsonLine writes exactly one LF-terminated record", () => {
   assert.equal(line.split("\n").length, 2);
 });
 
+test("stdin budget counts serialized UTF-16 units, excluding LF", () => {
+  assert.equal(serializeNekJsonLine("界😺", 5), '"界😺"\n');
+  assert.throws(() => serializeNekJsonLine("界😺", 4), /UTF-16/);
+});
+
 test("decoder splits only on LF and keeps U+2028/U+2029 inside a record", () => {
   const { decoder, lines } = createDecoder();
   const first = JSON.stringify({ text: `a${LS}b${PS}c` });

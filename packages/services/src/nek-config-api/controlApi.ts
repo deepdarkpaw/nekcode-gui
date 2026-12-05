@@ -73,7 +73,7 @@ export interface NekControlGroup {
 }
 
 function thinkingLevelsOf(model: NekModel): NekCatalogModel["thinkingLevels"] {
-  if (model.reasoning !== true) return [];
+  if (model.reasoning !== true) return ["off"];
   return nekThinkingLevelsFromMap(model.thinkingLevelMap);
 }
 

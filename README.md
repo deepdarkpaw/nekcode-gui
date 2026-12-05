@@ -29,6 +29,17 @@ pnpm dev:desktop  # 开发模式运行
 pnpm dist:win     # 打 Windows 安装包，输出到 packages/desktop/dist/
 ```
 
+### 联调本机的 nek 源码
+
+可以在启动 GUI 前指定一个已准备好依赖的 nek 工作副本，不用替换已安装的 CLI。以 PowerShell 为例：
+
+```powershell
+$env:NEK_GUI_LAUNCHER_PATH = 'G:\coding\nekcode\nek-test.bat'
+corepack pnpm dev:desktop
+```
+
+该变量只指定本机启动器；GUI 通过它实际返回的 `gui-info --json` 启动 RPC。路径必须是绝对路径，不存在时会报错，不会悄悄改用 PATH 中的版本。未设置时仍走原来的安装版查找流程。SSH 会话继续使用远端的 nek。
+
 ## 发布新版本
 
 ```bash

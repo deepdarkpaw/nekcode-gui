@@ -75,6 +75,21 @@ function createDeps(options: {
   return deps;
 }
 
+test("an explicit source launcher wins over PATH, and a broken override never selects the installed CLI", async () => {
+  const source = "G:\\coding\\nekcode\\nek-test.bat";
+  const deps = createDeps({
+    platform: "win32",
+    env: { PATH: "C:\\tools", NEK_GUI_LAUNCHER_PATH: source },
+    files: [source, "C:\\tools\\nek.cmd"],
+  });
+  const locator = new NekLocator(deps);
+  assert.equal((await locator.locate()).launcherPath, source);
+  deps.files.delete(source);
+  await assert.rejects(locator.locate(), /configured nek launcher does not exist/);
+  deps.env.NEK_GUI_LAUNCHER_PATH = "nek-test.bat";
+  await assert.rejects(locator.locate(), /absolute launcher path/);
+});
+
 test("finds nek on PATH (Windows tries .cmd first)", async () => {
   const deps = createDeps({
     platform: "win32",

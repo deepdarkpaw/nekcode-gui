@@ -15,7 +15,7 @@ import { conversationRowSchema } from "@zcode/shared/zcode-protocol-v4";
 import { projectEntries } from "./nekEntryProjection.js";
 import { validateHistoryDisplay } from "./nekHistoryDisplay.js";
 import { nekPlanArtifactEntity } from "./nekPlanArtifact.js";
-import { extractSubagentsFromToolResult } from "./nekSubagentRecords.js";
+import { subagentsFromEntry } from "./nekSubagentRecords.js";
 import { buildTurnHeaderRow, toEpochMs } from "./nekRows.js";
 import {
   HISTORY_ROW_STRIDE as STRIDE,
@@ -73,6 +73,18 @@ function identityLayout(
     ids.set(nekPlanArtifactEntity(entry.id), historyRowId(pos, 3));
     if (entry.type === "custom_message")
       ids.set(`custom:${entry.id}:${entry.customType}`, historyRowId(pos, 2));
+    // A detached history can start with a completion notice (no earlier spawn on this branch).
+    if (
+      entry.type === "custom_message" ||
+      (entry.type === "message" &&
+        (entry.message.role === "custom" ||
+          (entry.message.role === "toolResult" && entry.message.toolName === "subagent")))
+    ) {
+      for (const { record } of subagentsFromEntry(entry)) {
+        const key = `subagent:${record.id}`;
+        if (!ids.has(key)) ids.set(key, historyChildRowId(pos));
+      }
+    }
     if (entry.type !== "message") continue;
     const message = entry.message;
     if (message.role === "bashExecution") ids.set(`entry:${entry.id}:bash`, historyRowId(pos, 2));
@@ -94,17 +106,6 @@ function identityLayout(
       !ids.has(`tool:${message.toolCallId}`)
     )
       ids.set(`tool:${message.toolCallId}`, historyRowId(pos, 2));
-    if (message.role === "toolResult" && message.toolName === "subagent") {
-      const records = extractSubagentsFromToolResult(
-        message.toolName,
-        message.toolCallId,
-        message.details,
-      );
-      // A resumed child is not a new spawn. Known anchors always win.
-      for (const { record } of records)
-        if (!ids.has(`subagent:${record.id}`))
-          ids.set(`subagent:${record.id}`, historyChildRowId(pos));
-    }
   }
   return (entity: string): number => {
     const id = ids.get(entity);

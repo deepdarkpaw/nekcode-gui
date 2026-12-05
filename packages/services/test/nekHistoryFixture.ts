@@ -7,7 +7,10 @@ import type {
   NekSessionSnapshot,
   NekSessionSummary,
 } from "@zcode/shared/nek-protocol";
-import { collectPersistedSubagentRecords } from "../src/nek-agent/projection/nekSubagentRecords.js";
+import {
+  collectPersistedSubagentRecords,
+  subagentsFromEntry,
+} from "../src/nek-agent/projection/nekSubagentRecords.js";
 
 export const historySummary: NekSessionSummary = {
   id: "s1",
@@ -145,11 +148,8 @@ export function fixtureHistory(
     (!("subagentId" in command) || command.subagentId === undefined)
   ) {
     const records = [...collectPersistedSubagentRecords(entries).values()].map(({ record }) => {
-      const position = entries.findIndex(
-        (entry) =>
-          entry.type === "message" &&
-          entry.message.role === "toolResult" &&
-          JSON.stringify(entry.message.details).includes(record.id),
+      const position = entries.findIndex((entry) =>
+        subagentsFromEntry(entry).some((fact) => fact.record.id === record.id),
       );
       const { id, type, description, status, sessionFile, model, startedAt, endedAt } = record;
       return {
@@ -190,11 +190,8 @@ export function fixtureHistory(
         ok: false,
         error: { code: "NOT_FOUND", message: "Unknown subagent in parent session" },
       };
-    const source = entries.findIndex(
-      (entry) =>
-        entry.type === "message" &&
-        entry.message.role === "toolResult" &&
-        JSON.stringify(entry.message.details).includes(record.id),
+    const source = entries.findIndex((entry) =>
+      subagentsFromEntry(entry).some((fact) => fact.record.id === record.id),
     );
     return {
       ...identity,

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { NekModel } from "@zcode/shared/nek-protocol";
+import { providerToView } from "../src/nek-config-api/modelsDocument.js";
 import { toCatalogModel } from "../src/nek-config-api/controlApi.js";
 
 const model: NekModel = {
@@ -14,6 +15,12 @@ const model: NekModel = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   thinkingLevelMap: { off: null, minimal: null },
 };
+
+test("builtin overrides match nek's registered factories, not retired OpenCode IDs", () => {
+  assert.equal(providerToView("typesafe", {}).overridesBuiltin, true);
+  for (const id of ["opencode", "opencode-go"])
+    assert.equal(providerToView(id, {}).overridesBuiltin, false);
+});
 
 test("TL1/TL2: available models do not advertise implicit xhigh/max", () => {
   assert.deepEqual(toCatalogModel(model).thinkingLevels, ["low", "medium", "high"]);
@@ -38,5 +45,6 @@ test("TL1/TL5: available models honor explicit, remapped and disabled advanced l
       .thinkingLevels,
     ["low", "medium", "high"],
   );
-  assert.deepEqual(toCatalogModel({ ...model, reasoning: false }).thinkingLevels, []);
+  // Match nek's get_model_catalog: a non-reasoning model always runs with thinking off.
+  assert.deepEqual(toCatalogModel({ ...model, reasoning: false }).thinkingLevels, ["off"]);
 });

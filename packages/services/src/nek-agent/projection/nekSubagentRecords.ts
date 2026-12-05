@@ -6,8 +6,8 @@ import { subagentRowFromRecord } from "./nekProjectionSnapshot.js";
  * 持久化条目里的子代理事实。
  *
  * nek 的 `subagent-registry` 是纯内存表：关闭 GUI（或重启 nek）后 `nek.get_state` 的
- * `subagents` 一律为空。子代理的唯一持久化事实写在 `subagent` / `await` / `stop_subagent`
- * 三个工具的 toolResult 消息 `details` 里（`{ subagent }` 或 `{ subagents, running }`），
+ * `subagents` 可能为空。持久化事实来自 `subagent` / `await` / `stop_subagent` 工具结果
+ * 和 `nek.subagent_notice` 完成通知的 details；工具调用参数不构成子代理事实，
  * 因此时间线投影、状态槽快照与右侧预览都必须能从 entries 复原同一批记录。
  */
 
@@ -57,6 +57,39 @@ interface ExtractedSubagentRecord {
    * `await` / `stop_subagent` 只是同一子代理的状态更新，不带新的父锚点。
    */
   parentToolCallId?: string;
+}
+
+export const SUBAGENT_NOTICE = "nek.subagent_notice";
+
+/** Both durable custom_message entries and legacy custom-role messages carry the same notice. */
+export function noticeSubagent(message: {
+  customType: string;
+  details?: unknown;
+}): NekSubagentRecord | undefined {
+  const details = message.details;
+  if (
+    message.customType !== SUBAGENT_NOTICE ||
+    !details ||
+    typeof details !== "object" ||
+    !("subagent" in details)
+  )
+    return undefined;
+  return isNekSubagentRecord(details.subagent) ? details.subagent : undefined;
+}
+
+export function subagentsFromEntry(entry: NekSessionEntry): ExtractedSubagentRecord[] {
+  if (entry.type === "message" && entry.message.role === "toolResult") {
+    const { toolName, toolCallId, details } = entry.message;
+    return extractSubagentsFromToolResult(toolName, toolCallId, details);
+  }
+  const message =
+    entry.type === "custom_message"
+      ? entry
+      : entry.type === "message" && entry.message.role === "custom"
+        ? entry.message
+        : undefined;
+  const record = message && noticeSubagent(message);
+  return record ? [{ record }] : [];
 }
 
 function pushRecord(
@@ -149,7 +182,7 @@ interface SubagentRowPlan {
  */
 export function planSubagentRows(
   anchorsInput: ReadonlyMap<string, SubagentRowAnchor>,
-  toolResult: { toolName: string; toolCallId: string; details?: unknown },
+  records: readonly ExtractedSubagentRecord[],
   turnId: string,
   sessionRunning: boolean,
   allocate: (entityId: string) => number,
@@ -158,11 +191,7 @@ export function planSubagentRows(
 ): SubagentRowPlan {
   const anchors = new Map(anchorsInput);
   const rows: ConversationRow[] = [];
-  for (const extracted of extractSubagentsFromToolResult(
-    toolResult.toolName,
-    toolResult.toolCallId,
-    toolResult.details,
-  )) {
+  for (const extracted of records) {
     const entityId = `subagent:${extracted.record.id}`;
     const known = anchors.get(entityId);
     const rowTurnId = known?.turnId ?? turnId;
@@ -202,14 +231,7 @@ export function collectPersistedSubagentRecords(
   const sessionRunning = options.sessionRunning === true;
   const collected = new Map<string, PersistedSubagent>();
   for (const entry of entries) {
-    if (entry.type !== "message") continue;
-    if (entry.message.role !== "toolResult") continue;
-    const result = entry.message;
-    for (const extracted of extractSubagentsFromToolResult(
-      result.toolName,
-      result.toolCallId,
-      result.details,
-    )) {
+    for (const extracted of subagentsFromEntry(entry)) {
       const previous = collected.get(extracted.record.id);
       const merged = previous ? { ...previous.record, ...extracted.record } : extracted.record;
       const parentToolCallId = previous?.parentToolCallId ?? extracted.parentToolCallId;

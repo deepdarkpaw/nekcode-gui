@@ -41,7 +41,7 @@ export interface NekSubagentRecord {
   lastActivityAt?: number;
   sessionFile?: string;
   error?: string;
-  /** 截断到 4 KB。 */
+  /** Live RPC records carry a preview of at most 4096 UTF-16 units; persisted results may be longer. */
   finalText?: string;
 }
 

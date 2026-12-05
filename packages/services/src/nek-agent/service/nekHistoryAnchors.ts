@@ -11,7 +11,12 @@ import { validateHistoryDisplay } from "../projection/nekHistoryDisplay.js";
 import { historyChildRowId } from "../projection/nekHistoryIdentity.js";
 import { projectHistory, type ProjectableHistoryPage } from "../projection/nekHistoryProjection.js";
 import { subagentRowFromRecord } from "../projection/nekProjectionSnapshot.js";
-import { extractSubagentsFromToolResult } from "../projection/nekSubagentRecords.js";
+import {
+  extractSubagentsFromToolResult,
+  noticeSubagent,
+  SUBAGENT_NOTICE,
+  subagentsFromEntry,
+} from "../projection/nekSubagentRecords.js";
 import {
   HISTORY_PAGE_MAX_BYTES,
   HISTORY_RPC_MAX_BYTES,
@@ -83,6 +88,16 @@ function originReader(page: NekHistoryPage, read: ReadOrigin) {
 /** A directory pointer is not itself a spawn: verify the entry body and child identity. */
 function spawnAt(source: NekHistoryEntry, id: string) {
   const entry = validateHistoryDisplay(source.entry);
+  const message =
+    entry.type === "custom_message"
+      ? entry
+      : entry.type === "message" && entry.message.role === "custom"
+        ? entry.message
+        : undefined;
+  if (message && entry.id === source.id && entry.type === source.type) {
+    const record = noticeSubagent(message);
+    if (record?.id === id) return { record, toolCallId: undefined, origin: undefined };
+  }
   if (
     entry.id !== source.id ||
     entry.type !== "message" ||
@@ -116,6 +131,17 @@ export async function prepareHistoryPage(
   // Most live locator targets are not subagent results. Do not read their bodies or copy the anchor cache.
   const results = page.entries.filter((source) => {
     const message = source.entry.message;
+    if (source.type === "custom_message" && source.entry.customType === SUBAGENT_NOTICE)
+      return true;
+    if (
+      source.type === "message" &&
+      source.role === "custom" &&
+      typeof message === "object" &&
+      message !== null &&
+      "customType" in message &&
+      message.customType === SUBAGENT_NOTICE
+    )
+      return true;
     return (
       source.type === "message" &&
       typeof message === "object" &&
@@ -170,17 +196,11 @@ export async function prepareHistoryPage(
   for (const source of results) {
     const entry = validateHistoryDisplay(source.entry);
     if (
-      entry.type !== "message" ||
-      entry.message.role !== "toolResult" ||
-      (source.role !== undefined && source.role !== "toolResult")
+      entry.type !== source.type ||
+      (entry.type === "message" && source.role !== undefined && source.role !== entry.message.role)
     )
-      invalid("tool result wrapper mismatch");
-    const message = entry.message;
-    const records = extractSubagentsFromToolResult(
-      message.toolName,
-      message.toolCallId,
-      message.details,
-    );
+      invalid("subagent entry wrapper mismatch");
+    const records = subagentsFromEntry(entry);
     if (!records.length) continue;
     for (const { record } of records)
       if (!firstReference.has(record.id)) firstReference.set(record.id, source.position);
@@ -190,8 +210,10 @@ export async function prepareHistoryPage(
     const origin = source.toolCallOrigin;
     if (origin && !sources.has(origin.entryId)) {
       if (
-        origin.toolCallId !== message.toolCallId ||
-        origin.name !== message.toolName ||
+        entry.type !== "message" ||
+        entry.message.role !== "toolResult" ||
+        origin.toolCallId !== entry.message.toolCallId ||
+        origin.name !== entry.message.toolName ||
         origin.position >= source.position
       )
         invalid("mismatched tool call");

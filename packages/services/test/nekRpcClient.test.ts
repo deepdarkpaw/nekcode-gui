@@ -179,6 +179,33 @@ test("rejects with NekRpcCommandError on success:false", async () => {
   });
 });
 
+test("only a read refused by nek's scheduler may be retried, once and within its deadline", async () => {
+  const h = createHarness();
+  const busy = (index: number) =>
+    h.emit({
+      ...h.commands[index],
+      type: "response",
+      command: h.commands[index]?.type,
+      success: false,
+      error: "nek is busy: 1024 requests are already waiting. Retry when some finish.",
+    });
+  const read = h.client.call({ type: "get_state" });
+  busy(0);
+  await waitFor(() => h.commands.length === 2);
+  busy(1);
+  await assert.rejects(read, { code: "NEK_RPC_BUSY" });
+  const write = h.client.call({ type: "compact" });
+  busy(2);
+  await assert.rejects(write, { code: "NEK_RPC_BUSY" });
+  const short = h.client.call({ type: "get_state" }, { deadline: Date.now() + 50 });
+  busy(3);
+  await assert.rejects(short, { code: "NEK_RPC_BUSY" });
+  assert.deepEqual(
+    h.commands.map((c) => c.type),
+    ["get_state", "get_state", "compact", "get_state"],
+  );
+});
+
 test("times out per command type and forgets the pending request", async () => {
   const harness = createHarness({ timeouts: { get_state: 15 } });
   const pending = harness.client.call({ type: "get_state" });

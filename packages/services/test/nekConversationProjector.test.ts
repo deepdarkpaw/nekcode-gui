@@ -807,6 +807,38 @@ test("nek.state todos feed the plan state and cancelled todos are dropped", () =
   );
 });
 
+test("cancelled shell output stays cancelled both live and when reopening its entry", () => {
+  const { projector, scheduler } = createProjector();
+  const message = {
+    role: "bashExecution",
+    timestamp: 2000,
+    command: "fixture",
+    cancelled: true,
+    exitCode: undefined,
+    truncated: true,
+    output: "partial",
+  } as const;
+  projector.handleEvent({ type: "message_end", message });
+  scheduler.flushAll();
+  const shell = () => projector.snapshot().rows.window.find((row) => row.kind === "toolCall");
+  assert.equal(shell()?.status, "cancelled");
+  projector.loadSnapshot({
+    entries: [
+      {
+        type: "message",
+        id: "shell",
+        parentId: null,
+        timestamp: new Date(2000).toISOString(),
+        message,
+      },
+    ],
+    leafId: "shell",
+  });
+  assert.equal(shell()?.status, "cancelled");
+  assert.equal(shell()?.output?.text, "partial");
+  projector.dispose();
+});
+
 test("bash command streaming and final result land on one toolCall row", () => {
   const { projector, scheduler } = createProjector();
   projector.loadSnapshot({ entries: [], leafId: null });

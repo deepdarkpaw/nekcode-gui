@@ -22,9 +22,14 @@ export class NekJsonlLineTooLongError extends Error {
   }
 }
 
-/** 序列化一条严格 JSONL 记录（单行 + LF）。 */
-export function serializeNekJsonLine(value: unknown): string {
-  return `${JSON.stringify(value)}\n`;
+/** nek's stdin reader drops oversized lines without replying. Its limit is UTF-16 units, not stdout bytes. */
+const NEK_STDIN_MAX_CODE_UNITS = 256 * 1024 * 1024;
+
+export function serializeNekJsonLine(value: unknown, maxLength = NEK_STDIN_MAX_CODE_UNITS): string {
+  const line = JSON.stringify(value);
+  if (line.length > maxLength)
+    throw new RangeError(`nek RPC input exceeds the ${maxLength} UTF-16 code unit limit`);
+  return `${line}\n`;
 }
 
 export interface NekJsonlDecoderOptions {

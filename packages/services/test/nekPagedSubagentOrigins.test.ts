@@ -160,6 +160,34 @@ test("a live await locator after cold restore admits the old spawn without movin
   }
 });
 
+for (const shape of ["custom_message", "message"] as const) {
+  test(`detached ${shape} completion updates the original child row across history pages`, async () => {
+    const entries = transcript().slice(0, -6);
+    const notice = {
+      customType: "nek.subagent_notice",
+      content: "done",
+      display: false,
+      details: { subagent: { ...child, status: "completed", endedAt: 5 } },
+    };
+    const base = { id: "notice", timestamp: entry.timestamp, parentId: entries.at(-1)!.id };
+    entries.push(
+      shape === "custom_message"
+        ? { ...base, type: shape, ...notice }
+        : { ...base, type: shape, message: { ...notice, role: "custom", timestamp: 5 } },
+    );
+    const h = harness({ entries });
+    try {
+      const initial = await h.adapter.readNekSession(params);
+      assertChild(initial.rows.window, 2);
+      assert.ok(
+        !initial.rows.window.some((row) => row.kind === "userInput" && row.text === "done"),
+      );
+    } finally {
+      await h.adapter.dispose();
+    }
+  });
+}
+
 test("child preview origin reads stay on the authorized child session", async () => {
   const owner = {
     ...child,

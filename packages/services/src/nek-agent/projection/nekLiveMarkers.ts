@@ -10,6 +10,8 @@ import type { TimelineMarkerPayload, ToolCallRow } from "@zcode/shared/zcode-pro
 import { buildTimelineMarkerRow, buildToolCallRow, toEpochMs } from "./nekRows.js";
 import { currentTurnId, rowIdentity } from "./nekLiveTurn.js";
 import type { NekLiveContext } from "./nekLiveTurn.js";
+import { bashResultRow } from "./nekToolResultRow.js";
+import { SUBAGENT_NOTICE } from "./nekSubagentRecords.js";
 import { applyAssistantErrorMarker, applyCustomMessage } from "./nekLiveMessages.js";
 import { projectNekPlanArtifact } from "./nekPlanArtifact.js";
 import { projectSelectionEntry } from "./nekSelectionMarkers.js";
@@ -250,7 +252,7 @@ export function applyAppendedEntry(ctx: NekLiveContext, entry: NekSessionEntry |
     }
     case "custom_message": {
       // 扩展追加的隐藏消息（`display: false`）同样不投影成可见行。
-      if (entry.display === false) return;
+      if (entry.display === false && entry.customType !== SUBAGENT_NOTICE) return;
       applyCustomMessage(ctx, {
         role: "custom",
         customType: entry.customType,
@@ -305,32 +307,14 @@ export function applyBashCommandResultRow(
   const entityId = `bash:req:${requestId}`;
   const rowId = ctx.store.allocate(entityId);
   const existing = ctx.store.getRow<ToolCallRow>(rowId);
-  const failed = result.exitCode !== undefined && result.exitCode !== 0;
   const endedAt = ctx.now();
   ctx.store.add(
-    buildToolCallRow(
+    bashResultRow(
       rowIdentity(entityId, rowId, currentTurnId(ctx), existing?.createdAt ?? endedAt),
-      {
-        toolCallId: entityId,
-        toolName: "bash",
-        status: result.cancelled ? "cancelled" : failed ? "error" : "success",
-        inputText: existing?.inputText || command,
-        input: { command },
-        output: {
-          text: result.output,
-          display: {
-            kind: "bash_output",
-            output: result.output.slice(0, 150_000),
-            truncated: result.truncated,
-            ...(result.fullOutputPath ? { outputPath: result.fullOutputPath } : {}),
-          },
-        },
-        ...(failed
-          ? { error: { code: "exit_code", message: `exit ${result.exitCode ?? "unknown"}` } }
-          : {}),
-        ...(existing?.startedAt === undefined ? {} : { startedAt: existing.startedAt }),
-        endedAt,
-      },
+      command,
+      result,
+      endedAt,
+      existing,
     ),
   );
 }

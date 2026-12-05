@@ -20,7 +20,7 @@ import {
   isRedactedThinking,
   toEpochMs,
 } from "./nekRows.js";
-import { mergeToolResultRow } from "./nekToolResultRow.js";
+import { bashResultRow, mergeToolResultRow } from "./nekToolResultRow.js";
 import { projectNekPlanArtifact } from "./nekPlanArtifact.js";
 import { settleInactiveNekWorkRows } from "./nekSettledWork.js";
 import {
@@ -37,7 +37,11 @@ import {
   projectCustomMessage,
   RowAllocator,
 } from "./nekEntryShared.js";
-import { planSubagentRows, type SubagentRowAnchor } from "./nekSubagentRecords.js";
+import {
+  planSubagentRows,
+  subagentsFromEntry,
+  type SubagentRowAnchor,
+} from "./nekSubagentRecords.js";
 import { projectSelectionEntry } from "./nekSelectionMarkers.js";
 import { projectNekUserImages } from "./nekUserImages.js";
 import { projectNekUserFiles, readNekStoredAttachments, withNekUserFiles } from "./nekUserFiles.js";
@@ -284,19 +288,6 @@ export function projectEntries(input: NekSnapshotInput): NekProjectedSnapshot {
               },
             ),
           );
-          // 子代理 details 是重开 GUI 后唯一还在的事实（registry 是纯内存表）：
-          // 首次出现建行，后续 `await` / `stop_subagent` 原地更新同一行。
-          const subagents = planSubagentRows(
-            subagentAnchors,
-            result,
-            // A delayed spawn result may arrive after another accepted user input.
-            rows[rowIndexById.get(rowId) ?? -1]?.turnId ?? turn.turnId,
-            input.isSessionRunning ?? input.state?.isStreaming === true,
-            (entityId) => allocator.resolve(entityId),
-            liveSubagents,
-          );
-          subagentAnchors = subagents.anchors;
-          for (const row of subagents.rows) push(row);
           break;
         }
         if (message.role === "bashExecution") {
@@ -305,28 +296,9 @@ export function projectEntries(input: NekSnapshotInput): NekProjectedSnapshot {
             ? `entry:${entry.id}:bash`
             : `bash:${bash.timestamp}`;
           const rowId = allocator.resolve(entityId);
-          const failed = bash.exitCode !== undefined && bash.exitCode !== 0;
+          const time = toEpochMs(entry.timestamp);
           push(
-            buildToolCallRow(identity(entityId, rowId, turn.turnId, toEpochMs(entry.timestamp)), {
-              toolCallId: entityId,
-              toolName: "bash",
-              status: failed ? "error" : "success",
-              inputText: bash.command,
-              input: { command: bash.command },
-              output: {
-                text: bash.output,
-                display: {
-                  kind: "bash_output",
-                  output: bash.output.slice(0, 150_000),
-                  truncated: bash.truncated,
-                  ...(bash.fullOutputPath ? { outputPath: bash.fullOutputPath } : {}),
-                },
-              },
-              ...(failed
-                ? { error: { code: "exit_code", message: `exit ${bash.exitCode ?? "unknown"}` } }
-                : {}),
-              endedAt: toEpochMs(entry.timestamp),
-            }),
+            bashResultRow(identity(entityId, rowId, turn.turnId, time), bash.command, bash, time),
           );
           break;
         }
@@ -374,6 +346,23 @@ export function projectEntries(input: NekSnapshotInput): NekProjectedSnapshot {
         // label / custom / usage / context_edit 不产生对话行：
         // usage 计入统计，context_edit 只影响模型上下文，label 没有 v4 对应物。
         break;
+    }
+    const facts = subagentsFromEntry(entry);
+    if (facts.length) {
+      const owner =
+        entry.type === "message" && entry.message.role === "toolResult"
+          ? toolRows.get(entry.message.toolCallId)
+          : undefined;
+      const subagents = planSubagentRows(
+        subagentAnchors,
+        facts,
+        rows[rowIndexById.get(owner ?? -1) ?? -1]?.turnId ?? turn.turnId,
+        input.isSessionRunning ?? input.state?.isStreaming === true,
+        (id) => allocator.resolve(id),
+        liveSubagents,
+      );
+      subagentAnchors = subagents.anchors;
+      for (const row of subagents.rows) push(row);
     }
     const plan = projectNekPlanArtifact(entry, turn.turnId, (id) => allocator.resolve(id));
     if (plan) push(plan);
