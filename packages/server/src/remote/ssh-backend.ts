@@ -221,8 +221,17 @@ export class SSHBackend implements IRemoteBackend {
     if (this.connected) return;
     this.hostKeyRejection = null;
     return new Promise((resolve, reject) => {
-      const handleReady = () => {
+      const cleanup = () => {
+        this.client.off("ready", handleReady);
         this.client.off("error", handleConnectError);
+        this.client.off("end", handleClosed);
+        this.client.off("close", handleClosed);
+      };
+      // ssh2 clears readyTimeout on socket end/close, even if authentication never completed.
+      const handleClosed = () =>
+        handleConnectError(new Error("SSH connection closed before ready"));
+      const handleReady = () => {
+        cleanup();
         if (this.disposed) {
           // dispose 与 ssh2 ready 可能交错；迟到的 ready 若重新标记 connected，
           // 后续 detect 会继续使用已取消连接的旧凭据。再次关闭 socket，并让原调用失败。
@@ -236,7 +245,7 @@ export class SSHBackend implements IRemoteBackend {
         resolve();
       };
       const handleConnectError = (error: unknown) => {
-        this.client.off("ready", handleReady);
+        cleanup();
         reject(
           this.hostKeyRejection
             ? formatHostKeyRejectionError(this.hostKeyRejection, getSSHKnownHostsPath())
@@ -245,7 +254,13 @@ export class SSHBackend implements IRemoteBackend {
       };
       this.client.once("ready", handleReady);
       this.client.once("error", handleConnectError);
-      this.client.connect(this.config);
+      this.client.once("end", handleClosed);
+      this.client.once("close", handleClosed);
+      try {
+        this.client.connect(this.config);
+      } catch (error) {
+        handleConnectError(error);
+      }
     });
   }
 

@@ -27,7 +27,9 @@ function hasDisposeAllAndWait(instance: unknown): instance is ServiceWithDispose
   return (
     typeof instance === "object" &&
     instance !== null &&
-    typeof (instance as { disposeAllAndWait?: unknown }).disposeAllAndWait === "function"
+    // RPC proxies synthesize a callable for any property read, even on a dead transport.
+    "disposeAllAndWait" in instance &&
+    typeof instance.disposeAllAndWait === "function"
   );
 }
 

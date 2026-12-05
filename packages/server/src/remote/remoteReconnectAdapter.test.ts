@@ -73,12 +73,15 @@ describe("RemoteReconnectStatusAdapter", () => {
       { connectionId: "remote-1", kind: "connected" },
       { connectionId: "remote-1", kind: "disconnected" },
       { connectionId: "remote-1", kind: "reconnecting", attempt: 1, max: 2, nextDelayMs: 1000 },
+      { connectionId: "remote-1", kind: "reconnecting", attempt: 1, max: 2, nextDelayMs: 0 },
       { connectionId: "remote-1", kind: "reconnecting", attempt: 2, max: 2, nextDelayMs: 2000 },
+      { connectionId: "remote-1", kind: "reconnecting", attempt: 2, max: 2, nextDelayMs: 0 },
       { connectionId: "remote-1", kind: "failed", message: "offline" },
     ]);
+    const delivered = events.length;
     adapter.dispose();
     machine.markConnected();
-    expect(events).toHaveLength(5);
+    expect(events).toHaveLength(delivered);
   });
 
   it("RC-2: delegates retry and cancel, and does nothing while connected", async () => {

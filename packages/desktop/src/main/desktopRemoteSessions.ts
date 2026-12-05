@@ -4,6 +4,7 @@ import { BrowserWindow, MessageChannelMain } from "electron";
 import type { MessagePortMain, UtilityProcess as ElectronUtilityProcess } from "electron";
 import {
   buildRemoteWorkspaceIdentity,
+  buildSshConnectionKey,
   HostMessageTypes,
   HostResponseTypes,
   hostResponseMessageSchema,
@@ -26,6 +27,8 @@ interface RemoteWorkspaceSessionContext {
 
 interface PendingConnect {
   requestId: string;
+  /** Derived from the actual connection target; the stripped descriptor no longer identifies password auth. */
+  sshConnectionId?: string;
   webContentsId: number;
   win: BrowserWindow;
   resolve: (sessionId: string) => void;
@@ -147,16 +150,21 @@ export function createRemoteWorkspaceSessionManager(options: {
         BrowserWindow.getAllWindows().find((item) => item.webContents.id === route.webContentsId);
       if (!route || !win) throw new Error("remote workspace window is unavailable");
       await attachRendererPort(win, route, "ssh-reconnected");
-      route.attachmentState = "attachable";
     },
     disconnect: (sessionId) => {
       const route = routesBySessionId.get(sessionId);
-      if (route)
-        detachRouteAttachments(route, "ssh-disconnected", new Error("remote SSH connection lost"));
+      if (!route) return;
+      route.attachmentState = "closed";
+      detachRouteAttachments(route, "ssh-disconnected", new Error("remote SSH connection lost"));
     },
     onError: (sessionId, error) =>
       options.logger.error("remote SSH reattachment failed", { sessionId, error }),
   });
+
+  function forgetRoute(route: RemoteAttachmentRoute): void {
+    route.reconnectDispose?.();
+    routesBySessionId.delete(route.descriptor.remoteSessionId);
+  }
 
   function detachServicePort(
     child: ElectronUtilityProcess,
@@ -296,6 +304,7 @@ export function createRemoteWorkspaceSessionManager(options: {
       return;
     }
     route.rendererAttachmentId = pending.attachmentId;
+    if (pending.reason === "ssh-reconnected") route.attachmentState = "attachable";
     if (pending.previousAttachmentId) {
       // Host generation bind 会 fail-closed 立即失效 A；Main 仍需等 renderer 注册 B
       // 后再提升 route 并做幂等清理。reload 复挂没有 generation 换代，也因此不会提前拆掉可用旧 port。
@@ -329,7 +338,11 @@ export function createRemoteWorkspaceSessionManager(options: {
       descriptor,
       attachmentState: "attachable",
     };
-    route.reconnectDispose = reconnect.bind(descriptor.remoteSessionId, descriptor.target, child);
+    route.reconnectDispose = reconnect.bind(
+      descriptor.remoteSessionId,
+      pending.sshConnectionId,
+      child,
+    );
     routesBySessionId.set(descriptor.remoteSessionId, route);
     void attachRendererPort(pending.win, route, "connect")
       .then(() => {
@@ -342,8 +355,7 @@ export function createRemoteWorkspaceSessionManager(options: {
         pending.resolve(descriptor.remoteSessionId);
       })
       .catch((error: unknown) => {
-        route.reconnectDispose?.();
-        routesBySessionId.delete(descriptor.remoteSessionId);
+        forgetRoute(route);
         child.postMessage({
           type: HostMessageTypes.DisposeRemoteWorkspaceSession,
           requestId: randomUUID(),
@@ -385,9 +397,7 @@ export function createRemoteWorkspaceSessionManager(options: {
     const route = routesBySessionId.get(event.remoteSessionId);
     if (!route || route.webContentsId !== webContentsId) return;
     if (event.reason !== "connection-closed") {
-      {
-        routesBySessionId.delete(event.remoteSessionId);
-      }
+      forgetRoute(route);
       detachRouteAttachments(
         route,
         "session-released",
@@ -395,9 +405,7 @@ export function createRemoteWorkspaceSessionManager(options: {
       );
       return;
     }
-    {
-      route.attachmentState = "closed";
-    }
+    route.attachmentState = "closed";
     // 连接断开只把 route 标成 closed，已暴露的 desktop attachment 仍留在窗口 Host；
     // sessionId 换代后 Main 又会删除 route，导致旧 ChannelServer 永久失去回收入口。
     detachRouteAttachments(
@@ -471,11 +479,9 @@ export function createRemoteWorkspaceSessionManager(options: {
           pending.reject(error);
         }
       }
-      for (const [sessionId, route] of Array.from(routesBySessionId)) {
+      for (const route of routesBySessionId.values()) {
         if (route.webContentsId !== webContentsId) continue;
-        {
-          routesBySessionId.delete(sessionId);
-        }
+        forgetRoute(route);
         if (route.pendingRendererAttachment) {
           clearTimeout(route.pendingRendererAttachment.timeout);
           route.pendingRendererAttachment.reject(error);
@@ -519,6 +525,8 @@ export function createRemoteWorkspaceSessionManager(options: {
     return new Promise<string>((resolve, reject) => {
       pendingByRequestKey.set(key, {
         requestId: resolvedRequestId,
+        sshConnectionId:
+          resolvedTarget.kind === "ssh" ? buildSshConnectionKey(resolvedTarget) : undefined,
         webContentsId: win.webContents.id,
         win,
         resolve,
@@ -594,9 +602,7 @@ export function createRemoteWorkspaceSessionManager(options: {
   function disposeRemoteWorkspaceSession(sessionId: string, _reason?: string): void {
     const route = routesBySessionId.get(sessionId);
     if (!route) return;
-    {
-      routesBySessionId.delete(sessionId);
-    }
+    forgetRoute(route);
     const child = options.windowHostProcessMap.get(route.webContentsId);
     if (route.pendingRendererAttachment) {
       const pending = route.pendingRendererAttachment;
@@ -620,11 +626,9 @@ export function createRemoteWorkspaceSessionManager(options: {
   }
 
   function disposeRemoteWorkspaceSessionsForWindow(webContentsId: number): void {
-    for (const [sessionId, route] of Array.from(routesBySessionId)) {
+    for (const route of routesBySessionId.values()) {
       if (route.webContentsId !== webContentsId) continue;
-      {
-        routesBySessionId.delete(sessionId);
-      }
+      forgetRoute(route);
       if (route.pendingRendererAttachment) {
         clearTimeout(route.pendingRendererAttachment.timeout);
         route.pendingRendererAttachment.reject(new Error("窗口已关闭，attachment 已取消"));
@@ -785,10 +789,8 @@ export function createRemoteWorkspaceSessionManager(options: {
       const error = new Error("应用正在退出，远程连接已取消");
       for (const pending of pendingByRequestKey.values()) pending.reject(error);
       pendingByRequestKey.clear();
-      for (const [sessionId, route] of Array.from(routesBySessionId)) {
-        {
-          routesBySessionId.delete(sessionId);
-        }
+      for (const route of routesBySessionId.values()) {
+        forgetRoute(route);
         if (!route.pendingRendererAttachment) continue;
         clearTimeout(route.pendingRendererAttachment.timeout);
         route.pendingRendererAttachment.reject(error);

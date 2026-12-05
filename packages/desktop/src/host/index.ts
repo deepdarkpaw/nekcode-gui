@@ -917,9 +917,12 @@ async function createWindowRemoteConnectionHandle(params: {
       }
       disposed = true;
       closeListeners.clear();
-      resourceTelemetry.dispose();
-      await disposeServiceResourcesAndWait(services);
-      await disposeHostRemoteConnection(connection);
+      try {
+        resourceTelemetry.dispose();
+        await disposeServiceResourcesAndWait(services);
+      } finally {
+        await disposeHostRemoteConnection(connection);
+      }
     },
   };
 }

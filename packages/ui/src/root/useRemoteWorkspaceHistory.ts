@@ -659,6 +659,31 @@ export function useRemoteWorkspaceHistory({
   );
   const remoteConnectionApi = useMemo(() => createDesktopRemoteInteractionApi(), []);
   const inflightReconnectWorkspaceKeysRef = useRef<Set<string>>(new Set());
+  const pendingReconnectRequestIdsRef = useRef<Map<string, string>>(new Map());
+  const pendingConnectionTargetsBySessionIdRef = useRef<
+    Map<string, Parameters<IPlatformService["connectRemote"]>[0]>
+  >(new Map());
+  // 上一个版本这里有一个启动重连尝试用的 useRef。
+  // 移除自动重连逻辑后，Vite Fast Refresh 会复用旧 fiber 的 hook slot，
+  // 导致下一层 useReconnectingRemoteWorkspaceLogs 里的 useState 落到旧 useRef slot 上并触发 React "Should have a queue"。
+  // 保留一个空 ref 只用于稳定热更新中的 hook 顺序，不恢复任何启动重连行为。
+  const remoteStartupReconnectRefreshCompatibilityRef = useRef<null>(null);
+  void remoteStartupReconnectRefreshCompatibilityRef;
+  const {
+    logsByWorkspaceKey: reconnectingRemoteWorkspaceLogsByWorkspaceKey,
+    logReconnectStatus,
+    resetLogsForWorkspaceKey,
+  } = useReconnectingRemoteWorkspaceLogs({
+    platform,
+    reconnectingWorkspaceKeys: reconnectingRemoteWorkspaceKeys,
+    resolveWorkspaceTargetByKey: (workspaceKey) =>
+      remoteWorkspaceSessionsRef.current.find(
+        (entry) => buildWorkspaceSessionKey(entry) === workspaceKey,
+      )?.target ?? null,
+    resolveWorkspaceRequestIdByKey: (workspaceKey) =>
+      pendingReconnectRequestIdsRef.current.get(workspaceKey) ?? null,
+  });
+
   useEffect(
     () =>
       remoteConnectionApi?.onRemoteConnectionStatus((event) => {
@@ -669,6 +694,7 @@ export function useRemoteWorkspaceHistory({
           intl.formatMessage({ id: "workspaceSidebar.notConnected" }),
         );
         if (!patch) return;
+        logReconnectStatus(patch.keys, event);
         setReconnectingRemoteWorkspaceKeys((current) => {
           const next = new Set(current);
           for (const key of patch.keys) {
@@ -685,31 +711,8 @@ export function useRemoteWorkspaceHistory({
           setRemoteWorkspaceSessions([...patch.entries]);
         }
       }),
-    [intl, remoteConnectionApi, tabStoreApi],
+    [intl, logReconnectStatus, remoteConnectionApi, tabStoreApi],
   );
-  const pendingReconnectRequestIdsRef = useRef<Map<string, string>>(new Map());
-  const pendingConnectionTargetsBySessionIdRef = useRef<
-    Map<string, Parameters<IPlatformService["connectRemote"]>[0]>
-  >(new Map());
-  // 上一个版本这里有一个启动重连尝试用的 useRef。
-  // 移除自动重连逻辑后，Vite Fast Refresh 会复用旧 fiber 的 hook slot，
-  // 导致下一层 useReconnectingRemoteWorkspaceLogs 里的 useState 落到旧 useRef slot 上并触发 React "Should have a queue"。
-  // 保留一个空 ref 只用于稳定热更新中的 hook 顺序，不恢复任何启动重连行为。
-  const remoteStartupReconnectRefreshCompatibilityRef = useRef<null>(null);
-  void remoteStartupReconnectRefreshCompatibilityRef;
-  const {
-    logsByWorkspaceKey: reconnectingRemoteWorkspaceLogsByWorkspaceKey,
-    resetLogsForWorkspaceKey,
-  } = useReconnectingRemoteWorkspaceLogs({
-    platform,
-    reconnectingWorkspaceKeys: reconnectingRemoteWorkspaceKeys,
-    resolveWorkspaceTargetByKey: (workspaceKey) =>
-      remoteWorkspaceSessionsRef.current.find(
-        (entry) => buildWorkspaceSessionKey(entry) === workspaceKey,
-      )?.target ?? null,
-    resolveWorkspaceRequestIdByKey: (workspaceKey) =>
-      pendingReconnectRequestIdsRef.current.get(workspaceKey) ?? null,
-  });
 
   const syncPersistedWorkspaceSession = useCallback(
     async (nextRemoteSessions: readonly RemoteWorkspaceSessionEntry[]) => {

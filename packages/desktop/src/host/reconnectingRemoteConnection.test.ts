@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { Event, ProxyChannel } from "@zcode/rpc";
+import { ITerminalService, ServiceCollection } from "@zcode/services";
+import { disposeServiceResourcesAndWait } from "@zcode/services/node";
 import { buildSshRemoteHostKey, type RemoteTarget } from "@zcode/shared";
 import type { RemoteConnectionStatusEvent } from "@zcode/shared/nek-protocol";
 import type { ReconnectClock } from "@zcode/server/remote/reconnectStateMachine.js";
@@ -110,6 +113,51 @@ describe("createReconnectingRemoteConnection", () => {
     await clock.advance(1000);
     expect(connection.services).toBe("second");
     expect(events.at(-1)).toMatchObject({ kind: "connected", connectionId });
+  });
+
+  it("reconnects without asking the dead SSH service proxy to dispose itself", async () => {
+    const calls: string[] = [];
+    const terminal = ProxyChannel.toService<ITerminalService>({
+      call: (method) => {
+        calls.push(method);
+        return new Promise<never>(() => {}); // a disconnected peer cannot reply
+      },
+      listen: () => Event.None,
+    });
+    const services = new ServiceCollection().register(ITerminalService, terminal);
+    const first = fakeHandle("first");
+    first.dispose = () => disposeServiceResourcesAndWait(services);
+    const { connection, clock, events } = await setup([
+      async () => first,
+      async () => fakeHandle("replacement"),
+    ]);
+
+    first.close();
+    await clock.advance(0);
+    expect(calls).toEqual([]);
+    await clock.advance(1000);
+    expect(connection.services).toBe("replacement");
+    expect(events.at(-1)?.kind).toBe("connected");
+    await connection.dispose();
+  });
+
+  it("a rejected cleanup fails one attempt, not every subsequent reconnect", async () => {
+    const first = fakeHandle("first");
+    first.dispose = async () => {
+      throw new Error("cleanup failed");
+    };
+    const { connection, clock, events, calls } = await setup([
+      async () => first,
+      async () => fakeHandle("replacement"),
+    ]);
+    first.close();
+    await clock.advance(0);
+    await clock.advance(1000);
+    expect(calls()).toBe(1);
+    expect(events.at(-1)).toMatchObject({ kind: "reconnecting", attempt: 2 });
+    await clock.advance(2000);
+    expect(connection.services).toBe("replacement");
+    await connection.dispose();
   });
 
   it("routes manual retry/cancel through the attached adapter and stops on dispose", async () => {

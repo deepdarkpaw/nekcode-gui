@@ -30,13 +30,13 @@ export async function createReconnectingRemoteConnection<TServices, TCapabilitie
   let disposed = false;
   let attemptController: AbortController | undefined;
   let closeSubscription: { dispose(): void } | undefined;
-  let retirement: Promise<void> = Promise.resolve();
+  let retirement: Promise<void> | undefined;
   const retire = () => {
     closeSubscription?.dispose();
     closeSubscription = undefined;
     available = false;
     const retired = current;
-    retirement = retirement.then(() => retired.dispose());
+    retirement = Promise.resolve().then(() => retired.dispose());
     void retirement.catch(() => undefined);
     return retirement;
   };
@@ -50,7 +50,13 @@ export async function createReconnectingRemoteConnection<TServices, TCapabilitie
     connect: async () => {
       const controller = new AbortController();
       attemptController = controller;
-      await retirement;
+      const retiring = retirement;
+      try {
+        await retiring;
+      } finally {
+        // Report a cleanup rejection on this attempt, not on every future retry.
+        if (retirement === retiring) retirement = undefined;
+      }
       if (disposed || controller.signal.aborted) throw new Error("remote reconnect cancelled");
       const candidate = await options.connect(controller.signal);
       if (disposed || controller.signal.aborted) {

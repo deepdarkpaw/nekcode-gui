@@ -123,6 +123,10 @@ export class RemoteReconnectStateMachine {
 
   private async runAttempt(generation: number, attempt: number): Promise<void> {
     if (generation !== this.generation || this.isCancelled()) return;
+    if (this.currentState.kind === "reconnecting" && this.currentState.nextDelayMs > 0) {
+      this.setState({ ...this.currentState, nextDelayMs: 0 });
+      if (generation !== this.generation || this.isCancelled()) return;
+    }
     try {
       await this.connect();
       if (generation !== this.generation || this.isCancelled()) return;
