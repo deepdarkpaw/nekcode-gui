@@ -304,7 +304,9 @@ export class NekProcessPool<H extends NekPooledProcess = NekPooledProcess> {
   async sweep(): Promise<void> {
     if (this.disposed) return;
     const now = this.now();
-    for (const entry of [...this.sessions.values()]) {
+    // Freeze the bounded sweep candidates; starts during disposal belong to the next sweep.
+    const candidates = Array.from(this.sessions.values());
+    for (const entry of candidates) {
       // Disposing the previous process is asynchronous: another pane may now own this entry.
       const key = entry.sessionKey;
       if (
