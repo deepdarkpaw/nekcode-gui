@@ -120,6 +120,24 @@ test("concurrent starts share the key and reserve the slot before the factory re
   await h.pool.dispose();
 });
 
+test("a sweep never reclaims a session leased while an earlier process is closing", async () => {
+  let now = 0;
+  const h = createHarness({ now: () => now, idleTimeoutMs: 5 });
+  const first = await h.pool.acquireSession("first");
+  await h.pool.acquireSession("later");
+  h.pool.releaseSession("first");
+  h.pool.releaseSession("later");
+  now = 10;
+  const close = Promise.withResolvers<void>();
+  first.dispose = () => close.promise;
+  const sweeping = h.pool.sweep();
+  const live = await h.pool.acquireSession("later");
+  close.resolve();
+  await sweeping;
+  assert.equal(h.pool.getSession("later"), live);
+  await h.pool.dispose();
+});
+
 test("evicts the least recently used idle session at the cap", async () => {
   let now = 1_000;
   const harness = createHarness({ maxSessions: 2, now: () => now });

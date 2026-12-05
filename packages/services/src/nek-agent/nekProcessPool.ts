@@ -187,13 +187,15 @@ export class NekProcessPool<H extends NekPooledProcess = NekPooledProcess> {
       pending.refs++;
       return pending.ready;
     }
-    // Reclaim removes the victim synchronously. Reserve its slot before yielding to another key.
-    const room = this.makeRoomFor(sessionKey);
+    // Reserve before emitting the eviction event: listeners may synchronously start another key.
+    const victim = this.capacityVictim(sessionKey);
+    let room: Promise<void> | undefined;
     const start: { refs: number; retired: boolean; ready: Promise<H> } = {
       refs: 1,
       retired: false,
-      ready: Promise.resolve(room)
+      ready: Promise.resolve()
         .then(async (): Promise<H> => {
+          if (room) await room;
           this.assertAlive();
           if (start.retired) throw new Error("nek session start retired; retry");
           const handle = await this.options.createSessionProcess(sessionKey);
@@ -219,6 +221,7 @@ export class NekProcessPool<H extends NekPooledProcess = NekPooledProcess> {
         }),
     };
     this.starting.set(sessionKey, start);
+    if (victim !== undefined) room = this.reclaimSession(victim, "capacity");
     return start.ready;
   }
 
@@ -284,7 +287,7 @@ export class NekProcessPool<H extends NekPooledProcess = NekPooledProcess> {
       return;
     }
     const entry = this.sessions.get(sessionKey);
-    if (!entry) return;
+    if (!entry) return this.retiring.get(sessionKey);
     this.sessions.delete(sessionKey);
     entry.detachExit?.();
     const retirement = Promise.resolve().then(() => entry.handle.dispose());
@@ -301,15 +304,16 @@ export class NekProcessPool<H extends NekPooledProcess = NekPooledProcess> {
   async sweep(): Promise<void> {
     if (this.disposed) return;
     const now = this.now();
-    const idleKeys = [...this.sessions.values()]
-      .filter(
-        (entry) =>
-          entry.refCount === 0 &&
-          entry.busyCount === 0 &&
-          now - entry.lastUsedAt >= this.idleTimeoutMs,
+    for (const entry of [...this.sessions.values()]) {
+      // Disposing the previous process is asynchronous: another pane may now own this entry.
+      const key = entry.sessionKey;
+      if (
+        this.sessions.get(key) !== entry ||
+        entry.refCount ||
+        entry.busyCount ||
+        now - entry.lastUsedAt < this.idleTimeoutMs
       )
-      .map((entry) => entry.sessionKey);
-    for (const key of idleKeys) {
+        continue;
       this.options.logger?.debug?.("reclaiming idle nek session process", key);
       await this.reclaimSession(key, "idle");
     }
@@ -390,7 +394,7 @@ export class NekProcessPool<H extends NekPooledProcess = NekPooledProcess> {
   }
 
   /** 腾出一个位置：优先回收最久未用的空闲会话；全忙则报容量不足。 */
-  private makeRoomFor(sessionKey: string): Promise<void> | void {
+  private capacityVictim(sessionKey: string): string | undefined {
     if (this.sessions.size + this.starting.size < this.maxSessions) return;
     const idle = [...this.sessions.values()]
       .filter((entry) => entry.refCount === 0 && entry.busyCount === 0)
@@ -399,7 +403,7 @@ export class NekProcessPool<H extends NekPooledProcess = NekPooledProcess> {
       this.emit({ type: "session_capacity_exceeded", sessionKey, maxSessions: this.maxSessions });
       throw new NekProcessPoolCapacityError(sessionKey, this.maxSessions);
     }
-    return this.reclaimSession(idle.sessionKey, "capacity");
+    return idle.sessionKey;
   }
 
   private handleSessionExit(sessionKey: string, entry: SessionEntry<H>): void {
