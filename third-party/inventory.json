@@ -1437,7 +1437,7 @@
     "packages/ui/src/components/ai-elements/prompt-input-textarea.tsx": "4798574a8f2fc8584a1c5585d9dd878dd19d76bd05603e77948ec12180649def",
     "packages/ui/src/components/ai-elements/prompt-input.tsx": "1db8649aaa8085e38a99b8deda7df78f6954b3c543b03e4f65bbecfc54bb8755",
     "packages/ui/src/components/ai-elements/queue.tsx": "9d84f6e15708519ec65e258d9843dc5f4d76f106fc85155f7dcf51f89474b695",
-    "packages/ui/src/components/ai-elements/reasoning.tsx": "f16f5b57160bcecec30053ea865490c7443aea066d73dd6015eada2d36bb63cd",
+    "packages/ui/src/components/ai-elements/reasoning.tsx": "f05fa6390ef10301cf20ca6e6e8800af33ad398cb886c4072720939fdffa8100",
     "packages/ui/src/components/ai-elements/sandbox.tsx": "f521400dbaebe4c2a2fbcdcb8c18f98980c566169233beb137b22a093b44bbf0",
     "packages/ui/src/components/ai-elements/shimmer.tsx": "5d06ffdff80a13453a0b61b67f588c48d838a20d9be2cd319ca2a97d441b3127",
     "packages/ui/src/components/ai-elements/snippet.tsx": "50e95a25f0f40970f39f7db71882ac84aaf47cb833528dc0e215b2458b9bba3a",
@@ -14329,7 +14329,7 @@
         },
         {
           "file": "packages/ui/src/components/ai-elements/reasoning.tsx",
-          "sha256": "f16f5b57160bcecec30053ea865490c7443aea066d73dd6015eada2d36bb63cd"
+          "sha256": "f05fa6390ef10301cf20ca6e6e8800af33ad398cb886c4072720939fdffa8100"
         },
         {
           "file": "packages/ui/src/components/ai-elements/sandbox.tsx",
