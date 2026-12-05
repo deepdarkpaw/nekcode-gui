@@ -133,6 +133,80 @@ test("HS5: old child outside20 is authorized in parent before bounded child read
   }
 });
 
+test("a parent turn racing a child preview silently reauthorizes and repeats the exact target", async () => {
+  const calls: unknown[] = [];
+  const seen = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const h = harness({
+    entries: parentEntries(),
+    childSnapshots: [childSnapshot],
+    historyOverride: (command) => {
+      if (command.type !== "read_history_page" || command.sessionPath !== child.sessionFile)
+        return undefined;
+      calls.push([command.aroundEntryId, command.observationCursor]);
+      if (calls.length !== 1) return undefined;
+      seen.resolve();
+      return resume.promise.then(() =>
+        fixtureHistory([{ ...entry, id: "stale-row" }], command, childSnapshot.session),
+      );
+    },
+  });
+  try {
+    await h.adapter.readNekSession(params);
+    const loading = h.adapter.getSubagentConversation({
+      ...params,
+      id: child.id,
+      aroundEntryId: "child-user",
+      observationCursor: "child-proof",
+    });
+    await seen.promise;
+    h.sessions[0]!.emit({ type: "agent_start" });
+    resume.resolve();
+    const preview = await loading;
+    assert.deepEqual(calls, [
+      ["child-user", "child-proof"],
+      ["child-user", "child-proof"],
+    ]);
+    assert.equal(preview.history.turns[0]?.userEntryId, "child-user");
+    assert.equal(
+      h.sessions[0]!.commands.filter(
+        (c) => c.type === "read_history_subagent" && c.subagentId === child.id,
+      ).length,
+      2,
+    );
+    assert.equal(h.sessions.length, 1);
+  } finally {
+    resume.resolve();
+    await h.adapter.dispose();
+  }
+});
+
+test("continuous checkpoint churn ends after one retry; an explicit retry can still succeed", async () => {
+  let reads = 0;
+  let advance: (() => void) | undefined;
+  const h = harness({
+    historyOverride: (command) => {
+      if (command.type !== "read_history_page" || command.aroundEntryId !== entry.id)
+        return undefined;
+      reads++;
+      advance?.();
+      return undefined;
+    },
+  });
+  try {
+    await h.adapter.readNekSession(params);
+    advance = () => h.sessions[0]!.emit({ type: "agent_start" });
+    const load = () => h.adapter.conversationHistoryPageV4({ ...params, aroundEntryId: entry.id });
+    await assert.rejects(load(), { code: "STALE_CURSOR" });
+    assert.equal(reads, 2);
+    advance = undefined;
+    assert.equal((await load()).history.turns[0]?.userEntryId, entry.id);
+    assert.equal(reads, 3);
+  } finally {
+    await h.adapter.dispose();
+  }
+});
+
 test("HS5: locked parent authorizes old child with the same bounded control path", async () => {
   const h = harness({
     entries: parentEntries(),

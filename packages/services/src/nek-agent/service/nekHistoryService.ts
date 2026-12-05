@@ -37,6 +37,13 @@ export interface NekHistoryReadContext {
     Partial<NekHistorySubagentRecord>;
 }
 
+/** Only a local checkpoint race is retryable; never generalize this to CLI STALE_CURSOR errors. */
+class HistoryCheckpointChanged extends NekHistoryReadError {
+  constructor() {
+    super("STALE_CURSOR", "nek history checkpoint changed during read; refetch the target page");
+  }
+}
+
 /** Single admission path for writable/readonly/remote/child reads. No completed response cache. */
 export abstract class NekHistoryServiceBase extends NekAgentServiceRuntimeBase {
   private historyFlights = 0;
@@ -106,22 +113,18 @@ export abstract class NekHistoryServiceBase extends NekAgentServiceRuntimeBase {
         requireHistoryPages(process.guiInfo);
         const projector = record.projector;
         if (!projector) throw new Error("nek history projection is not loaded");
-        projector.flushNow();
-        const initial = projector.snapshot();
-        const observedEntries = projector.observedHistoryEntries;
-        const generation = record.historyGeneration;
-        const epoch = record.stateEpoch;
         const path = record.path;
-        const validate = () => {
+        const id = record.sessionId;
+        const readonly = record.readonly;
+        const validateOwner = () => {
           this.assertAlive();
           if (
             record.closing ||
             this.resolveRecord(sessionKey) !== record ||
             record.path !== path ||
             record.projector !== projector ||
-            record.historyGeneration !== generation ||
-            record.stateEpoch !== epoch ||
-            projector.snapshot().logEpoch !== initial.logEpoch ||
+            record.sessionId !== id ||
+            record.readonly !== readonly ||
             (record.readonly ? this.pool.control !== process : record.process !== process)
           )
             throw new NekHistoryReadError(
@@ -129,71 +132,97 @@ export abstract class NekHistoryServiceBase extends NekAgentServiceRuntimeBase {
               "nek history owner changed during read; refetch the target page",
             );
         };
-        const parentPath = record.readonly ? path : undefined;
-        if (record.readonly && !parentPath)
-          throw new Error("readonly history has no trusted session path");
-        const parentRead = makeHistoryReader(
-          process.client,
-          parentPath,
-          record.sessionId,
-          validate,
-        );
-        let child: NekHistoryReadContext["child"];
-        let missing: unknown;
-        if (subagentId) {
-          try {
-            child = (await parentRead({ type: "read_history_subagent", subagentId })).subagent;
-          } catch (error) {
-            if (!(error instanceof NekHistoryReadError) || error.code !== "NOT_FOUND") throw error;
-            missing = error;
+        const attempt = async () => {
+          projector.flushNow();
+          validateOwner();
+          const initial = projector.snapshot();
+          const observedEntries = projector.observedHistoryEntries;
+          const epoch = record.stateEpoch;
+          const generation = record.historyGeneration;
+          const validate = () => {
+            validateOwner();
+            if (
+              record.stateEpoch !== epoch ||
+              record.historyGeneration !== generation ||
+              projector.snapshot().logEpoch !== initial.logEpoch
+            )
+              throw new HistoryCheckpointChanged();
+          };
+          const parentPath = record.readonly ? path : undefined;
+          if (record.readonly && !parentPath)
+            throw new Error("readonly history has no trusted session path");
+          const parentRead = makeHistoryReader(
+            process.client,
+            parentPath,
+            record.sessionId,
+            validate,
+          );
+          let child: NekHistoryReadContext["child"];
+          let missing: unknown;
+          if (subagentId) {
+            try {
+              child = (await parentRead({ type: "read_history_subagent", subagentId })).subagent;
+            } catch (error) {
+              if (!(error instanceof NekHistoryReadError) || error.code !== "NOT_FOUND")
+                throw error;
+              missing = error;
+            }
           }
-        }
-        if (subagentId && !record.readonly) {
-          const extension = await process.client.call({
-            type: "extension_call",
-            method: "nek.get_state",
+          if (subagentId && !record.readonly) {
+            const extension = await process.client.call({
+              type: "extension_call",
+              method: "nek.get_state",
+            });
+            validate();
+            if (!isNekState(extension.result))
+              throw new Error("nek returned invalid live child registry");
+            const live = extension.result.subagents.find((item) => item.id === subagentId);
+            if (live)
+              child = {
+                ...child,
+                id: live.id,
+                status: live.status,
+                sessionFile: live.sessionFile ?? child?.sessionFile,
+              };
+            else if (child?.status === "running") child = { ...child, status: "aborted" };
+          }
+          if (subagentId && !child)
+            throw missing ?? new Error(`Unknown subagent ${subagentId} in parent session`);
+          if (child && record.readonly && child.status === "running")
+            child = { ...child, status: "aborted" };
+          if (child && !child.sessionFile)
+            throw new NekHistoryReadError(
+              "NOT_FOUND",
+              `Subagent ${subagentId} has no persisted bounded transcript; live child history requires CLI support`,
+            );
+          // Child paths originate only in the validated parent's persisted relation, never renderer input.
+          const read = child
+            ? makeHistoryReader(process.client, child.sessionFile, child.id, validate)
+            : parentRead;
+          const result = await run({
+            read,
+            projector,
+            child,
+            snapshot: initial,
+            readonly: record.readonly,
+            observedEntries,
+            watermark: {
+              atSeq: initial.seq,
+              atRevision: initial.revision,
+              atLogEpoch: initial.logEpoch,
+            },
           });
           validate();
-          if (!isNekState(extension.result))
-            throw new Error("nek returned invalid live child registry");
-          const live = extension.result.subagents.find((item) => item.id === subagentId);
-          if (live)
-            child = {
-              ...child,
-              id: live.id,
-              status: live.status,
-              sessionFile: live.sessionFile ?? child?.sessionFile,
-            };
-          else if (child?.status === "running") child = { ...child, status: "aborted" };
+          return result;
+        };
+        // Same admission slot/lease, same target/cursors. Discard the first batch and repeat
+        // child authorization and watermark capture. Never retry CLI errors or a retired owner.
+        try {
+          return await attempt();
+        } catch (error) {
+          if (!(error instanceof HistoryCheckpointChanged)) throw error;
+          return await attempt();
         }
-        if (subagentId && !child)
-          throw missing ?? new Error(`Unknown subagent ${subagentId} in parent session`);
-        if (child && record.readonly && child.status === "running")
-          child = { ...child, status: "aborted" };
-        if (child && !child.sessionFile)
-          throw new NekHistoryReadError(
-            "NOT_FOUND",
-            `Subagent ${subagentId} has no persisted bounded transcript; live child history requires CLI support`,
-          );
-        // Child paths originate only in the validated parent's persisted relation, never renderer input.
-        const read = child
-          ? makeHistoryReader(process.client, child.sessionFile, child.id, validate)
-          : parentRead;
-        const result = await run({
-          read,
-          projector,
-          child,
-          snapshot: initial,
-          readonly: record.readonly,
-          observedEntries,
-          watermark: {
-            atSeq: initial.seq,
-            atRevision: initial.revision,
-            atLogEpoch: initial.logEpoch,
-          },
-        });
-        validate();
-        return result;
       });
     } finally {
       this.historyFlights -= 1;
