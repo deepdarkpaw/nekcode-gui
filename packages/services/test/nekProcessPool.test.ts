@@ -109,6 +109,17 @@ test("one process per session key, reused on repeated acquire", async () => {
   );
 });
 
+test("concurrent starts share the key and reserve the slot before the factory resolves", async () => {
+  const h = createHarness({ maxSessions: 1 });
+  const first = h.pool.acquireSession("a");
+  const joined = h.pool.acquireSession("a");
+  await assert.rejects(h.pool.acquireSession("b"), NekProcessPoolCapacityError);
+  assert.equal(await first, await joined);
+  assert.deepEqual(h.created, ["a"]);
+  assert.equal(h.pool.snapshot().sessions[0]?.refCount, 2);
+  await h.pool.dispose();
+});
+
 test("evicts the least recently used idle session at the cap", async () => {
   let now = 1_000;
   const harness = createHarness({ maxSessions: 2, now: () => now });

@@ -1,12 +1,7 @@
 import { DEFAULT_GUI_RUNTIME_CONFIG, type GuiRuntimeConfig } from "@zcode/shared/guiRuntimeConfig";
 import type { ConversationOpenTiming } from "@zcode/shared/zcode-protocol-v4";
 import { measureNekOpenBootstrap, measureNekOpenRequest } from "./nekSessionOpenTiming.js";
-import type {
-  NekHistoryMetadata,
-  NekInteractionScope,
-  NekRpcEvent,
-} from "@zcode/shared/nek-protocol";
-import type { ProjectableHistoryPage } from "../projection/nekHistoryProjection.js";
+import type { NekInteractionScope, NekRpcEvent } from "@zcode/shared/nek-protocol";
 import type { NekConversationProjector } from "../nekConversationProjector.js";
 import type { NekRpcClientOptions, NekRpcProcessExit } from "../nekRpcClient.js";
 import type { NekProcessPool, NekProcessPoolEvent } from "../nekProcessPool.js";
@@ -32,7 +27,6 @@ import {
   createNekAgentProcessPool,
   createNekConversationProjector,
   launchNekSessionProcess,
-  nekLockLabel,
 } from "./nekAgentServiceWiring.js";
 import type {
   NekAgentServiceEvent,
@@ -198,6 +192,21 @@ export abstract class NekAgentServiceRuntimeBase {
     request: NekSessionProcessCreateOptions,
     openTiming?: ConversationOpenTiming,
   ): Promise<NekRpcProcess> {
+    if (record.opening) return record.opening;
+    const ready = this.initializeOwnedProcess(record, request, openTiming);
+    record.opening = ready;
+    try {
+      return await ready;
+    } finally {
+      if (record.opening === ready) record.opening = undefined;
+    }
+  }
+
+  private async initializeOwnedProcess(
+    record: NekSessionRecord,
+    request: NekSessionProcessCreateOptions,
+    openTiming?: ConversationOpenTiming,
+  ): Promise<NekRpcProcess> {
     const process = await measureNekOpenBootstrap(openTiming, record.process, () =>
       this.acquireProcess(record, request),
     );
@@ -211,39 +220,52 @@ export abstract class NekAgentServiceRuntimeBase {
     return process;
   }
 
-  /** 复用现有进程（刷新引用与使用时间）；已被池回收的会话按会话文件重连。 */
-  protected async ensureProcess(record: NekSessionRecord): Promise<NekRpcProcess> {
-    if (record.process) return await this.acquireProcess(record, this.processRequest(record));
-    if (!record.path) throw new Error(`nek session ${record.key} has no session path to reopen`);
-    record.projectTrusted ??= await this.resolveProjectApproval(record.cwd);
+  abstract resumeSession(input: { sessionPath: string; cwd?: string }): Promise<NekSessionResult>;
+
+  /** A retained projection is not proof that its CLI and signed history cursors still exist. */
+  protected async readyRecord(record: NekSessionRecord): Promise<void> {
     this.assertAlive();
-    const process = await this.acquireProcess(record, this.processRequest(record));
-    try {
-      await this.initializeProcess(record, process);
-      await this.refreshProcessSnapshot(record);
-      bindNekSessionModelRuntime(record, process, this.modelFreshness);
-    } catch (error) {
-      this.pool.releaseSession(record.key);
-      throw error;
-    }
-    return process;
+    if (record.closing) throw new Error("nek session is closing");
+    if (record.opening) await record.opening;
+    if (
+      record.readonly
+        ? this.pool.control && record.readonlyIssuer?.deref() === this.pool.control
+        : record.process
+    )
+      return;
+    if (!record.path) throw new Error(`nek session ${record.key} has no session path to reopen`);
+    await this.resumeSession({ sessionPath: record.path, cwd: record.cwd });
   }
 
   /** 一次命令期间持有进程引用，命令结束（含失败）后立刻归还。 */
   protected async withLease<T>(record: NekSessionRecord, run: () => Promise<T>): Promise<T> {
-    await this.ensureProcess(record);
+    await this.readyRecord(record);
+    return this.withReadyLease(record, run);
+  }
+
+  private async withReadyLease<T>(record: NekSessionRecord, run: () => Promise<T>): Promise<T> {
+    const process = record.process;
+    if (
+      record.readonly ||
+      record.closing ||
+      !process ||
+      this.pool.getSession(record.key) !== process ||
+      !this.pool.retainSession(record.key)
+    )
+      throw new Error("nek writable session retired; retry the operation");
     try {
       return await run();
     } finally {
-      this.pool.releaseSession(record.key);
+      if (this.pool.getSession(record.key) === process) this.pool.releaseSession(record.key);
     }
   }
 
   /** 会话级命令入口：先定位记录，只读会话不建进程（写命令由命令层拒绝）。 */
   protected async withSession<T>(sessionKey: string, run: () => Promise<T>): Promise<T> {
     const record = this.requireRecord(sessionKey);
+    await this.readyRecord(record);
     if (record.readonly) return await run();
-    return await this.withLease(record, run);
+    return await this.withReadyLease(record, run);
   }
 
   /** 快照装载需要的上下文：投影器工厂、phase、待发输入收口与路径索引。 */
@@ -315,38 +337,6 @@ export abstract class NekAgentServiceRuntimeBase {
 
   protected createProjector(record: NekSessionRecord): NekConversationProjector {
     return createNekConversationProjector({ config: this.config, logger: this.logger, record });
-  }
-
-  /**
-   * 会话被外部进程占用时只读打开：不启动进程，只把快照装进投影器。
-   *
-   * nek 从 P2c 起在快照里报出锁持有者（`lockedBy`），这里原样透传给会话记录和
-   * `NekSession.lockHolder`；更早的 nek 只报 `locked: true`，此时占用者仍记为 `"nek"`。
-   */
-  protected openLockedHistory(
-    snapshot: NekHistoryMetadata,
-    page: ProjectableHistoryPage,
-    cwd?: string,
-  ): NekSessionResult {
-    const existing = this.byPath.get(snapshot.session.path);
-    if (existing) this.removeRecord(existing);
-    const holder = snapshot.lockedBy;
-    const record = this.createRecord({
-      key: snapshot.session.path,
-      sessionId: snapshot.session.id,
-      path: snapshot.session.path,
-      cwd: cwd ?? snapshot.session.cwd,
-      phase: "locked",
-      readonly: true,
-      lockedBy: nekLockLabel(holder),
-      ...(holder ? { lockHolder: holder } : {}),
-      historyMetadata: snapshot,
-      closing: false,
-    });
-    record.projector = this.createProjector(record);
-    record.projector.loadHistory({ page, metadata: snapshot });
-    record.projector.applyReadOnly({ reason: "locked", ...(holder ? { holder } : {}) });
-    return this.result(record);
   }
 
   protected handleEvent(record: NekSessionRecord, event: NekRpcEvent, project?: () => void): void {

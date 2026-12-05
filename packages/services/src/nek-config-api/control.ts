@@ -107,6 +107,14 @@ export async function createNekControlClient(options: {
             structuredHandler ? await structuredHandler(request, signal) : undefined,
         },
       });
+      // A pipe handle only proves spawn, not that the CLI has finished loading. Keep the
+      // first round trip (and its cancellation/cleanup) inside control-start, not model facts.
+      try {
+        await client.call({ type: "get_info" }, context);
+      } catch (error) {
+        await client.close();
+        throw error;
+      }
       // 崩溃重启后换的是新进程，订阅者留在这一层，所以重新接一次 auth_event。
       client.onAuthEvent((record) => {
         for (const listener of authListeners) listener(record);

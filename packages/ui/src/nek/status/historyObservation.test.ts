@@ -85,10 +85,13 @@ it("HO4: failed source proof retains rows and exact retry; only explicit latest 
   expect(owner.getState().data).toBe(before);
   expect(owner.getState().error).toContain("STALE_CURSOR");
   await vi.advanceTimersByTimeAsync(5 * NEK_STATUS_TRANSCRIPT_REFRESH_MS);
-  expect(source.service.getSubagentConversation).toHaveBeenCalledTimes(2);
+  // A rejected metadata probe never starts the more expensive child body read.
+  expect(source.service.getSubagentConversation).toHaveBeenCalledTimes(1);
+  const reads = source.service.conversationHistoryDirectoryV4.mock.calls.length;
   await owner.retry();
-  expect(source.service.getSubagentConversation).toHaveBeenCalledTimes(3);
-  expect(source.service.getSubagentConversation).toHaveBeenLastCalledWith(
+  expect(source.service.getSubagentConversation).toHaveBeenCalledTimes(1);
+  expect(source.service.conversationHistoryDirectoryV4).toHaveBeenCalledTimes(reads + 1);
+  expect(source.service.conversationHistoryDirectoryV4).toHaveBeenLastCalledWith(
     expect.objectContaining({ observationCursor: before.history.observationCursor }),
   );
   expect(owner.getState().data).toBe(before);

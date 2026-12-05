@@ -111,7 +111,7 @@ export class NekSessionIndexSyncer {
     const summaries = await this.options.listSessions({
       cwd: options.cwd,
       all: options.all,
-      limit: options.limit,
+      limit: options.limit ?? this.maxEntries,
     });
     const byPath = new Map(summaries.map((summary) => [summary.path, summary]));
     const metadata = new Map(document.entries.map((entry) => [entry.sessionPath, { ...entry }]));
@@ -131,7 +131,9 @@ export class NekSessionIndexSyncer {
     }
 
     // 只有 all 对账才有完整目录；cwd 对账不能把其他工作区的条目误标为失效。
-    const completeCatalog = options.all === true || options.cwd === undefined;
+    const completeCatalog =
+      (options.all === true || options.cwd === undefined) &&
+      summaries.length < (options.limit ?? this.maxEntries);
     if (completeCatalog) {
       for (const entry of metadata.values()) {
         if (entry.invalid || byPath.has(entry.sessionPath)) continue;

@@ -30,6 +30,7 @@ export function attachNekHistoryStream(
 ): void {
   record.projector?.resetHistoryProcessSeeds();
   record.readonly = false;
+  record.readonlyIssuer = undefined;
   const stream = new NekHistoryStreamSession(record, process, route);
   record.historyStream = stream;
   record.detachEvents = process.client.onAnyEvent((event) => stream.accept(event));
@@ -117,9 +118,9 @@ export class NekHistoryStreamSession {
   get active(): boolean {
     return this.ready && !this.failed && !this.disposed;
   }
-  async recover(load: () => Promise<void>): Promise<void> {
+  async recover(load: () => Promise<void>, projectionFailed = false): Promise<void> {
     if (this.recovery) return await this.recovery;
-    if (!this.failed) return;
+    if (!this.failed && !projectionFailed) return;
     const flight = load();
     this.recovery = flight;
     try {

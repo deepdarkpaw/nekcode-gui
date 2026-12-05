@@ -8,6 +8,7 @@ import type {
   NekConfigDiagnostic,
   NekConfigRevision,
   NekConfigScope,
+  NekModelReadContext,
   NekConfigTarget,
   NekSettingsPatch,
   NekSettingsReadResult,
@@ -43,6 +44,7 @@ export interface NekSettingsGroup {
     target: NekConfigTarget,
     scope: NekConfigScope,
     cwd?: string,
+    read?: NekModelReadContext,
   ) => Promise<NekSettingsReadResult>;
   patchSettings: (
     target: NekConfigTarget,
@@ -54,7 +56,7 @@ export interface NekSettingsGroup {
 
 export function createSettingsGroup(runtime: NekConfigRuntime): NekSettingsGroup {
   return {
-    readSettings: async (target, scope, cwd) => {
+    readSettings: async (target, scope, cwd, read) => {
       const context = runtime.target(target);
       if (scope === "project" && !cwd) {
         throw validationError("project scope requires cwd", { cwd: "required" });
@@ -78,7 +80,9 @@ export function createSettingsGroup(runtime: NekConfigRuntime): NekSettingsGroup
         }
       };
       const global = await readScope("global");
-      const projectTrusted = cwd ? await settingsProjectTrusted(runtime, context, cwd) : undefined;
+      const projectTrusted = cwd
+        ? await settingsProjectTrusted(runtime, context, cwd, read)
+        : undefined;
       const project = projectTrusted ? await readScope("project") : {};
       const explicit = mergeDeep(global, project);
       diagnostics.push(...webSearchMergeDiagnostics(path, explicit));

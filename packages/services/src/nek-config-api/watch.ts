@@ -18,7 +18,7 @@ export interface NekWatchTarget {
   key: string;
   executor: NekConfigHostExecutor;
   local: boolean;
-  dirs: Array<{ path: string; scope: NekConfigScope }>;
+  dirs: Array<{ path: string; scope: NekConfigScope; presets?: boolean }>;
 }
 
 export interface NekWatchHubOptions {
@@ -34,6 +34,7 @@ interface Observation {
   readonly target: NekWatchTarget;
   readonly path: string;
   readonly scope: NekConfigScope;
+  readonly presets?: boolean;
   readonly listeners: Set<(change: NekWatchChange) => void>;
   readonly ready: Promise<void>;
   finishReady(): void;
@@ -292,7 +293,7 @@ export class NekWatchHub {
   private async scan(state: Observation): Promise<Map<string, string>> {
     const executor = state.target.executor;
     const candidates = new Set(baselineConfigFiles(state.path));
-    for (const entry of await executor.listDir(state.path)) {
+    for (const entry of state.presets ? await executor.listDir(state.path) : []) {
       if (!entry.isDirectory && entry.name.endsWith(".md"))
         candidates.add(join(state.path, entry.name));
       if (candidates.size > MAX_FILES_PER_DIRECTORY)

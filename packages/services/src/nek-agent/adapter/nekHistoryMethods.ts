@@ -141,6 +141,7 @@ export function createNekHistoryMethods(owner: NekAgentServiceAdapterLegacyTarge
           observationCursor,
         });
         return boundHistoryResult({
+          ...(context.child ? { subagentStatus: context.child.status } : {}),
           items: page.items,
           hasMore: page.hasMore,
           nextCursor: page.nextCursor,

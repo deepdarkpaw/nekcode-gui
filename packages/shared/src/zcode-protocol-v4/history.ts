@@ -87,6 +87,8 @@ export interface V4ConversationHistoryPageResult
 }
 export interface V4ConversationHistoryDirectoryResult
   extends ConversationHistoryWatermark, ConversationHistoryObservation {
+  /** Present only for a parent-authorized child directory read. */
+  subagentStatus?: string;
   items: { entryId: string; turnId: string; position: number; preview: string }[];
   hasMore: boolean;
   nextCursor?: string;

@@ -1214,6 +1214,7 @@ test("lists, renames and deletes sessions through the control process", async ()
 
 test("reopens a session process reclaimed by the idle sweep", async () => {
   const control = fakeProcess("control");
+  control.setSnapshotLocked(false); // the retired writer released its lock
   const sessions: FakeProcess[] = [];
   const pool = new NekProcessPool<NekRpcProcess>({
     maxSessions: 4,
@@ -1237,8 +1238,23 @@ test("reopens a session process reclaimed by the idle sweep", async () => {
     const reclaimed = service.getSession(result.sessionKey);
     assert.equal(reclaimed?.phase, "idle", "池回收空闲进程不是错误状态");
     assert.equal(reclaimed?.processId, undefined);
-    await service.getStats(result.sessionKey);
-    assert.equal(sessions.length, 2, "下一条命令按同一会话文件重连");
+    assert.equal(
+      await service.runLiveSessionCommand(result.sessionKey, async () =>
+        assert.fail("passive read started a writer"),
+      ),
+      undefined,
+    );
+    assert.equal(sessions.length, 1);
+    const [release] = await Promise.all([
+      service.subscribeConversation(result.sessionKey, () => {}),
+      service.getStats(result.sessionKey),
+    ]);
+    assert.equal(sessions.length, 2, "subscription and command join the same initialized writer");
+    assert.notEqual(
+      service.conversationSnapshot(result.sessionKey).logEpoch,
+      result.conversation.logEpoch,
+    );
+    release();
   } finally {
     await service.dispose();
   }
@@ -1272,6 +1288,7 @@ test("process_attached 只在记录登记之后发出，订阅者当下就能查
 
 test("真实 service：正常关闭不换代，崩溃后重新挂进程才换代", async () => {
   const harness = serviceHarness();
+  harness.control.setSnapshotLocked(false);
   const lifecycle = createNekAgentRuntimeLifecycle(harness.service);
   const frames: [string, number][] = [];
   const subscription = lifecycle.onDidChange((event) =>

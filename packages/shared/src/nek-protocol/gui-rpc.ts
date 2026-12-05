@@ -171,7 +171,14 @@ export type NekGuiRpcCommand =
   | { id?: string; type: "get_changelog"; sinceVersion?: string }
   | { id?: string; type: "list_builtin_tools" }
   // ---- 会话目录 [session + control] ----
-  | { id?: string; type: "list_sessions"; cwd?: string; all?: boolean; limit?: number }
+  | {
+      id?: string;
+      type: "list_sessions";
+      cwd?: string;
+      all?: boolean;
+      limit?: number;
+      sessionId?: string;
+    }
   | { id?: string; type: "delete_session"; sessionPath: string }
   | { id?: string; type: "rename_session"; sessionPath: string; name: string }
   | { id?: string; type: "read_session_snapshot"; sessionPath: string }

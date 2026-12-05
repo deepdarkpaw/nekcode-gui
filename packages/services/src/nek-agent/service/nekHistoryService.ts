@@ -20,7 +20,7 @@ import {
 } from "./nekHistoryRpc.js";
 import { findNekUserFile } from "../projection/nekUserFiles.js";
 import { resolveNekSessionAttachment } from "./nekSessionAttachments.js";
-import { isNekState } from "./types.js";
+import { isNekState, type NekConversationListener } from "./types.js";
 import type { NekRpcClient } from "../nekRpcClient.js";
 import type { NekConversationProjector } from "../nekConversationProjector.js";
 
@@ -40,6 +40,34 @@ export interface NekHistoryReadContext {
 /** Single admission path for writable/readonly/remote/child reads. No completed response cache. */
 export abstract class NekHistoryServiceBase extends NekAgentServiceRuntimeBase {
   private historyFlights = 0;
+
+  /** Subscription recovery revalidates the issuer, never the model input. */
+  async recoverHistoryStream(sessionKey: string): Promise<void> {
+    const record = this.requireRecord(sessionKey);
+    await this.withSession(sessionKey, async () => {
+      if (record.readonly) return;
+      const fault =
+        record.projector?.snapshot().control.lastError?.code === "fault.historyProjection";
+      await record.historyStream!.recover(() => this.refreshProcessSnapshot(record), fault);
+    });
+  }
+
+  async subscribeConversation(
+    sessionKey: string,
+    listener: NekConversationListener,
+  ): Promise<() => void> {
+    return this.withSession(sessionKey, async () => {
+      const record = this.requireRecord(sessionKey);
+      if (!record.projector) await this.refreshProcessSnapshot(record);
+      return record.projector!.subscribe(listener);
+    });
+  }
+
+  conversationSnapshot(sessionKey: string): ConversationSnapshot {
+    const record = this.requireRecord(sessionKey);
+    if (!record.projector) throw new Error(`conversation is not loaded for ${sessionKey}`);
+    return record.projector.snapshot();
+  }
 
   /** Authorize legacy file metadata without retaining a whole readonly source snapshot. */
   async readUserFile(sessionKey: string, ref: string): Promise<NekStoredAttachment> {

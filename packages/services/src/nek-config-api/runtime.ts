@@ -424,15 +424,15 @@ export class NekConfigRuntime {
   private watchDirs(
     context: NekTargetContext,
     cwd?: string,
-  ): Array<{ path: string; scope: "global" | "project" }> {
-    const dirs: Array<{ path: string; scope: "global" | "project" }> = [
+  ): Array<{ path: string; scope: "global" | "project"; presets?: boolean }> {
+    const dirs: Array<{ path: string; scope: "global" | "project"; presets?: boolean }> = [
       { path: context.layout.agentDir, scope: "global" },
-      { path: agentsDir(context.layout, "global"), scope: "global" },
+      { path: agentsDir(context.layout, "global"), scope: "global", presets: true },
     ];
     if (cwd) {
       dirs.push(
         { path: projectConfigDir(cwd), scope: "project" },
-        { path: agentsDir(context.layout, "project", cwd), scope: "project" },
+        { path: agentsDir(context.layout, "project", cwd), scope: "project", presets: true },
         { path: cwd, scope: "project" },
       );
     }

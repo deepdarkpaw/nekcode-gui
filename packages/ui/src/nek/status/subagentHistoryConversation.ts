@@ -2,7 +2,11 @@ import type {
   ConversationHistoryDirectoryOptions,
   ConversationHistoryPageOptions,
 } from "@zcode/shared/zcode-protocol-v4";
-import { assertHistoryObservation, withHistoryObservation } from "@zcode/shared/zcode-protocol-v4";
+import {
+  assertHistoryObservation,
+  isInvalidHistoryCursor,
+  withHistoryObservation,
+} from "@zcode/shared/zcode-protocol-v4";
 import { ASYNC_ACTION_IDLE, reduceAsyncAction, type AsyncActionState } from "@/lib/asyncAction.js";
 import {
   assertHistoryDirectoryPage,
@@ -61,7 +65,7 @@ export class SubagentHistoryConversation {
     options: { active?: boolean; query?: string; clock?: SubagentHistoryClock } = {},
   ) {
     this.pollTimer = createSubagentHistoryPollTimer(options.clock ?? SUBAGENT_HISTORY_CLOCK, () => {
-      void this.refresh();
+      void this.refresh(false, true);
     });
     this.query = options.query ?? "";
     this.directory = createHistoryDirectoryController(
@@ -153,7 +157,11 @@ export class SubagentHistoryConversation {
     } catch (error) {
       if (this.valid(generation)) {
         const message = messageOf(error);
-        this.failure = { message, retry: () => this.run(intent, reset) };
+        if (this.body.data && isInvalidHistoryCursor(error)) this.body.stale = true;
+        this.failure = {
+          message,
+          retry: this.body.stale ? () => this.refresh(true) : () => this.run(intent, reset),
+        };
         this.action = reduceAsyncAction(this.action, { type: "reject", message });
       }
       return undefined;
@@ -165,13 +173,43 @@ export class SubagentHistoryConversation {
       }
     }
   }
-  private refresh(fresh = false): Promise<boolean | undefined> {
+  private refresh(fresh = false, poll = false): Promise<boolean | undefined> {
     return this.run(async (generation) => {
       const params = withHistoryObservation(
         { ...subagentHistoryTarget(this.scope), id: this.scope.childSessionId, turnLimit: 20 },
         fresh ? undefined : this.body.data?.history.observationCursor,
       );
-      const preview = await this.service.getSubagentConversation(params);
+      let preview;
+      try {
+        if (poll && params.observationCursor && this.body.data) {
+          const checkpoint = await this.service.conversationHistoryDirectoryV4({
+            ...subagentHistoryReadTarget(this.scope),
+            direction: "newest",
+            limit: 1,
+            observationCursor: params.observationCursor,
+          });
+          this.assertCurrent(generation);
+          assertChildWatermark(checkpoint, this.body.watermark);
+          if (
+            checkpoint.observationCursor === params.observationCursor &&
+            checkpoint.branchRevision === this.body.data.history.branchRevision &&
+            checkpoint.subagentStatus === this.body.data.status
+          )
+            return true;
+        }
+        preview = await this.service.getSubagentConversation(params);
+      } catch (error) {
+        this.assertCurrent(generation);
+        if (!params.observationCursor || !isInvalidHistoryCursor(error)) throw error;
+        // The issuing CLI retired. Start one NEW authorized latest read; never replay its cursor.
+        this.body.stale = true;
+        this.auxiliary.clear();
+        const { observationCursor: _old, ...latest } = params;
+        preview = await this.service.getSubagentConversation(latest);
+        this.assertCurrent(generation);
+        this.body.applyPreview(preview, true);
+        return true;
+      }
       this.assertCurrent(generation);
       this.body.applyPreview(preview, fresh, params.observationCursor);
       return true;
@@ -279,8 +317,12 @@ export class SubagentHistoryConversation {
       return result;
     } catch (error) {
       if (this.valid(generation) && ownerKey === this.ownerKey() && query === this.query) {
-        this.directoryRetry = () =>
-          options.cursor ? this.directory.loadMore() : this.directory.reload();
+        if (isInvalidHistoryCursor(error)) this.body.stale = true;
+        this.directoryRetry = this.body.stale
+          ? async () => {
+              await this.refresh(true);
+            }
+          : () => (options.cursor ? this.directory.loadMore() : this.directory.reload());
         this.failure = { message: messageOf(error), retry: this.directoryRetry };
         this.publish();
       }
@@ -308,10 +350,11 @@ export class SubagentHistoryConversation {
     this.generation++;
     this.pollTimer.clear();
     this.action = ASYNC_ACTION_IDLE;
-    this.resetting = false;
+    // Revalidate the body before the directory is allowed to borrow its proof on refocus.
+    this.resetting = active;
     this.auxiliary.clear();
     this.publish();
-    if (active && !this.body.stale) void this.refresh();
+    if (active) void this.refresh(this.body.stale);
   }
   private invalidateRuntime(): void {
     if (this.closed) return;

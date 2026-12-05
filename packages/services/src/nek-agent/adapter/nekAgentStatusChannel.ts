@@ -35,7 +35,7 @@ import type { NekWorkspaceTarget } from "./types.js";
 export interface NekStatusChannelService {
   onEvent(listener: (event: NekAgentServiceEvent) => void): () => void;
   listOpenSessions(cwd: string): NekSession[];
-  getStatusSnapshot(sessionKey: string): Promise<NekStatusSnapshot>;
+  getStatusSnapshot(sessionKey: string): Promise<NekStatusSnapshot | undefined>;
 }
 
 export interface NekStatusChannelLogger {
@@ -244,7 +244,7 @@ export class NekAgentStatusChannel {
 
   /** 新会话/恢复会话后补一帧快照；没有订阅者时完全不发 RPC。 */
   publish(target: NekWorkspaceTarget, sessionKey: string): void {
-    if (this.subscriberCount === 0) return;
+    if (!this.keysByPath.has(target.workspacePath)) return;
     void this.publishSnapshot(target.workspacePath, sessionKey);
   }
 
@@ -325,6 +325,7 @@ export class NekAgentStatusChannel {
       .filter((session) => !session.readonly)
       .slice(-NEK_STATUS_FRAME_MAX_SNAPSHOT_SESSIONS);
     for (const session of sessions) {
+      if (!this.keysByPath.has(target.workspacePath)) break;
       await this.publishSnapshot(target.workspacePath, session.sessionKey);
     }
   }
@@ -332,7 +333,7 @@ export class NekAgentStatusChannel {
   private async publishSnapshot(workspacePath: string, sessionKey: string): Promise<void> {
     try {
       const snapshot = await this.service.getStatusSnapshot(sessionKey);
-      if (this.subscriberCount === 0) return;
+      if (!snapshot || !this.keysByPath.has(workspacePath)) return;
       this.fire(workspacePath, {
         kind: "snapshot",
         sessionKey: snapshot.sessionKey,

@@ -1435,6 +1435,7 @@ export const diagnosticModules: readonly string[] = [
   "packages/services/src/memoryDiagnostics.ts",
   "packages/services/src/model-provider/modelSelectionService.ts",
   "packages/services/src/model-provider/nekModelFacts.ts",
+  "packages/services/src/model-provider/nekModelFactsErrors.ts",
   "packages/services/src/model-provider/nekModelSelectionService.ts",
   "packages/services/src/model-provider/nekThinkingLevel.ts",
   "packages/services/src/nek-agent/adapter/attachmentImages.ts",

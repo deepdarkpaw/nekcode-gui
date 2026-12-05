@@ -40,6 +40,8 @@ export interface NekSessionRecord {
   /** 启动时决定；同一会话的进程回收、重连不丢失「仅本次」。 */
   projectTrusted?: boolean;
   process?: NekRpcProcess;
+  opening?: Promise<NekRpcProcess>;
+  readonlyIssuer?: WeakRef<NekRpcProcess>;
   /** 随已获准的 nek 原生新会话迁移的进程交互范围。 */
   interactionScope?: NekInteractionScope;
   planBuild?: boolean;
@@ -180,6 +182,7 @@ export interface NekLoadedSessionData {
 }
 
 export interface NekSessionListOptions {
+  sessionId?: string;
   cwd?: string;
   all?: boolean;
   limit?: number;

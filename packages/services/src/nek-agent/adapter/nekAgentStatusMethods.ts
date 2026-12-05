@@ -61,8 +61,9 @@ export function createNekAgentStatusFeed(
   const channel = new NekAgentStatusChannel(
     {
       onEvent: (listener) => service.onEvent(listener),
-      listOpenSessions: (cwd) => service.listOpenSessions(cwd),
-      getStatusSnapshot: readSnapshot,
+      listOpenSessions: (cwd) => service.listOpenSessions(cwd, true),
+      getStatusSnapshot: (key) =>
+        service.runLiveSessionCommand(key, (context) => commands.getStatusSnapshot(context, key)),
     },
     logger,
   );

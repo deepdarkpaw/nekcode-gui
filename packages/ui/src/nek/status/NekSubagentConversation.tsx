@@ -66,7 +66,7 @@ export function NekSubagentConversation({
   );
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="nek-subagent-conversation">
-      {error ? (
+      {error && !data ? (
         <div role="alert" className="flex items-center gap-2 p-3 text-ui-sm text-destructive">
           <span className="min-w-0 break-words">{error}</span>
           <AsyncButton variant="outline" size="sm" onClick={retry} successFeedback="none">

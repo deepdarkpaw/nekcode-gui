@@ -120,7 +120,7 @@ export class SubagentHistoryBody {
       this.latestDirty = true;
     }
     if (watermark) this.observeWatermark(watermark);
-    if (changed) this.directoryRevision++;
+    if (changed || fresh) this.directoryRevision++;
   }
   pageOptions(
     direction: ChildPageDirection,

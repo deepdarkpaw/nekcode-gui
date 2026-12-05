@@ -109,7 +109,8 @@ export class NekConfigApi implements INekConfigApi {
 
   // ---- settings.json ----
 
-  readSettings: INekConfigApi["readSettings"] = (...args) => this.settings.readSettings(...args);
+  readSettings: ReturnType<typeof createSettingsGroup>["readSettings"] = (...args) =>
+    this.settings.readSettings(...args);
   patchSettings: INekConfigApi["patchSettings"] = (...args) => this.settings.patchSettings(...args);
   testWebSearch: INekConfigApi["testWebSearch"] = (...args) => this.control.testWebSearch(...args);
 

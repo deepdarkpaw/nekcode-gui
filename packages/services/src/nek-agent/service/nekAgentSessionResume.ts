@@ -1,4 +1,7 @@
 import type { ConversationOpenTiming } from "@zcode/shared/zcode-protocol-v4";
+import type { NekHistoryMetadata } from "@zcode/shared/nek-protocol";
+import type { ProjectableHistoryPage } from "../projection/nekHistoryProjection.js";
+import { nekLockLabel } from "./nekAgentServiceWiring.js";
 import { NekHistoryServiceBase } from "./nekHistoryService.js";
 import { measureNekOpenRequest, nekOpenDurationMs } from "./nekSessionOpenTiming.js";
 import { prepareHistoryPage } from "./nekHistoryAnchors.js";
@@ -16,6 +19,46 @@ const MAX_RESUME_FLIGHTS = 128;
 /** Service-owned resume state machine; inherited records, pool and projectors remain one owner. */
 export abstract class NekAgentSessionResumeBase extends NekHistoryServiceBase {
   private readonly resumeFlights = new Map<string, Promise<NekSessionResult>>();
+
+  /** Renew a readonly projection in place: all existing subscribers keep their listener. */
+  private openLockedHistory(
+    snapshot: NekHistoryMetadata,
+    page: ProjectableHistoryPage,
+    cwd?: string,
+  ): NekSessionResult {
+    const issuer = this.pool.control;
+    if (!issuer) throw new Error("readonly history control retired during load; retry");
+    const path = snapshot.session.path;
+    const existing = this.byPath.get(path);
+    const record: NekSessionRecord = existing ?? {
+      key: path,
+      path,
+      sessionId: snapshot.session.id,
+      cwd: cwd ?? snapshot.session.cwd,
+      phase: "locked",
+      readonly: true,
+      closing: false,
+    };
+    const holder = snapshot.lockedBy;
+    record.projector ??= this.createProjector(record);
+    if (existing && record.readonlyIssuer?.deref() !== issuer)
+      record.projector.resetHistoryProcessSeeds();
+    Object.assign(record, {
+      readonly: true,
+      readonlyIssuer: new WeakRef(issuer),
+      phase: "locked",
+      lockedBy: nekLockLabel(holder),
+      lockHolder: holder,
+      historyMetadata: snapshot,
+    });
+    record.projector.loadHistory({
+      page,
+      metadata: snapshot,
+      readOnly: { reason: "locked", ...(holder ? { holder } : {}) },
+    });
+    if (!existing) this.createRecord(record);
+    return this.result(record);
+  }
 
   /** 同一文件共享一次恢复；失败移除 flight，允许显式重试。 */
   async resumeSession(input: { sessionPath: string; cwd?: string }): Promise<NekSessionResult> {
@@ -60,6 +103,9 @@ export abstract class NekAgentSessionResumeBase extends NekHistoryServiceBase {
     cwd?: string;
   }): Promise<NekSessionResult> {
     const existing = this.byPath.get(input.sessionPath);
+    if (existing) await this.pool.waitForRelease(existing.key);
+    if (existing?.closing) throw new Error("nek session is closing");
+    if (existing?.opening) await existing.opening;
     if (existing?.process && !existing.readonly) return this.result(existing);
     const restoreStartedAt = performance.now();
     const openTiming: ConversationOpenTiming = { version: 1, sessionRuntimeState: "cold" };
@@ -98,6 +144,8 @@ export abstract class NekAgentSessionResumeBase extends NekHistoryServiceBase {
         );
         this.assertAlive();
         try {
+          if (this.pool.control !== control || existing?.closing)
+            throw new Error("readonly history owner changed; retry");
           const result = this.openLockedHistory(snapshot, prepared, input.cwd);
           return {
             ...result,

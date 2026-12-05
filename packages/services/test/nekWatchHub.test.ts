@@ -27,12 +27,32 @@ function setup() {
     executor,
     local: false,
     dirs: [
-      { path: GLOBAL, scope: "global" },
-      ...(project ? [{ path: project, scope: "project" as const }] : []),
+      { path: GLOBAL, scope: "global", presets: true },
+      ...(project ? [{ path: project, scope: "project" as const, presets: true }] : []),
     ],
   });
   return { hub, executor, target };
 }
+
+test("ordinary workspace roots observe exact config files without enumerating unrelated Markdown", async () => {
+  const { hub, executor, target } = setup();
+  let lists = 0;
+  executor.listDir = async () => {
+    lists++;
+    return [];
+  };
+  const stop = hub.subscribe(
+    { ...target(), dirs: [{ path: PROJECT_A, scope: "project" }] },
+    () => {},
+  );
+  try {
+    await stop.ready;
+    assert.equal(lists, 0);
+  } finally {
+    stop();
+    hub.dispose();
+  }
+});
 
 test("watch readiness waits for every directory and releases pending baseline waiters on disposal", async () => {
   const { hub, executor, target } = setup();

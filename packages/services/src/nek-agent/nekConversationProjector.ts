@@ -379,12 +379,6 @@ export class NekConversationProjector {
     this.emitFrame(frame);
   }
 
-  /** Read-only admission facts belong to the service, not to pane-local guesses. */
-  applyReadOnly(readOnly: NonNullable<ConversationSnapshot["control"]["readOnly"]>): void {
-    this.store.setState({ control: { ...this.store.state.control, readOnly } });
-    this.scheduleFlush();
-  }
-
   /** 当前快照（不发帧；给需要直接读状态的调用方）。 */
   snapshot(): ConversationSnapshot {
     return {

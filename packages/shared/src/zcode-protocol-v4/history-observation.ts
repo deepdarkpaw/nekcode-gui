@@ -1,5 +1,9 @@
 import type { ConversationHistoryObservation, ConversationHistoryReadOptions } from "./history.js";
 
+/** A rejected issuer signature is not a transient read failure; renewing requires a new bounded page. */
+export const isInvalidHistoryCursor = (error: unknown): boolean =>
+  error instanceof Error && "code" in error && error.code === "INVALID_CURSOR";
+
 /** The accepted owner supplies the guard; callers cannot smuggle a token into a deliberate reset. */
 export function withHistoryObservation<T extends object>(
   options: T,

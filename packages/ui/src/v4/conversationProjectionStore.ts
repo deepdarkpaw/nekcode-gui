@@ -7,6 +7,7 @@
 // 除 optimistic overlay（pending 命令展示）外，本 store 不产生任何 conversation 事实。
 import {
   assertHistoryObservation,
+  isInvalidHistoryCursor,
   withHistoryObservation,
   isDeterministicContentFault,
   parseConversationTopic,
@@ -1258,7 +1259,11 @@ export class ConversationProjectionStore {
       { ...options, ...target, limit: Math.min(100, Math.max(1, options.limit ?? 100)) },
       history.observationCursor,
     );
-    const result = await this.transport.historyDirectory(params);
+    const result = await this.transport.historyDirectory(params).catch((error: unknown) => {
+      if (!this.closed && owner === this.getHistoryOwnerKey() && isInvalidHistoryCursor(error))
+        this.setState({ historyError: HISTORY_BOUNDARY_REFRESH_REQUIRED });
+      throw error;
+    });
     this.assertHistoryResult(owner, result, snapshot.seq, snapshot.revision);
     assertHistoryObservation(history, result, params.observationCursor);
     return result;
@@ -1395,7 +1400,13 @@ export class ConversationProjectionStore {
         this.historyFlight === flight &&
         flight.owner === this.getHistoryOwnerKey()
       )
-        this.setState({ historyError: error instanceof Error ? error.message : String(error) });
+        this.setState({
+          historyError: isInvalidHistoryCursor(error)
+            ? HISTORY_BOUNDARY_REFRESH_REQUIRED
+            : error instanceof Error
+              ? error.message
+              : String(error),
+        });
       return null;
     } finally {
       if (this.historyFlight === flight) {

@@ -9,7 +9,7 @@ const MAX_RESTORE_FLIGHTS = 128;
 
 interface NekSessionBindingPorts {
   getSession(sessionKey: string): NekSession | undefined;
-  listSessions(target: NekWorkspaceTarget): Promise<NekSessionSummary[]>;
+  listSessions(target: NekWorkspaceTarget, sessionId: string): Promise<NekSessionSummary[]>;
   resumeSession(input: { workspacePath: string; sessionPath: string }): Promise<NekSessionResult>;
 }
 
@@ -101,7 +101,8 @@ export class NekSessionBindings {
     // which can be large and need not include an explicitly opened session outside the default root.
     const sessionPath =
       knownPath ??
-      (await this.ports.listSessions(target)).find((item) => item.id === sessionId)?.path;
+      (await this.ports.listSessions(target, sessionId)).find((item) => item.id === sessionId)
+        ?.path;
     const taskMetaReadMs = nekOpenDurationMs(lookupStartedAt);
     if (!sessionPath) throw new Error(`nek session ${sessionId} was not found`);
     const result = await this.ports.resumeSession({

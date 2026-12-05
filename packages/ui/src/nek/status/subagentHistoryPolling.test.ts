@@ -83,6 +83,36 @@ it("CH3: polling a live child preserves older viewport rows and offers explicit 
   expect(owner.getState().data?.status).toBe("completed");
 });
 
+it("refocusing a retained child renews an expired CLI cursor before loading its directory", async () => {
+  const initial = childPreview("completed");
+  initial.history.observationCursor = "signed-by-first";
+  const fake = childService(initial);
+  const owner = createSubagentHistoryConversation(fake.service, scope);
+  owners.push(owner);
+  await settleChild();
+  owner.setActive(false);
+  const next = childPreview("completed");
+  next.history.observationCursor = "signed-by-second";
+  fake.service.getSubagentConversation
+    .mockRejectedValueOnce(Object.assign(new Error("expired"), { code: "INVALID_CURSOR" }))
+    .mockResolvedValueOnce(next);
+  fake.service.conversationHistoryDirectoryV4.mockResolvedValue({
+    ...childDirectory(),
+    observationCursor: "signed-by-second",
+  });
+  owner.setActive(true);
+  await settleChild();
+  expect(fake.service.getSubagentConversation).toHaveBeenNthCalledWith(
+    2,
+    expect.objectContaining({ observationCursor: "signed-by-first" }),
+  );
+  expect(fake.service.getSubagentConversation).toHaveBeenLastCalledWith(
+    expect.not.objectContaining({ observationCursor: expect.anything() }),
+  );
+  expect(owner.getState().data?.history.observationCursor).toBe("signed-by-second");
+  expect(owner.getState().error).toBeNull();
+});
+
 it("CH2/CH3: polling and explicit navigation share one body flight", async () => {
   const { owner, service } = await setup();
   const pending = deferred<V4ConversationHistoryPageResult>();

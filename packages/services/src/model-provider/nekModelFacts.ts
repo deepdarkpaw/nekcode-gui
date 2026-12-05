@@ -26,11 +26,19 @@ import type {
   NekSessionReloadOutcome,
   NekSettingsReadResult,
 } from "@zcode/shared/nek-protocol";
+import { NekModelFactsReadError, NekModelFactsReloadError } from "./nekModelFactsErrors.js";
+export { NekModelFactsReadError, NekModelFactsReloadError } from "./nekModelFactsErrors.js";
 import { clampNekThinkingLevel } from "./nekThinkingLevel.js";
 import { NekModelReadBudget, waitForModelRead, assertModelRead } from "../nek-config-api/index.js";
 
 /** 事实读取只需要 `INekConfigApi` 的这些方法；生产环境注入真实实现。 */
-export interface NekModelFactsApi extends Pick<INekConfigApi, "readSettings" | "watch"> {
+export interface NekModelFactsApi extends Pick<INekConfigApi, "watch"> {
+  readSettings(
+    target: NekConfigTarget,
+    scope: "global" | "project",
+    cwd?: string,
+    context?: NekModelReadContext,
+  ): Promise<NekSettingsReadResult>;
   /** Content-owning API ports admit their own model RPCs; non-owning ports require explicit reload. */
   readonly ownsModelRuntimeFreshness?: boolean;
   readonly modelReadMs?: number;
@@ -111,36 +119,6 @@ export interface NekModelFactsSource {
 
 function availableKey(provider: string, modelId: string): string {
   return `${provider}\u0000${modelId}`;
-}
-
-/**
- * 重载失败：控制进程没读到新配置，事实不可信。
- *
- * 显式而不是“记日志继续”：控制进程的 `get_available_models` / `get_model_catalog` 回答的是它
- * 启动时加载的 models.json，重载失败时继续读会把旧目录当成当前事实。
- */
-export class NekModelFactsReloadError extends Error {
-  constructor(
-    readonly detail: string,
-    readonly outcome?: NekSessionReloadOutcome,
-  ) {
-    super(`nek 配置重载失败：${detail}`);
-    this.name = "NekModelFactsReloadError";
-  }
-}
-
-/** Preserve the failing port/command and original cause, never replace failure with empty facts. */
-export class NekModelFactsReadError extends Error {
-  constructor(
-    readonly stage: string,
-    cause: unknown,
-  ) {
-    super(
-      `nek model facts ${stage} failed: ${cause instanceof Error ? cause.message : String(cause)}`,
-      { cause },
-    );
-    this.name = "NekModelFactsReadError";
-  }
 }
 
 function readStage<T>(stage: string, read: () => Promise<T>): Promise<T> {
@@ -263,18 +241,31 @@ export function createNekModelFactsSource(
           assertHealthy(cwd);
         }
         context?.stage?.("facts");
+        const availableRead = readStage("get_available_models", () =>
+          api.listAvailableModels(target, context),
+        );
         const [available, catalog, scope, authStatus, modelsConfig, settings] =
           await waitForModelRead(
             Promise.all([
-              readStage("get_available_models", () => api.listAvailableModels(target, context)),
-              readStage("get_model_catalog", () => api.getModelCatalog(target, undefined, context)),
+              availableRead,
+              availableRead.then((models) =>
+                models.length === 0
+                  ? []
+                  : readStage("get_model_catalog", () =>
+                      api.getModelCatalog(
+                        target,
+                        [...new Set(models.map((model) => model.id))],
+                        context,
+                      ),
+                    ),
+              ),
               readStage("get_model_scope", () =>
                 api.getModelScope(target, cwd || undefined, context),
               ),
               readStage("auth_status", () => api.getAuthStatus(target, context)),
               readStage("models-config", () => api.readModelsConfig(target)),
               readStage("settings", () =>
-                cwd ? api.readSettings(target, "project", cwd) : api.readSettings(target, "global"),
+                api.readSettings(target, cwd ? "project" : "global", cwd || undefined, context),
               ),
             ]),
             context,

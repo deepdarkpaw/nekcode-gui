@@ -21,7 +21,10 @@ export function buildSubagentHistoryControls(
     directory: {
       ...directory.getState(),
       loadMore: () => directory.loadMore(),
-      reload: () => directory.reload(),
+      reload: async () => {
+        if (error) await owner.retry();
+        else await directory.reload();
+      },
     },
     directoryQuery: query,
     error,

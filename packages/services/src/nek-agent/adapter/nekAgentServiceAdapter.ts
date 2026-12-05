@@ -147,7 +147,8 @@ export class NekAgentServiceAdapter implements IZCodeAgentService, NekAgentServi
     });
     this.bindings = new NekSessionBindings({
       getSession: (key) => this.service.getSession(key),
-      listSessions: (target) => this.listNekSessions(target),
+      listSessions: (target, sessionId) =>
+        this.service.listSessions({ cwd: target.workspacePath, sessionId, limit: 5000 }),
       resumeSession: (input) => this.resumeNekSession(input),
     });
     const syncer =

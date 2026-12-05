@@ -21,7 +21,7 @@ import {
   NekModelFactsReadError,
 } from "../src/model-provider/nekModelFacts.js";
 import { createNekModelSelectionService } from "../src/model-provider/nekModelSelectionService.js";
-import { createFakeFactsApi, countCalls, waitFor } from "./nekModelFactsFixture.js";
+import { catalogModel, createFakeFactsApi, countCalls, waitFor } from "./nekModelFactsFixture.js";
 import { createProcess } from "./nekSessionHarness.js";
 
 const LOCAL = { kind: "local" as const };
@@ -460,7 +460,9 @@ test("ML6: available/catalog/auth/settings failures retain distinct stages and o
     ["getAuthStatus", "auth_status"],
     ["readSettings", "settings"],
   ] as const) {
-    const api = createFakeFactsApi();
+    const api = createFakeFactsApi({
+      available: [catalogModel({ provider: "fixture", id: "one" })],
+    });
     const logs: unknown[] = [];
     const facts = createNekModelFactsSource(
       {

@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { assertNekHistoryInputReady } from "./nekHistoryStreamSession.js";
 import type { NekImageContent, NekSessionSummary } from "@zcode/shared/nek-protocol";
-import type { ConversationSnapshot } from "@zcode/shared/zcode-protocol-v4";
 import type { NekAgentServiceCommandMethods as Methods } from "./nekAgentServiceCommandMethods.js";
 import * as commands from "./nekAgentServiceCommands.js";
 import type { NekAgentCommandContext, NekAgentCommandTarget } from "./nekAgentServiceCommands.js";
@@ -17,7 +16,6 @@ const USER_IMAGE_CACHE_MAX_CHARS = 32 * 1024 * 1024;
 
 import {
   type NekAgentServiceOptions,
-  type NekConversationListener,
   type NekMode,
   type NekSession,
   type NekSessionListOptions,
@@ -61,12 +59,6 @@ export class NekAgentService extends NekPlanSessionBase implements Methods {
       invalidates,
     );
     return (sessionKey) => invoke({ sessionKey });
-  }
-
-  /** Explicit subscription recovery repairs history only, without prompt replay/abort. */
-  async recoverHistoryStream(sessionKey: string): Promise<void> {
-    const record = this.requireRecord(sessionKey);
-    await record.historyStream?.recover(() => this.refreshProcessSnapshot(record));
   }
 
   // ---- 输入 ----
@@ -201,6 +193,23 @@ export class NekAgentService extends NekPlanSessionBase implements Methods {
     return this.withSession(sessionKey, async () => await run(this.commandContext()));
   }
 
+  /** Passive status publication must never awaken a retired writer or read a half-open one. */
+  async runLiveSessionCommand<T>(
+    key: string,
+    run: commands.NekAgentCommandRunner<T>,
+  ): Promise<T | undefined> {
+    const record = this.resolveRecord(key);
+    if (!record?.process || record.opening || record.closing || record.readonly) return undefined;
+    const process = this.pool.retainSession(key);
+    if (!process) return undefined;
+    try {
+      const result = await run(this.commandContext());
+      return record.process === process && !record.closing ? result : undefined;
+    } finally {
+      if (this.pool.getSession(key) === process) this.pool.releaseSession(key);
+    }
+  }
+
   readonly getCommands: Methods["getCommands"] = this.forKey(commands.getCommands);
   readonly getEntries: Methods["getEntries"] = this.forInput(commands.getEntries);
   readonly getTree: Methods["getTree"] = this.forKey(commands.getTree);
@@ -256,9 +265,9 @@ export class NekAgentService extends NekPlanSessionBase implements Methods {
     return record ? this.publicSession(record) : undefined;
   }
 
-  listOpenSessions(cwd: string): NekSession[] {
+  listOpenSessions(cwd: string, liveOnly = false): NekSession[] {
     return [...this.sessions.values()]
-      .filter((r) => r.cwd === cwd)
+      .filter((r) => r.cwd === cwd && (!liveOnly || (r.process && !r.opening && !r.closing)))
       .map((r) => this.publicSession(r));
   }
 
@@ -383,22 +392,6 @@ export class NekAgentService extends NekPlanSessionBase implements Methods {
     const control = await this.pool.ensureControl();
     const result = await control.client.call({ type: "list_sessions", ...options });
     return result.sessions;
-  }
-
-  /** v4 订阅：立刻回放快照，然后推增量；多个订阅者共享同一个投影器与进程。 */
-  async subscribeConversation(
-    sessionKey: string,
-    listener: NekConversationListener,
-  ): Promise<() => void> {
-    const record = this.requireRecord(sessionKey);
-    if (!record.projector) await this.refreshProcessSnapshot(record);
-    return record.projector!.subscribe(listener);
-  }
-
-  conversationSnapshot(sessionKey: string): ConversationSnapshot {
-    const record = this.requireRecord(sessionKey);
-    if (!record.projector) throw new Error(`conversation is not loaded for ${sessionKey}`);
-    return record.projector.snapshot();
   }
 
   /**

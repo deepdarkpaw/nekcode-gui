@@ -13,7 +13,7 @@ import {
 import { reportUiLaunchToInput } from "@/lib/diagnostics/uiPerformance.js";
 /* eslint-disable max-lines -- Root 当前集中编排启动和 workspace shell wiring，先保持入口收口避免跨层状态拆散。 */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LucideProvider, RefreshCw } from "lucide-react";
+import { LucideProvider } from "lucide-react";
 import { DesktopCommandIds, type RemoteTarget } from "@zcode/shared";
 import { TooltipProvider } from "@/components/ui/tooltip.js";
 import { Button } from "@/components/ui/button.js";
@@ -51,7 +51,6 @@ import { resolveNekSettingsApis } from "@/settings/nek/api/registry.js";
 import { setPendingSettingsSectionIntent } from "@/lib/settingsNavigation.js";
 import { useRemoteWorkspaceHistory } from "@/root/useRemoteWorkspaceHistory.js";
 import { useRemoteWorkspaceTabLifecycle } from "@/root/useRemoteWorkspaceTabLifecycle.js";
-import { useModelSelectionServiceView } from "@/hooks/useModelSelectionView.js";
 import { useDesktopNativeThemeSync } from "@/root/useDesktopNativeThemeSync.js";
 import { useRootPlatformEffects } from "@/root/useRootPlatformEffects.js";
 import { useRootWorkspaceActions } from "@/root/useRootWorkspaceActions.js";
@@ -154,22 +153,6 @@ function RootInner({
 
   const { intl, locale } = useZCodeIntl();
   const theme = useZCodeStore((state) => state.theme);
-  const rootModelSelectionRead = useModelSelectionServiceView(services.modelSelectionService);
-  const rootModelSelectionErrorNode =
-    rootModelSelectionRead.state.status === "error" ? (
-      <div
-        role="alert"
-        className="fixed right-4 bottom-4 z-50 flex max-w-sm items-center gap-3 rounded-lg border border-destructive/30 bg-surface-raised px-3 py-2 text-ui-base text-foreground shadow-lg"
-      >
-        <span className="min-w-0 flex-1">
-          {intl.formatMessage({ id: "root.modelSelection.loadFailed" })}
-        </span>
-        <Button type="button" variant="ghost" size="sm" onClick={rootModelSelectionRead.reload}>
-          <RefreshCw className="size-3.5" aria-hidden="true" />
-          {intl.formatMessage({ id: "common.retry" })}
-        </Button>
-      </div>
-    ) : null;
   const [remoteConnectionDialogOpen, setRemoteConnectionDialogOpen] = useState(false);
   const [remoteConnectionOpenPreference, setRemoteConnectionOpenPreference] =
     useState<RemoteConnectionOpenPreference | null>(null);
@@ -741,7 +724,6 @@ function RootInner({
       <RootShell>
         {/* RPC 订阅失败的既有提示入口（headless）：只管状态与重试，不新增视觉。 */}
         <RpcSubscriptionFaultNotifier />
-        {rootModelSelectionErrorNode}
         {remoteConnectionDialog}
         {directoryBrowserDialog}
         {remotePromptHost}
@@ -756,7 +738,6 @@ function RootInner({
     const errorLabel = intl.formatMessage({ id: "root.workspace.createFailed" });
     return (
       <RootShell>
-        {rootModelSelectionErrorNode}
         {remoteConnectionDialog}
         {directoryBrowserDialog}
         {remotePromptHost}
@@ -794,7 +775,6 @@ function RootInner({
     // 这里延续入口 loading，等任务列表有 workspaceShellPath 后再切换，避免露出浏览器白底。
     return (
       <RootShell>
-        {rootModelSelectionErrorNode}
         {initialWorkspaceLoadingFallback}
         {directoryBrowserDialog}
         {remotePromptHost}
@@ -806,7 +786,6 @@ function RootInner({
   return (
     <ConversationImportProvider value={conversationImport}>
       <RootShell>
-        {rootModelSelectionErrorNode}
         {remoteConnectionDialog}
         {directoryBrowserDialog}
         {remotePromptHost}

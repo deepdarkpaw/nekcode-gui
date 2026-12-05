@@ -10,7 +10,11 @@ import type {
   NekState,
   NekRpcEvent,
 } from "@zcode/shared/nek-protocol";
-import type { ConversationHistory, ConversationRow } from "@zcode/shared/zcode-protocol-v4";
+import type {
+  ConversationHistory,
+  ConversationRow,
+  ConversationSnapshot,
+} from "@zcode/shared/zcode-protocol-v4";
 import type { NekProjectionStore } from "./nekProjectionStore.js";
 import { createNekLiveContext, type NekLiveContext } from "./nekLiveTurn.js";
 import {
@@ -48,6 +52,7 @@ export interface NekHistorySnapshotInput {
   state?: NekRpcSessionState;
   stats?: NekSessionStats;
   projectTrusted?: boolean;
+  readOnly?: ConversationSnapshot["control"]["readOnly"];
   nekState?: NekState;
 }
 
@@ -56,6 +61,7 @@ export class NekProjectorHistory {
   readonly anchors = new NekHistoryAnchorCache();
   metadata: ConversationHistory | undefined;
   private source: NekHistoryLiveSource | undefined;
+  private issuerChanged = false;
   private readonly pendingUserStarts = new Set<string>();
   private readonly stream = new NekHistoryStreamProjection();
 
@@ -191,6 +197,7 @@ export class NekProjectorHistory {
       rows,
     );
     this.metadata = historyMetadata(page);
+    this.issuerChanged = false;
     this.source = historyLiveSource(page);
     if (live) rebindStreamingHistory(live, previousRows);
     for (const [alias, entity] of previousAliases ?? [])
@@ -234,16 +241,20 @@ export class NekProjectorHistory {
         },
       },
       plan: nekState ? planFromNekState(nekState) : store.state.plan,
-      control: buildControlState(
-        state,
-        state?.isStreaming ? "running" : "completedSuccess",
-        input.projectTrusted ?? store.state.control.projectTrusted,
-      ),
+      control: {
+        ...buildControlState(
+          state,
+          state?.isStreaming ? "running" : "completedSuccess",
+          input.projectTrusted ?? store.state.control.projectTrusted,
+        ),
+        ...(input.readOnly ? { readOnly: input.readOnly } : {}),
+      },
     });
   }
 
   /** Non-cursor pages must prove compatibility with the currently observed persisted tail. */
   accepts(page: NekHistoryPage): boolean {
+    if (this.issuerChanged) return false;
     if (!this.source || this.metadata?.branchRevision === page.branchRevision) return true;
     if (page.leafId === this.source.leafId)
       return this.source.nextPosition > this.source.baseEntries;
@@ -261,6 +272,7 @@ export class NekProjectorHistory {
   }
 
   resetProcessSeeds(): void {
+    this.issuerChanged = true;
     this.stream.clear();
     this.anchors.clear();
     this.pendingUserStarts.clear();

@@ -14,11 +14,13 @@ import type { PaneWorkspaceScope } from "@/v4/paneLayoutStore.js";
 
 const PlanDetailContent = memo(function PlanDetailContent({
   tab,
+  focused,
   onOpenBrowserUrl,
   onOpenCodeViewer,
   onOpenFileLink,
 }: {
   tab: PlanDetailSidePaneTab;
+  focused: boolean;
   onOpenBrowserUrl?: (url: string) => void;
   onOpenCodeViewer?: (source: CodeViewerSource) => void;
   onOpenFileLink?: (target: MessageFileLinkTarget) => void;
@@ -33,10 +35,14 @@ const PlanDetailContent = memo(function PlanDetailContent({
   );
 
   useEffect(() => {
+    if (!focused) {
+      setLease(null);
+      return;
+    }
     const nextLease = layer.acquire(tab.parentSessionId);
     setLease(nextLease);
     return () => nextLease.release();
-  }, [layer, tab.parentSessionId]);
+  }, [focused, layer, tab.parentSessionId]);
   const state = useConversationProjection(lease);
 
   const liveMarkdown = useMemo(() => {
@@ -78,11 +84,13 @@ const PlanDetailContent = memo(function PlanDetailContent({
 
 export const PlanDetailSidePane = memo(function PlanDetailSidePane({
   tab,
+  focused,
   onOpenBrowserUrl,
   onOpenCodeViewer,
   onOpenFileLink,
 }: {
   tab: PlanDetailSidePaneTab;
+  focused: boolean;
   onOpenBrowserUrl?: (url: string) => void;
   onOpenCodeViewer?: (source: CodeViewerSource) => void;
   onOpenFileLink?: (target: MessageFileLinkTarget) => void;
@@ -102,6 +110,7 @@ export const PlanDetailSidePane = memo(function PlanDetailSidePane({
     <V4PaneConversationProvider scope={scope}>
       <PlanDetailContent
         tab={tab}
+        focused={focused}
         onOpenBrowserUrl={onOpenBrowserUrl}
         onOpenCodeViewer={onOpenCodeViewer}
         onOpenFileLink={onOpenFileLink}
