@@ -7,16 +7,25 @@ import {
   type RangeSelection,
 } from "lexical";
 import { $isPromptMentionNode } from "@/mentions/nodes/PromptMentionNode.js";
+import { $isFoldedPasteNode, type FoldedPasteNode } from "@/prompt-editor/FoldedPasteNode.js";
+
+export class MissingPasteSource extends Error {}
+function pasteText(node: FoldedPasteNode): string {
+  const text = node.getSourceText();
+  if (text === undefined) throw new MissingPasteSource();
+  return text;
+}
 
 /** 编辑器文本用于光标；业务输出显式读取 canonical，不能覆写 TextNode 文本语义。 */
-export function $getPromptMarkdown(node: LexicalNode = $getRoot()): string {
+export function $getPromptMarkdown(node: LexicalNode = $getRoot(), expandPastes = false): string {
+  if (expandPastes && $isFoldedPasteNode(node)) return pasteText(node);
   if ($isPromptMentionNode(node)) return node.getMarkdown();
   if (!$isElementNode(node)) return node.getTextContent();
   const children = node.getChildren();
   return children
     .map(
       (child, index) =>
-        $getPromptMarkdown(child) +
+        $getPromptMarkdown(child, expandPastes) +
         ($isElementNode(child) && !child.isInline() && index < children.length - 1 ? "\n\n" : ""),
     )
     .join("");
@@ -39,7 +48,7 @@ export function $getPromptSelectionMarkdown(selection: RangeSelection): string {
       continue;
     }
     previousWasElement = false;
-    let text = node.getTextContent();
+    let text = $isFoldedPasteNode(node) ? pasteText(node) : node.getTextContent();
     if ($isTextNode(node)) {
       let from = index === 0 ? start : 0;
       let to = index === nodes.length - 1 ? end : text.length;

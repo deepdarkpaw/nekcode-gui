@@ -58,12 +58,15 @@ import type {
   ConversationTurnRenderUnit,
   ConversationTurnWorkSegment,
 } from "@/v4/conversationTurnRenderUnits.js";
+import { ConversationWorkDivider, LocalWorkingStatus } from "./ConversationWorkDivider.js";
+import { LocalUserInputBubble, type LocalUserInput } from "./LocalUserInput.js";
 import { formatConversationWorkDuration } from "@/v4/conversationWorkDuration.js";
 import { ConversationTurnRow, resolveAssistantCopyText } from "@/v4/ConversationTurnRow.js";
 import { ConversationHookDetailsAction } from "@/v4/ConversationHookDetailsAction.js";
 
 interface ConversationTurnGroupProps {
   unit: ConversationTurnRenderUnit;
+  localInput?: LocalUserInput;
   /** 仅由 Timeline 注入给当前 live turn；历史 turn 永远不携带运行时 retry。 */
   apiRetry?: ApiRetryState | null;
   context: ConversationRowRenderContext;
@@ -321,7 +324,7 @@ function AssistantHistoryStatus({
           : intl.formatMessage({ id: "chat.history.worked" });
 
   return (
-    <div className="flex w-full border-b border-[var(--color-border)]/50 pb-2">
+    <ConversationWorkDivider>
       <CollapsibleTrigger asChild>
         <button
           type="button"
@@ -341,7 +344,7 @@ function AssistantHistoryStatus({
           ) : null}
         </button>
       </CollapsibleTrigger>
-    </div>
+    </ConversationWorkDivider>
   );
 }
 
@@ -712,6 +715,7 @@ function ConversationBackgroundResultWork({
 
 function ConversationTurnGroupImpl({
   unit,
+  localInput,
   apiRetry = null,
   context,
   onFork,
@@ -886,6 +890,7 @@ function ConversationTurnGroupImpl({
           context={context}
         />
       ))}
+      {localInput && !localInput.echoedTurnId && <LocalUserInputBubble input={localInput} />}
       {hasAssistantTurnContent ? (
         // deferAssistantActions 后工具栏被移到文件 summary 之后，
         // 之前 hover group 只包住工具栏自己，导致必须悬停到不可见按钮位置才出现。
@@ -995,6 +1000,9 @@ function ConversationTurnGroupImpl({
           assistantCodeCommentCards={assistantCodeCommentCards}
           assistantCodeCommentProjectionEnabled={assistantCodeCommentProjectionEnabled}
         />
+      )}
+      {localInput?.echoedTurnId === unit.turnId && !unit.header && !unit.workStatus && (
+        <LocalWorkingStatus />
       )}
     </section>
   );

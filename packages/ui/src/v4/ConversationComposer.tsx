@@ -143,15 +143,7 @@ import {
   resolveComposerSendLabelId,
 } from "@/v4/composer/compactionSendState.js";
 import { useNekActionHandlers } from "@/shortcuts/nekActionDispatcher.js";
-import {
-  createLargePasteBlock,
-  expandLargePasteBlocks,
-  nextLargePasteBlockId,
-  pruneLargePasteBlocks,
-  readLargePasteBlocks,
-  writeLargePasteBlocks,
-  type LargePasteBlock,
-} from "@/v4/composer/largePaste.js";
+import { clearFoldedPastes } from "@/v4/composer/largePaste.js";
 import type { ConversationDropTargetController } from "@/v4/composer/conversationDropTarget.js";
 import { CodeCommentAttachmentChip } from "@/v4/composer/CodeCommentAttachmentChip.js";
 import { removeCodeCommentPreview } from "@/v4/composer/codeCommentPreviewSync.js";
@@ -208,6 +200,7 @@ interface SendingInput {
   scopeKey: string;
   preview?: LocalUserInput;
   atInputRevision: number;
+  priorUserRowId?: number;
   atRunControlRevision: number;
   priorError: ConversationSnapshot["control"]["lastError"];
   logEpoch?: string;
@@ -559,7 +552,34 @@ function ConversationComposerImpl({
     sending.atRunControlRevision === runControlRevision &&
     !snapshot?.control.canStop &&
     !snapshot?.control.readOnly;
-  if (sending?.admitted && !displayPreview && !awaitingRunControl) setSending(null);
+  // A real user row can arrive before its turn header. Keep only the visual divider for that row;
+  // a queue update, a different pane, a terminal control change or a rejected send must not create work.
+  const echoedUser =
+    currentDirectInput && !displayPreview
+      ? snapshot?.rows.window.findLast(
+          (row) => row.kind === "userInput" && row.origin === "realUser" && !row.guided,
+        )
+      : undefined;
+  const echoedTurnId =
+    echoedUser &&
+    echoedUser.rowId !== sending?.priorUserRowId &&
+    !snapshot?.control.readOnly &&
+    (awaitingRunControl || snapshot?.control.phase === "running") &&
+    !snapshot?.rows.window.some(
+      (row) => row.kind === "turnHeader" && row.turnId === echoedUser.turnId,
+    )
+      ? echoedUser.turnId
+      : undefined;
+  const localFeedback = useMemo(
+    () =>
+      displayPreview
+        ? sending?.preview
+        : echoedTurnId && sending?.preview
+          ? { ...sending.preview, echoedTurnId }
+          : undefined,
+    [displayPreview, echoedTurnId, sending?.preview],
+  );
+  if (sending?.admitted && !localFeedback && !awaitingRunControl) setSending(null);
   const [configPickerState, setConfigPickerState] = useState<{
     scopeKey: string;
     activePicker: V4ComposerConfigPicker | null;
@@ -654,36 +674,16 @@ function ConversationComposerImpl({
   const pasteScopeKey = `${workspaceKey}\0${draftScopeId}`;
   const pasteScopeKeyRef = useRef(pasteScopeKey);
   pasteScopeKeyRef.current = pasteScopeKey;
-  const pasteBlocksRef = useRef<readonly LargePasteBlock[]>([]);
-  const commitPasteBlocks = useCallback((blocks: readonly LargePasteBlock[]) => {
-    pasteBlocksRef.current = blocks;
-    writeLargePasteBlocks(pasteScopeKeyRef.current, blocks);
-  }, []);
   const handleComposerPaste = useCallback(
-    (event: ChatComposerPasteEvent) => {
-      const text = event.clipboardData?.getData("text/plain") ?? "";
-      const existing = pasteBlocksRef.current;
-      const block = createLargePasteBlock({
-        id: nextLargePasteBlockId(existing),
-        text,
-        existing,
-        formatMarker: (index, lineCount) =>
-          intl.formatMessage(
-            { id: "chat.composer.pasteBlock.placeholder" },
-            { index, lines: lineCount },
-          ),
-      });
-      if (!block) {
-        attachmentsApi.handlePaste(event);
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation?.();
-      commitPasteBlocks([...existing, block]);
-      inputApiRef.current?.appendText(block.marker);
-      updateText(inputApiRef.current?.getMarkdown() ?? `${textRef.current}${block.marker}`);
-    },
-    [attachmentsApi.handlePaste, commitPasteBlocks, intl, updateText],
+    (event: ChatComposerPasteEvent) =>
+      attachmentsApi.handlePaste(
+        event,
+        (text) =>
+          inputApiRef.current?.insertFoldedPaste(pasteScopeKey, text, (index, lines) =>
+            intl.formatMessage({ id: "chat.composer.pasteBlock.placeholder" }, { index, lines }),
+          ) ?? false,
+      ),
+    [attachmentsApi.handlePaste, intl, pasteScopeKey],
   );
   // 对齐旧版 useChatComposer：窗口级 dragover 会在指针进入 ChatView 前预先点亮
   // 整个聊天区与桌面草稿标题栏；workspace payload 的文案优先于系统附件。
@@ -986,8 +986,6 @@ function ConversationComposerImpl({
       workspaceIdentity,
       scopeId: draftScopeId,
     };
-    // 粘贴块随 scope 切换：新 scope 的标记行必须能找回自己的原文。
-    pasteBlocksRef.current = readLargePasteBlocks(pasteScopeKey);
 
     const draft = transferredDraft ?? composerDraft;
     const restoreDraftInto = (api: LexicalChatInputHandle) => {
@@ -1166,7 +1164,7 @@ function ConversationComposerImpl({
   const routingAllowsSend = draftMode || (snapshot !== null && mode !== "reject");
   // 压缩中提交的输入由 GUI 暂存：发送 Promise 会一直等到压缩收口，界面必须说明为什么还在转圈。
   const awaitingCompactionSend = pending && isCompactingInputRouting(snapshot?.inputRouting);
-  useLocalUserInput(displayPreview && !awaitingCompactionSend ? (sending.preview ?? null) : null);
+  useLocalUserInput(awaitingCompactionSend ? null : (localFeedback ?? null));
   const attachmentsReady = !attachmentsApi.hasUnreadyAttachments;
   // Local commands don't need a complete model selection to be submitted.
   const canSubmitSelection = submissionReady || parseNekBuiltinSlashCommand(text) !== null;
@@ -1195,7 +1193,15 @@ function ConversationComposerImpl({
       existingLocalTtft?: LocalTtftContext,
       requestedDelivery?: "startNow" | "queue" | "guide",
     ) => {
-      const expandedText = expandLargePasteBlocks(textRef.current, pasteBlocksRef.current);
+      const editor = inputApiRef.current;
+      if (!editor) return;
+      const expandedText = editor.getSubmissionMarkdown();
+      if (expandedText === null) {
+        attachmentsApi.setAttachmentError(
+          intl.formatMessage({ id: "chat.composer.pasteBlock.expired" }),
+        );
+        return;
+      }
       const trimmed = expandedText.trim();
       const isBuiltinCommand = parseNekBuiltinSlashCommand(trimmed) !== null;
       const submittedQueueItemIds =
@@ -1245,6 +1251,9 @@ function ConversationComposerImpl({
         scopeKey: submittedScope,
         logEpoch: current?.logEpoch,
         atInputRevision: inputActivityRevision,
+        priorUserRowId: current?.rows.window.findLast(
+          (row) => row.kind === "userInput" && row.origin === "realUser",
+        )?.rowId,
         atRunControlRevision: runControlRevision,
         priorError: current?.control.lastError ?? null,
         ...(directInput
@@ -1426,7 +1435,7 @@ function ConversationComposerImpl({
           inputApiRef.current?.clear();
           updateText("");
           // 正文已交出去，本次折叠的原文不再需要留在内存里。
-          commitPasteBlocks([]);
+          clearFoldedPastes(submittedScope);
         }
         attachmentsApi.clearAttachments(submittedAttachmentIds);
         // 与附件相同，只移除本次冻结的引用；等待期间新加入的引用属于下一条消息。
@@ -1472,7 +1481,6 @@ function ConversationComposerImpl({
       removeConversationSelectionReference,
       sessionId,
       intl,
-      commitPasteBlocks,
       snapshotDraftOfEditor,
       updateText,
       updateComposerContent,
@@ -1488,16 +1496,11 @@ function ConversationComposerImpl({
       // the frozen editor state, including the original text behind a folded paste marker.
       if (pendingRef.current && value === "" && textRef.current === "") return;
       updateText(value);
-      // 标记行被删掉的粘贴块立即释放，不留下看不见的内存块。
-      const remaining = pruneLargePasteBlocks(value, pasteBlocksRef.current);
-      if (remaining.length !== pasteBlocksRef.current.length) {
-        commitPasteBlocks(remaining);
-      }
       // 正文先进入与 mode/model 相同的内存 Draft；防抖只负责补充最新 Lexical JSON。
       updateComposerContent({ text: value });
       scheduleDraftPersist();
     },
-    [commitPasteBlocks, scheduleDraftPersist, updateComposerContent, updateText],
+    [scheduleDraftPersist, updateComposerContent, updateText],
   );
 
   // 编辑器提交（Enter / 发送键 form submit 同路径）。返回 false：编辑器不自行 reset，

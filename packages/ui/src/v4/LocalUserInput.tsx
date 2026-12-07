@@ -2,6 +2,7 @@ import { createContext, useContext, useLayoutEffect, useState } from "react";
 import type { ChatComposerAttachment } from "@/lib/chatAttachments.js";
 import { MessageAction, MessageActions } from "@/components/ai-elements/message.js";
 import { ConversationUserInputBody } from "./ConversationUserInputBody.js";
+import { LocalWorkingStatus } from "./ConversationWorkDivider.js";
 import { turnContentClass } from "./conversationLayout.js";
 import { ConversationUserInputContent } from "./ConversationUserInputContent.js";
 
@@ -11,6 +12,8 @@ export const userInputBubbleClass =
 export interface LocalUserInput {
   text: string;
   attachments: readonly ChatComposerAttachment[];
+  /** The real user row is visible but its work header has not arrived yet. */
+  echoedTurnId?: string;
 }
 
 /** Pane-local visual handoff only: no row ID, history entry, command replay or persistence. */
@@ -49,28 +52,36 @@ function LocalAttachment({ item }: { item: ChatComposerAttachment }) {
   );
 }
 
-export function LocalUserInputView({ input }: { input: LocalUserInput }) {
+export function LocalUserInputBubble({ input }: { input: LocalUserInput }) {
   return (
-    <section data-local-user-input="true" className={turnContentClass()}>
-      <div className="group/user-row flex flex-col items-end">
-        {input.attachments.length > 0 && (
-          <div className="mb-2 flex max-w-xl flex-wrap justify-end gap-2">
-            {input.attachments.map((item) => (
-              <LocalAttachment key={item.id} item={item} />
-            ))}
-          </div>
-        )}
-        {input.text && (
-          <div data-v4-user-input-bubble="true" className={userInputBubbleClass}>
-            <ConversationUserInputBody contentText={input.text}>
-              <ConversationUserInputContent text={input.text} />
-            </ConversationUserInputBody>
-          </div>
-        )}
-        <MessageActions aria-hidden="true" className="invisible mt-1">
-          <MessageAction disabled />
-        </MessageActions>
-      </div>
+    <div data-local-user-input="true" className="group/user-row flex flex-col items-end">
+      {input.attachments.length > 0 && (
+        <div className="mb-2 flex max-w-xl flex-wrap justify-end gap-2">
+          {input.attachments.map((item) => (
+            <LocalAttachment key={item.id} item={item} />
+          ))}
+        </div>
+      )}
+      {input.text && (
+        <div data-v4-user-input-bubble="true" className={userInputBubbleClass}>
+          <ConversationUserInputBody contentText={input.text}>
+            <ConversationUserInputContent text={input.text} />
+          </ConversationUserInputBody>
+        </div>
+      )}
+      <MessageActions aria-hidden="true" className="invisible mt-1">
+        <MessageAction disabled />
+      </MessageActions>
+    </div>
+  );
+}
+
+export function LocalUserInputView({ input }: { input: LocalUserInput }) {
+  if (input.echoedTurnId) return null;
+  return (
+    <section className={turnContentClass()}>
+      <LocalUserInputBubble input={input} />
+      <LocalWorkingStatus />
     </section>
   );
 }

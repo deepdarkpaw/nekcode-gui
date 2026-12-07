@@ -1,127 +1,64 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  createLargePasteBlock,
-  expandLargePasteBlocks,
-  LARGE_PASTE_CHAR_THRESHOLD,
-  LARGE_PASTE_LINE_THRESHOLD,
+  clearFoldedPastes,
+  foldComposerPaste,
+  readFoldedPaste,
+  LARGE_PASTE_CHAR_THRESHOLD as chars,
+  LARGE_PASTE_LINE_THRESHOLD as lines,
   MAX_LARGE_PASTE_BLOCKS,
-  MAX_LARGE_PASTE_SCOPES,
   MAX_LARGE_PASTE_TOTAL_BYTES,
-  nextLargePasteBlockId,
-  pruneLargePasteBlocks,
-  readLargePasteBlocks,
-  removeLargePasteBlock,
-  resetLargePasteBlocksForTest,
-  writeLargePasteBlocks,
+  MAX_LARGE_PASTE_SCOPES,
 } from "./largePaste.js";
 
-const block = (
-  id: string,
-  marker: string,
-  text = "x",
-): {
-  id: string;
-  marker: string;
-  text: string;
-  lineCount: number;
-} => ({ id, marker, text, lineCount: 1 });
+const label = (index: number, count: number) => `Paste #${index} · ${count} lines`;
+const text = "x".repeat(chars + 1);
+const fold = (body: string, active = new Set<string>(), scope = "draft") =>
+  foldComposerPaste(scope, body, active, label);
+afterEach(() => clearFoldedPastes("draft"));
 
-describe("large paste blocks", () => {
-  it("P1: folds a paste over either configured threshold into a visible marker", () => {
-    const byChars = createLargePasteBlock({
-      id: "paste-1",
-      text: "x".repeat(LARGE_PASTE_CHAR_THRESHOLD + 1),
-      existing: [],
-      formatMarker: (index, lines) => `[paste ${index}, ${lines} lines]`,
-    });
-    const byLines = createLargePasteBlock({
-      id: "paste-2",
-      text: Array.from({ length: LARGE_PASTE_LINE_THRESHOLD + 1 }, () => "x").join("\n"),
-      existing: [],
-      formatMarker: (index, lines) => `[paste ${index}, ${lines} lines]`,
-    });
-    expect(byChars?.marker).toContain("paste 1");
-    expect(byLines?.lineCount).toBe(LARGE_PASTE_LINE_THRESHOLD + 1);
+describe("folded clipboard text", () => {
+  it("folds over either threshold and counts CR/LF without changing the original", () => {
+    expect(fold("x".repeat(chars))).toBeNull();
+    expect(fold(Array(lines).fill("x").join("\n"))).toBeNull();
+    expect(fold(text)?.label).toBe(label(1, 1));
+    const original =
+      Array(lines + 1)
+        .fill("y")
+        .join("\r\n") + "\rz";
+    const paste = fold(original)!;
+    expect(paste.lineCount).toBe(lines + 2);
+    expect(readFoldedPaste(paste)).toBe(original);
+    expect(JSON.stringify(paste)).not.toContain(original);
   });
-
-  it("P2: expands only known markers at send time", () => {
-    const text = "original\ncontent".repeat(200);
-    const block = createLargePasteBlock({
-      id: "paste-1",
-      text,
-      existing: [],
-      formatMarker: () => "[paste 1]",
-    });
-    expect(block).not.toBeNull();
-    expect(expandLargePasteBlocks("before [paste 1] after", block ? [block] : [])).toBe(
-      `before ${text} after`,
-    );
-    expect(expandLargePasteBlocks("[paste 2]", block ? [block] : [])).toBe("[paste 2]");
+  it("resolves identical labels by ID even after delete, further paste and undo", () => {
+    const one = fold(text)!;
+    const two = fold(text + "2", new Set([one.id]))!;
+    const replacement = fold(text + "3", new Set([two.id]))!;
+    expect(replacement.label).toBe(one.label);
+    expect(new Set([one.id, two.id, replacement.id]).size).toBe(3);
+    expect(readFoldedPaste(one)).toBe(text);
+    expect(readFoldedPaste(two)).toBe(text + "2");
+    expect(readFoldedPaste(replacement)).toBe(text + "3");
+    clearFoldedPastes("draft");
+    expect(readFoldedPaste(one)).toBeUndefined();
   });
-
-  afterEach(() => resetLargePasteBlocksForTest());
-
-  it("P3: deleting a block removes its expansion source without mutating other blocks", () => {
-    const first = {
-      id: "paste-1",
-      marker: "[paste 1]",
-      text: "first",
-      lineCount: 1,
-    } as const;
-    const second = {
-      id: "paste-2",
-      marker: "[paste 2]",
-      text: "second",
-      lineCount: 1,
-    } as const;
-    expect(removeLargePasteBlock([first, second], "paste-1")).toEqual([second]);
-    expect(expandLargePasteBlocks("[paste 1] [paste 2]", [second])).toBe("[paste 1] second");
+  it("enforces count and UTF-8 byte budgets without displacing a visible source", () => {
+    const ids = new Set<string>();
+    for (let i = 0; i < MAX_LARGE_PASTE_BLOCKS; i++) ids.add(fold(text, ids)!.id);
+    expect(fold(text, ids)).toBeNull();
+    ids.delete([...ids][0]!);
+    expect(fold(text, ids)).not.toBeNull();
+    clearFoldedPastes("draft");
+    expect(fold("界".repeat(Math.ceil(MAX_LARGE_PASTE_TOTAL_BYTES / 3)))).toBeNull();
+    const full = fold("x".repeat(MAX_LARGE_PASTE_TOTAL_BYTES))!;
+    expect(fold(text, new Set([full.id]))).toBeNull();
+    expect(fold(text)).not.toBeNull();
+    expect(readFoldedPaste(full)).toBeUndefined();
   });
-
-  it("P10: stops folding once the block count or byte budget is exhausted", () => {
-    const full = Array.from({ length: MAX_LARGE_PASTE_BLOCKS }, (_, index) =>
-      block(`paste-${index}`, `[paste ${index}]`),
-    );
-    expect(
-      createLargePasteBlock({
-        id: "paste-x",
-        text: "x".repeat(LARGE_PASTE_CHAR_THRESHOLD + 1),
-        existing: full,
-        formatMarker: () => "[paste x]",
-      }),
-    ).toBeNull();
-    const big = block("paste-1", "[paste 1]", "x".repeat(MAX_LARGE_PASTE_TOTAL_BYTES));
-    expect(
-      createLargePasteBlock({
-        id: "paste-2",
-        text: "y".repeat(LARGE_PASTE_CHAR_THRESHOLD + 1),
-        existing: [big],
-        formatMarker: () => "[paste 2]",
-      }),
-    ).toBeNull();
-  });
-
-  it("P11: markers deleted from the text drop their blocks, kept markers survive", () => {
-    const blocks = [block("paste-1", "[paste 1]"), block("paste-2", "[paste 2]")];
-    expect(pruneLargePasteBlocks("keep [paste 2] only", blocks)).toEqual([blocks[1]]);
-    expect(pruneLargePasteBlocks("[paste 1] [paste 2]", blocks)).toEqual(blocks);
-  });
-
-  it("P12: block ids stay unique inside one composer", () => {
-    expect(nextLargePasteBlockId([])).toBe("paste-1");
-    expect(nextLargePasteBlockId([block("paste-1", "[a]"), block("paste-3", "[b]")])).toBe(
-      "paste-2",
-    );
-  });
-
-  it("P13: per-scope storage keeps blocks across session switches and stays bounded", () => {
-    writeLargePasteBlocks("scope-a", [block("paste-1", "[paste 1]")]);
-    expect(readLargePasteBlocks("scope-a")).toHaveLength(1);
-    for (let index = 0; index <= MAX_LARGE_PASTE_SCOPES; index += 1) {
-      writeLargePasteBlocks(`scope-${index}`, [block("paste-1", "[paste 1]")]);
-    }
-    expect(readLargePasteBlocks("scope-a")).toHaveLength(0);
-    writeLargePasteBlocks(`scope-${MAX_LARGE_PASTE_SCOPES}`, []);
-    expect(readLargePasteBlocks(`scope-${MAX_LARGE_PASTE_SCOPES}`)).toHaveLength(0);
+  it("bounds the source store across draft scopes", () => {
+    const old = fold(text)!;
+    for (let i = 0; i < MAX_LARGE_PASTE_SCOPES; i++) fold(text, new Set(), String(i));
+    expect(readFoldedPaste(old)).toBeUndefined();
+    for (let i = 0; i < MAX_LARGE_PASTE_SCOPES; i++) clearFoldedPastes(String(i));
   });
 });

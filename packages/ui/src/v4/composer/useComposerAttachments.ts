@@ -78,7 +78,7 @@ interface ComposerAttachmentsApi {
   attachmentInputRef: React.RefObject<HTMLInputElement | null>;
   openAttachmentPicker: () => void;
   handleAttachmentInputChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
-  handlePaste: (event: ChatComposerPasteEvent) => void;
+  handlePaste: (event: ChatComposerPasteEvent, foldText?: (text: string) => boolean) => void;
   handleDragOverComposer: (event: React.DragEvent<HTMLElement>) => void;
   handleDragLeaveComposer: (event: React.DragEvent<HTMLElement>) => void;
   handleDropComposer: (event: React.DragEvent<HTMLElement>) => void;
@@ -730,7 +730,7 @@ export function useComposerAttachments(
   );
 
   const handlePaste = useCallback(
-    (event: ChatComposerPasteEvent) => {
+    (event: ChatComposerPasteEvent, foldText?: (text: string) => boolean) => {
       if (disabled || !event.clipboardData) return;
       const files = Array.from(event.clipboardData.files);
       const text = event.clipboardData.getData("text/plain");
@@ -749,6 +749,11 @@ export function useComposerAttachments(
         event.preventDefault();
         event.stopPropagation?.();
         addAttachmentFiles(files);
+        return;
+      }
+      if (foldText?.(text)) {
+        event.preventDefault();
+        event.stopPropagation?.();
         return;
       }
       if (!shouldCreateClipboardTextAttachment(text)) return;

@@ -136,6 +136,8 @@ const enUS: Record<string, string> = {
   "chat.composer.contextSearchHint": "Type to search plugins, files, and tasks",
   "chat.composer.contextShortcut": "Add context",
   "chat.composer.pasteBlock.placeholder": "Paste #{index} · {lines} lines",
+  "chat.composer.pasteBlock.expired":
+    "This pasted text is no longer in memory. Remove the card and paste again before sending.",
   "chat.composer.capabilityShortcut": "Choose capabilities",
   "chat.composer.skillShortcut": "Choose skills",
   "chat.composer.addSection": "Add",
@@ -1827,6 +1829,7 @@ const enUS: Record<string, string> = {
   "chat.message.toolSnapshot.retry": "Load failed, retry",
   "chat.message.time.yesterday": "Yesterday {time}",
   "chat.message.retry": "Retry",
+  "chat.history.working": "Working",
   "chat.history.workingFor": "Working for {duration}",
   "chat.history.workedFor": "Worked for {duration}",
   "chat.history.worked": "Worked",

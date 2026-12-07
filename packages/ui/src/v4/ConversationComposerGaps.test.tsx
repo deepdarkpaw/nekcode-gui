@@ -47,6 +47,7 @@ vi.mock("@/prompt-editor/ChatPromptEditor.js", async () => {
         props.inputApiRef.current = {
           setText,
           getMarkdown: () => ref.current,
+          getSubmissionMarkdown: () => ref.current,
           getEditorStateJson: () => undefined,
           focus: () => {},
           focusAtEnd: () => {},
@@ -138,7 +139,12 @@ function wrapper({ children }: PropsWithChildren) {
   return (
     <ZCodeIntlProvider initialLocale="en-US">
       <TooltipProvider>
-        {localInput && <LocalUserInputView input={localInput} />}
+        {localInput &&
+          (localInput.echoedTurnId ? (
+            <span data-echoed-work-turn={localInput.echoedTurnId} />
+          ) : (
+            <LocalUserInputView input={localInput} />
+          ))}
         <LocalUserInputSink.Provider value={setLocalInput}>{children}</LocalUserInputSink.Provider>
       </TooltipProvider>
     </ZCodeIntlProvider>
@@ -311,6 +317,7 @@ it.each([false, true])(
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     const feedback = screen.getByText("describe it").closest("[data-local-user-input]");
     expect(feedback?.textContent).toContain(pasted.fileName);
+    expect(screen.getByText("Working").closest("[data-conversation-work-divider]")).not.toBeNull();
     expect(screen.queryByText("Sending…")).toBeNull();
     expect(screen.getByTestId("v4-stop").hasAttribute("disabled")).toBe(true);
     expect(editorValue()).toBe("");
@@ -428,10 +435,12 @@ it("shows the first draft message before the session has even been created", asy
   await waitFor(() => expect(editorValue()).toBe("first input"));
   fireEvent.click(screen.getByRole("button", { name: "Invoke editor submit" }));
   expect(document.querySelector("[data-local-user-input]")?.textContent).toBe("first input");
+  expect(screen.getByText("Working").closest("[data-conversation-work-divider]")).not.toBeNull();
   expect(screen.getByTestId("v4-stop").getAttribute("aria-busy")).toBe("true");
   await waitFor(() => expect(editorValue()).toBe(""));
   await act(async () => gate.reject(new Error("not admitted")));
   expect(document.querySelector("[data-local-user-input]")).toBeNull();
+  expect(screen.queryByText("Working")).toBeNull();
   expect(editorValue()).toBe("first input");
 });
 
@@ -486,6 +495,7 @@ it("keeps first input in place across its draft promotion until the user row is 
     />,
   );
   expect(document.querySelector("[data-local-user-input]")).toBeNull();
+  expect(document.querySelector('[data-echoed-work-turn="t"]')).not.toBeNull();
 });
 
 it("drops a removed image from the autosaved draft", async () => {
@@ -585,6 +595,7 @@ it("压缩中提交：等待提示可见、不是错误，ACK 之前不 adopt �
 
   // 等待压缩收口：提示可见、发送键说的是"压缩完成后发送"，不是错误态。
   expect(screen.getByTestId("v4-composer-compaction-send-pending")).toBeTruthy();
+  expect(document.querySelector("[data-local-working]")).toBeNull();
   // 投影仍是"压缩中接受未来输入"：文案由 compactionSendState 单测覆盖，这里只认渲染出的等待态。
   expect(screen.queryByRole("alert")).toBeNull();
   // 正文还在输入框里，附件既没 adopt 也没清理（真实 ACK 才是移交边界）。

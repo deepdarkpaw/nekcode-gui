@@ -15,7 +15,8 @@ import { recordInputLag } from "./lib/diagnostics/uiPerformance.js";
  * 2. ChatComposerPasteEvent 收口为本文件导出的结构类型；
  * 3. mention 面板用 enableMentionPanel 控制；slash command 始终读取 CLI workspace catalog。
  */
-import { $getPromptMarkdown } from "@/mentions/promptSerialization.js";
+import { $getPromptMarkdown, MissingPasteSource } from "@/mentions/promptSerialization.js";
+import { FoldedPasteNode, insertFoldedPaste } from "@/prompt-editor/FoldedPasteNode.js";
 import { buildSkillMentionMarkdown } from "@/mentions/mentionMarkdown.js";
 import { PromptClipboardPlugin } from "@/mentions/PromptClipboardPlugin.js";
 import {
@@ -74,6 +75,12 @@ export interface LexicalChatInputHandle {
   focus: () => void;
   getEditorState: () => EditorState;
   getMarkdown: () => string;
+  getSubmissionMarkdown: () => string | null;
+  insertFoldedPaste: (
+    scope: string,
+    text: string,
+    label: (index: number, lines: number) => string,
+  ) => boolean;
   getText: () => string;
   appendText: (text: string) => void;
   appendFileMention: (
@@ -1298,6 +1305,15 @@ function EditorApiPlugin({
       focus: () => editor.focus(),
       getEditorState: () => editor.getEditorState(),
       getMarkdown: () => getEditorMarkdown(editor.getEditorState()),
+      getSubmissionMarkdown: () => {
+        try {
+          return editor.getEditorState().read(() => $getPromptMarkdown($getRoot(), true));
+        } catch (error) {
+          if (error instanceof MissingPasteSource) return null;
+          throw error;
+        }
+      },
+      insertFoldedPaste: (scope, text, label) => insertFoldedPaste(editor, scope, text, label),
       getText: () => getEditorMarkdown(editor.getEditorState()),
       appendText: (text: string) => appendEditorPlainText(editor, text),
       appendFileMention: (
@@ -1493,7 +1509,7 @@ export function LexicalChatInput({
     () => ({
       namespace: "ChatInput",
       theme: EDITOR_THEME,
-      nodes: [PromptMentionNode],
+      nodes: [PromptMentionNode, FoldedPasteNode],
       // LexicalComposer initialConfig 每次 render 新建会让输入区子树被记录为 props 变化；
       // 配置内容本身是静态的，固定引用能避免无关状态更新触发 composer 子树冒泡。
       onError: (error: Error) => {

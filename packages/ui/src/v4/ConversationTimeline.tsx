@@ -454,9 +454,10 @@ function ConversationTimelineImpl({
       buildConversationTurnRenderUnits(rows, { nowMs: liveNowMs, sessionPhase }, turnRenderCache),
     [liveNowMs, rows, sessionPhase, turnRenderCache],
   );
+  const [localInput, setLocalInput] = useState<LocalUserInput | null>(null);
   const { virtualizedUnits, liveUnit, liveUnitIndex } = useMemo(
-    () => splitConversationTimelineLiveTail(renderUnits),
-    [renderUnits],
+    () => splitConversationTimelineLiveTail(renderUnits, localInput?.echoedTurnId),
+    [renderUnits, localInput?.echoedTurnId],
   );
   const hasRunningUnit = useMemo(() => renderUnits.some((unit) => unit.isRunning), [renderUnits]);
   const turnNavigatorQueryRowIds = useMemo(
@@ -482,7 +483,12 @@ function ConversationTimelineImpl({
       .filter((row) => row.origin === "realUser")
       .map((row) => ({ unitIndex, rowId: row.rowId })),
   );
-  const [localInput, setLocalInput] = useState<LocalUserInput | null>(null);
+  // An early run header already owns the divider. Put the pending bubble above it, not below a second turn.
+  const localInputTurnId =
+    localInput?.echoedTurnId ??
+    (localInput && liveUnit?.header?.origin === "userInput" && !liveUnit.visibleUserInputs.length
+      ? liveUnit.turnId
+      : undefined);
   const centeredEmptyLayout = centerEmptyStateWithDock && renderUnits.length === 0 && !localInput;
   const responsiveCenteredEmptyLayout = centeredEmptyLayout && !compactEmptyStateWithDock;
   // 高频值经 ref 供稳定回调读取（不进依赖数组）。
@@ -1065,7 +1071,8 @@ function ConversationTimelineImpl({
 
   const shownLocalInput = useRef<LocalUserInput | null>(null);
   useLayoutEffect(() => {
-    if (localInput && localInput !== shownLocalInput.current) scrollToBottom();
+    if (localInput && !localInput.echoedTurnId && localInput !== shownLocalInput.current)
+      scrollToBottom();
     shownLocalInput.current = localInput;
   }, [localInput, scrollToBottom]);
 
@@ -2123,6 +2130,9 @@ function ConversationTimelineImpl({
                       >
                         <ConversationTurnGroup
                           unit={unit}
+                          localInput={
+                            unit.turnId === localInputTurnId ? (localInput ?? undefined) : undefined
+                          }
                           apiRetry={null}
                           context={rowContext}
                           onFork={onFork}
@@ -2139,7 +2149,7 @@ function ConversationTimelineImpl({
                     key={`${liveUnit.key}:${rowContext.logEpoch ?? ""}`}
                     ref={liveTailRef}
                     data-index={liveUnitIndex}
-                    data-v4-running-live-tail="true"
+                    data-v4-running-live-tail={liveUnit.isRunning ? "true" : undefined}
                     data-v4-turn-unit="true"
                     data-turn-id={liveUnit.turnId}
                     data-v4-timeline-content-column="true"
@@ -2152,6 +2162,9 @@ function ConversationTimelineImpl({
                   >
                     <ConversationTurnGroup
                       unit={liveUnit}
+                      localInput={
+                        liveUnit.turnId === localInputTurnId ? (localInput ?? undefined) : undefined
+                      }
                       apiRetry={apiRetry}
                       context={rowContext}
                       onFork={onFork}
@@ -2211,7 +2224,7 @@ function ConversationTimelineImpl({
                     />
                   </div>
                 ) : null}
-                {localInput && (
+                {localInput && !localInputTurnId && (
                   <div
                     data-v4-timeline-content-column="true"
                     className={cn(

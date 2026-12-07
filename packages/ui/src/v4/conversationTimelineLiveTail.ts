@@ -14,10 +14,12 @@ interface ConversationTimelineLiveTailSplit {
  */
 export function splitConversationTimelineLiveTail(
   units: readonly ConversationTurnRenderUnit[],
+  /** A just-echoed input stays in normal flow until its real running header takes over. */
+  pendingTurnId?: string,
 ): ConversationTimelineLiveTailSplit {
   const liveUnitIndex = units.length - 1;
   const liveUnit = units[liveUnitIndex];
-  if (!liveUnit?.isRunning) {
+  if (!liveUnit || (!liveUnit.isRunning && liveUnit.turnId !== pendingTurnId)) {
     return { virtualizedUnits: units, liveUnit: null, liveUnitIndex: null };
   }
   return {
