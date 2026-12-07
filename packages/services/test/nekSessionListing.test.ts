@@ -37,7 +37,7 @@ test("sessions without messages stay out of both session lists", async () => {
   }
 });
 
-test("GU-2: sessions-index publishes live running and stopped phases for the upstream sidebar spinner", async () => {
+test("sessions-index preserves the actual run result through idle refreshes, retries and process loss", async () => {
   const h = harness();
   const frames: SessionsIndexTopicWireCandidate[] = [];
   h.adapter.onDynamicSessionsIndexFrame(target)((frame) => frames.push(frame));
@@ -50,14 +50,43 @@ test("GU-2: sessions-index publishes live running and stopped phases for the ups
     await h.adapter.subscribeConversationV4(params);
     await h.adapter.subscribeSessionsIndexV4(target);
     assert.equal(latest()?.phase, "completedSuccess");
-    h.sessions[0]!.emit({ type: "agent_start" });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(latest()?.phase, "running");
-    assert.equal(latest()?.sessionEnded, false);
-    h.sessions[0]!.emit({ type: "agent_settled", outcome: "aborted" });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.notEqual(latest()?.phase, "running");
-    assert.equal(latest()?.sessionEnded, true);
+    assert.equal(latest()?.lastOutcome, undefined, "opening history is not a successful run");
+    const session = h.sessions[0]!;
+    const flushed = () => new Promise<void>((resolve) => setImmediate(resolve));
+    for (const [outcome, phase, expected] of [
+      ["completed", "completedSuccess", "completed"],
+      ["error", "error", "error"],
+      ["aborted", "completedInterrupted", "interrupted"],
+      [undefined, "completedSuccess", undefined],
+      ["unknown", "completedSuccess", undefined],
+      ["completed", "completedSuccess", "completed"],
+    ] as const) {
+      session.emit({ type: "agent_start" });
+      await flushed();
+      assert.equal(latest()?.phase, "running");
+      assert.equal(latest()?.lastOutcome, undefined);
+      assert.equal(latest()?.sessionEnded, false);
+      session.emit({ type: "agent_settled", outcome });
+      await flushed();
+      assert.equal(latest()?.phase, phase);
+      assert.equal(latest()?.lastOutcome, expected);
+      assert.equal(latest()?.sessionEnded, true);
+    }
+    session.emit({ type: "compaction_start", reason: "manual" });
+    await flushed();
+    session.emit({ type: "compaction_end", aborted: true, willRetry: false });
+    await flushed();
+    assert.equal(
+      latest()?.lastOutcome,
+      undefined,
+      "standalone compaction cannot announce the previous run again",
+    );
+    session.emit({ type: "agent_start" });
+    await flushed();
+    await session.process.dispose();
+    await flushed();
+    assert.equal(latest()?.phase, "error");
+    assert.equal(latest()?.lastOutcome, "error");
   } finally {
     await h.adapter.dispose();
   }

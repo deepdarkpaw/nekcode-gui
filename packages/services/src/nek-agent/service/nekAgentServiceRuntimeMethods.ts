@@ -367,6 +367,8 @@ export abstract class NekAgentServiceRuntimeBase {
       new NekPendingInputCancelledError("nek 进程已断开，消息没有发送；草稿已保留，可重试"),
     );
     this.detachProcess(record);
+    if (record.phase === "running" || record.phase === "waiting_input")
+      record.lastOutcome = "error";
     this.interactions.cancelScope({ workspacePath: record.cwd, sessionKey: record.key });
     this.setPhase(record, "error");
     this.emit({ type: "process_exit", session: this.publicSession(record), exit });
@@ -375,6 +377,9 @@ export abstract class NekAgentServiceRuntimeBase {
   protected setPhase(record: NekSessionRecord, phase: NekSessionPhase): void {
     if (record.phase === phase) return;
     const previous = record.phase;
+    // A new admission or standalone compaction cannot inherit the previous run's success.
+    if (previous === "idle" && (phase === "running" || phase === "waiting_input"))
+      record.lastOutcome = undefined;
     record.phase = phase;
     this.emit({ type: "state", session: this.publicSession(record), previous, state: phase });
   }
@@ -429,6 +434,7 @@ export abstract class NekAgentServiceRuntimeBase {
       ...(record.path ? { sessionPath: record.path } : {}),
       cwd: record.cwd,
       phase: record.phase,
+      ...(record.lastOutcome ? { lastOutcome: record.lastOutcome } : {}),
       readonly: record.readonly,
       ...(this.pendingInputs.isCompacting(record) ? { isCompacting: true } : {}),
       ...(record.lockedBy ? { lockedBy: record.lockedBy } : {}),

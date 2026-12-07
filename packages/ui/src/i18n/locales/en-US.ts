@@ -1515,6 +1515,7 @@ const enUS: Record<string, string> = {
   "notification.taskWithTitle": "Task: {title}",
   "notification.taskWaiting": "Task waiting for your confirmation",
   "notification.completed": "Task completed",
+  "notification.interrupted": "Task interrupted",
   "notification.completedWorkspace": "Workspace: {name}",
   "notification.subagentCompleted": "Subagent completed",
   "notification.subagentCompletedBody": "Subagent “{description}” completed",

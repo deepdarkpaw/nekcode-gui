@@ -15,6 +15,11 @@ import { ZCODE_AGENT_RUNTIME_UNAVAILABLE_CODE } from "@zcode/services";
 import { logger } from "@/logger.js";
 import type { SessionsIndexTransport } from "@/v4/agentSessionsIndexTransport.js";
 
+type OnlineSessionsChange = (
+  previous: ReadonlyMap<string, SessionSummary>,
+  current: ReadonlyMap<string, SessionSummary>,
+) => void;
+
 interface SessionsIndexState {
   /** workspaceId → 已知；null = 尚无 snapshot。 */
   workspaceId: string | null;
@@ -140,6 +145,7 @@ export function applySessionsIndexFrame(
 export class SessionsIndexStore {
   private state: SessionsIndexState = EMPTY_SESSIONS_INDEX_STATE;
   private readonly listeners = new Set<() => void>();
+  private readonly onlineChangeListeners = new Set<OnlineSessionsChange>();
   /** 缓存的有序列表（getSessions 稳定引用，避免每次 new array 触发重渲染）。 */
   private cachedList: SessionSummary[] | null = null;
   // 传输绑定（可选：纯 applyFrame 单测不需要）。
@@ -180,6 +186,12 @@ export class SessionsIndexStore {
       this.listeners.delete(listener);
     };
   };
+
+  /** Notifications observe applied online frames, not a diff against an initial/recovered list. */
+  onOnlineChange(listener: OnlineSessionsChange): () => void {
+    this.onlineChangeListeners.add(listener);
+    return () => this.onlineChangeListeners.delete(listener);
+  }
 
   getState = (): SessionsIndexState => this.state;
 
@@ -372,6 +384,13 @@ export class SessionsIndexStore {
       this.requestRecovery(deliveryKind === "recovery");
       return;
     }
+    const previous = this.state;
+    const liveTransition =
+      deliveryKind === "online" &&
+      this.status === "live" &&
+      this.subscriptionHasAppliedBase &&
+      !awaitingInitial &&
+      !this.recovery;
     const gap = this.applyFrame(frame);
     if (gap && this.transport) {
       logger.warn(
@@ -383,6 +402,15 @@ export class SessionsIndexStore {
     }
     this.subscriptionHasAppliedBase = true;
     if (deliveryKind === "recovery") this.markRecoveryFrameSeen();
+    if (
+      liveTransition &&
+      !gap &&
+      previous.logEpoch === this.state.logEpoch &&
+      this.state.seq > previous.seq
+    ) {
+      for (const listener of this.onlineChangeListeners)
+        listener(previous.sessions, this.state.sessions);
+    }
   }
 
   private handleAssemblyFault(

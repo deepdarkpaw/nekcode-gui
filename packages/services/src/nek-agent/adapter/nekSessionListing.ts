@@ -22,19 +22,23 @@ export function projectNekSessionSummary(
 ): SessionSummary | undefined {
   const summary = item.summary;
   if (!summary || !isListedNekSession(summary)) return undefined;
-  const phase =
-    live?.phase === "running" || live?.phase === "waiting_input"
-      ? "running"
-      : live?.phase === "error"
-        ? "error"
-        : live?.readonly || (summary.locked && !live)
-          ? "completedInterrupted"
-          : "completedSuccess";
+  const running = live?.phase === "running" || live?.phase === "waiting_input";
+  const lastOutcome = running || live?.readonly ? undefined : live?.lastOutcome;
+  // The index has no generic idle phase. Keep historical rows idle for the sidebar, but
+  // never attach a successful outcome to a disk-only summary or an ordinary get_state refresh.
+  const phase = running
+    ? "running"
+    : live?.phase === "error" || lastOutcome === "error"
+      ? "error"
+      : lastOutcome === "interrupted" || live?.readonly || (summary.locked && !live)
+        ? "completedInterrupted"
+        : "completedSuccess";
   return {
     sessionId: summary.id,
     workspaceId,
     title: summary.name ?? summary.firstMessage,
     phase,
+    ...(lastOutcome ? { lastOutcome } : {}),
     sessionEnded: phase !== "running",
     hasBackgroundWork: false,
     lastActivityAt: Date.parse(summary.modifiedAt),

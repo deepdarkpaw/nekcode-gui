@@ -52,6 +52,7 @@ export function applyNekSessionEvent(input: NekSessionEventTarget, event: NekRpc
   applySessionState(record, event);
   switch (event.type) {
     case "agent_start":
+      record.lastOutcome = undefined;
       input.beginTurn(record.key);
       input.setPhase(record, "running");
       return;
@@ -70,6 +71,12 @@ export function applyNekSessionEvent(input: NekSessionEventTarget, event: NekRpc
       else input.settlePendingInputs(record);
       return;
     case "agent_settled":
+      record.lastOutcome =
+        event.outcome === "aborted"
+          ? "interrupted"
+          : event.outcome === "completed" || event.outcome === "error"
+            ? event.outcome
+            : undefined;
       input.endTurn(record.key);
       // 压缩跨过 agent_settled：中断旧 run 的收口事件不能把压缩状态一起清掉。
       input.setPhase(record, record.state?.isCompacting ? "running" : "idle");

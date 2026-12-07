@@ -56,6 +56,7 @@ export function detachNekSessionProcess(record: NekSessionRecord): void {
   record.detachExit?.();
   record.detachExit = undefined;
   record.process = undefined;
+  record.lastOutcome = undefined;
 }
 
 /** The lease closes over the exact process; reload never acquires/reopens a session. */

@@ -191,6 +191,7 @@ export abstract class NekPlanSessionBase extends NekAgentSessionResumeBase {
     record.historyMetadata = undefined;
     record.state = undefined;
     record.phase = "idle";
+    record.lastOutcome = undefined;
     record.createdThisRun = true;
     if (record.interactionScope) record.interactionScope.sessionKey = sessionPath;
     bumpStateEpoch(record);

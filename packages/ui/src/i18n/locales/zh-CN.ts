@@ -1417,6 +1417,7 @@ const zhCN: Record<string, string> = {
   "notification.taskWithTitle": "任务：{title}",
   "notification.taskWaiting": "任务等待你的确认",
   "notification.completed": "任务已完成",
+  "notification.interrupted": "任务已中断",
   "notification.completedWorkspace": "工作区：{name}",
   "notification.subagentCompleted": "子代理已完成",
   "notification.subagentCompletedBody": "子代理“{description}”已完成",

@@ -2,7 +2,7 @@ import type { TaskNotificationPayload } from "@zcode/shared";
 import type {
   ConversationSnapshot,
   PendingInteraction,
-  SessionPhase,
+  SessionLastOutcome,
   SessionSummary,
   UserInputRequestPayload,
 } from "@zcode/shared/zcode-protocol-v4";
@@ -11,16 +11,14 @@ import { getPathLeaf } from "@/lib/path.js";
 
 type FormatMessage = IntlInstance["formatMessage"];
 
-function terminalStatusForPhase(
-  phase: SessionPhase,
-): Extract<TaskNotificationPayload["status"], "completed" | "failed"> | null {
-  if (phase === "completedSuccess" || phase === "completedInterrupted") {
-    return "completed";
+/** Idle historical summaries and locked sessions have a terminal-looking phase but no run outcome. */
+function notificationOutcome(session: SessionSummary): SessionLastOutcome | undefined {
+  if (!session.sessionEnded) return undefined;
+  if (session.phase === "error") return "error";
+  if (session.phase === "completedInterrupted") {
+    return session.lastOutcome === "completed" ? undefined : session.lastOutcome;
   }
-  if (phase === "error") {
-    return "failed";
-  }
-  return null;
+  return session.phase === "completedSuccess" ? session.lastOutcome : undefined;
 }
 
 function taskTitleBody(title: string, formatMessage: FormatMessage): string | undefined {
@@ -32,15 +30,15 @@ function taskTitleBody(title: string, formatMessage: FormatMessage): string | un
 
 function terminalPayloadForSession(
   session: SessionSummary,
-  status: Extract<TaskNotificationPayload["status"], "completed" | "failed">,
+  outcome: SessionLastOutcome,
   workspacePath: string,
   formatMessage: FormatMessage,
 ): TaskNotificationPayload {
   const titledBody = taskTitleBody(session.title, formatMessage);
-  if (status === "completed") {
+  if (outcome === "completed") {
     return {
       taskId: session.sessionId,
-      status,
+      status: "completed",
       title: formatMessage({ id: "notification.completed" }),
       body:
         titledBody ??
@@ -51,29 +49,27 @@ function terminalPayloadForSession(
     };
   }
 
-  const title = formatMessage({ id: "notification.error" });
-  return { taskId: session.sessionId, status, title, body: titledBody ?? title };
+  const title = formatMessage({
+    id: outcome === "interrupted" ? "notification.interrupted" : "notification.error",
+  });
+  return { taskId: session.sessionId, status: "failed", title, body: titledBody ?? title };
 }
 
 export function collectTerminalTaskNotificationPayloads(params: {
   previousBySessionId: ReadonlyMap<string, SessionSummary>;
-  sessions: readonly SessionSummary[];
+  sessions: Iterable<SessionSummary>;
   workspacePath: string;
   formatMessage: FormatMessage;
 }): TaskNotificationPayload[] {
   const payloads: TaskNotificationPayload[] = [];
   for (const session of params.sessions) {
-    const status = terminalStatusForPhase(session.phase);
-    if (!status) continue;
-
+    const outcome = notificationOutcome(session);
+    if (!outcome) continue;
     const previous = params.previousBySessionId.get(session.sessionId);
-    if (!previous) continue;
-
-    const previousStatus = terminalStatusForPhase(previous.phase);
-    if (previousStatus === status) continue;
-
+    if (!previous || notificationOutcome(previous) === outcome) continue;
+    if (!session.lastOutcome && previous.phase !== "running") continue;
     payloads.push(
-      terminalPayloadForSession(session, status, params.workspacePath, params.formatMessage),
+      terminalPayloadForSession(session, outcome, params.workspacePath, params.formatMessage),
     );
   }
   return payloads;

@@ -3,6 +3,7 @@ import type {
   ConversationOpenTiming,
   ConversationSnapshot,
   ConversationTopicFrame,
+  SessionLastOutcome,
 } from "@zcode/shared/zcode-protocol-v4";
 import type {
   NekAgentMessage,
@@ -52,6 +53,8 @@ export interface NekSessionRecord {
   state?: NekRpcSessionState;
   snapshot?: NekSessionSnapshot;
   phase: NekSessionPhase;
+  /** Confirmed result of this process's run; an idle snapshot alone supplies no outcome. */
+  lastOutcome?: SessionLastOutcome;
   /**
    * GUI 侧压缩预约：`compact` 请求发出到 CLI 的 `compaction_start` 之间按压缩处理。
    *
@@ -87,6 +90,8 @@ export interface NekSession {
   sessionPath?: string;
   cwd: string;
   phase: NekSessionPhase;
+  /** Confirmed result of this process's run; an idle snapshot alone supplies no outcome. */
+  lastOutcome?: SessionLastOutcome;
   readonly: boolean;
   /** 压缩进行中（含 GUI 预约）：输入由 GUI 暂存，压缩收口后再提交。 */
   isCompacting?: boolean;
