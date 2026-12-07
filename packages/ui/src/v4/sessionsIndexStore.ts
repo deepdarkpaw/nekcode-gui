@@ -37,7 +37,7 @@ const EMPTY_SESSIONS_INDEX_STATE: SessionsIndexState = {
   sessions: new Map(),
 };
 
-export type SessionsIndexStoreStatus = "idle" | "dormant" | "connecting" | "live" | "error";
+type SessionsIndexStoreStatus = "idle" | "dormant" | "connecting" | "live" | "error";
 
 const RUNTIME_RESTART_RECONNECT_BASE_DELAY_MS = 100;
 const RUNTIME_RESTART_RECONNECT_MAX_DELAY_MS = 5_000;
