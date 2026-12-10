@@ -49,7 +49,33 @@ export async function checkFirstPrompt(session, sandbox) {
   await waitForPage(session, `${TRUST_VISIBLE} || ${SEND_READY}`, "trust or enabled send", 60_000);
   if (await evaluate(session, TRUST_VISIBLE)) await confirmTrust();
   await waitForPage(session, SEND_READY, "enabled send after model/trust readiness", 60_000);
-  await clickAt(session, SEND);
+  // 在点击前开始观察：等到首条回复再量，草稿已转为正式任务，会漏掉静默期间的限宽。
+  await Promise.all([
+    evaluate(
+      session,
+      `new Promise((resolve, reject) => {
+        const editor = document.querySelector('${COMPOSER}')?.closest('form');
+        const pane = editor?.closest('[data-session-id="draft"]');
+        const slot = editor?.closest('[data-v4-back-to-bottom-anchor="composer-dock"]');
+        if (!pane || !slot) throw new Error('Draft composer dock not found');
+        const observer = new MutationObserver(() => {
+          if (!pane.querySelector('[data-local-working]')) return;
+          observer.disconnect();
+          clearTimeout(timeout);
+          const width = editor.getBoundingClientRect().width;
+          const available = slot.getBoundingClientRect().width;
+          if (width > 0 && Math.abs(width - available) <= 1) resolve();
+          else reject(new Error('First-send composer width: ' + width + 'px; dock: ' + available + 'px'));
+        });
+        observer.observe(pane, { childList: true, subtree: true });
+        const timeout = setTimeout(() => {
+          observer.disconnect();
+          reject(new Error('First-send local working state was not rendered'));
+        }, 10_000);
+      })`,
+    ),
+    clickAt(session, SEND),
+  ]);
   await waitForPage(
     session,
     `${TRUST_VISIBLE} || document.body.innerText.includes('I will inspect the workspace')`,

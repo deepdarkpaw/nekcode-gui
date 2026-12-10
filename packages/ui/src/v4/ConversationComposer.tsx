@@ -366,8 +366,6 @@ interface ConversationComposerProps {
    * 仅草稿态由宿主下发；会话建立后为空。
    */
   contextHeader?: ReactNode;
-  /** 居中草稿布局（旧 shouldUseCenteredDraftChatLayout）：收窄 max-w-2xl、去 sticky。 */
-  centered?: boolean;
   /**
    * v4 bottom dock 阻塞交互 id。存在时 composer 只隐藏不卸载，保留草稿、附件与编辑器实例。
    */
@@ -479,7 +477,6 @@ function ConversationComposerImpl({
   createSubmissionFromComposer,
 
   contextHeader,
-  centered = false,
   blockingRequestId = null,
   disabled = false,
   autoFocusEnabled = true,
@@ -2157,9 +2154,7 @@ function ConversationComposerImpl({
   // v4 pendingInteractions 是 bottom dock 阻塞态；composer 必须保留挂载，
   // 只在视觉和可访问树中隐藏，避免权限/问答卡片出现时丢失草稿和编辑器内部状态。
   return (
-    // 外层 bottom dock 负责 sticky 与横向主列宽度；composer 自身组织错误提示与输入壳。
-    // centered（居中草稿布局，m5）：收窄 max-w-2xl（旧
-    // getChatViewComposerWidthClassName 的 draft 档），由宿主的居中容器摆位。
+    // 首条消息本地回显时可能还没有 sessionId；草稿和会话的宽度统一由 timeline 的 dock 决定。
     // 有 contextHeader（草稿态）时，内层输入 surface 套旧 ChatViewComposer 同款卡：
     // rounded-2xl bg-surface shadow-xl/5；会话态回落不透明页面底色。
     // 错误横幅虽然排在 contextHeader 前面，但不能与输入区共用同一个圆角 surface，
@@ -2170,10 +2165,7 @@ function ConversationComposerImpl({
       data-input-routing={mode}
       aria-hidden={isBlockedByInteraction ? true : undefined}
       style={isBlockedByInteraction ? { display: "none" } : undefined}
-      className={cn(
-        "chat-composer-region z-20 w-full shrink-0 @container/composer",
-        centered && "max-w-2xl",
-      )}
+      className="chat-composer-region z-20 w-full shrink-0 @container/composer"
     >
       {/* 旧 ChatViewComposer 同款隐藏 file input（web/无 native picker 平台回退）。 */}
       <input
