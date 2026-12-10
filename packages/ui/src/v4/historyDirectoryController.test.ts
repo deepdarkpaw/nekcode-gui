@@ -32,14 +32,18 @@ function deferred<T>() {
 function source() {
   const listeners = new Set<() => void>();
   let owner = "owner:1";
+  let revision = 0;
   const readHistoryDirectory = vi.fn(async () => result());
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
   return {
     readHistoryDirectory,
     getState: () =>
       ({
         status: "live",
         snapshot: { sessionId: "parent", history: {} } as ConversationSnapshot,
-        turnNavigatorDirectoryRevision: 0,
+        turnNavigatorDirectoryRevision: revision,
       }) as ConversationStoreState,
     getHistoryOwnerKey: () => owner,
     subscribe: (listener: () => void) => {
@@ -50,7 +54,11 @@ function source() {
     },
     changeOwner() {
       owner += ":next";
-      for (const listener of listeners) listener();
+      notify();
+    },
+    bumpRevision() {
+      revision++;
+      notify();
     },
     listenerCount: () => listeners.size,
   };
@@ -99,6 +107,30 @@ describe("history metadata directory", () => {
     staleOwner.resolve(result(10, 1, false));
     await reload;
     expect(controller.getState().items[0]?.position).toBe(200);
+    controller.close();
+  });
+
+  it("RH6: a new turn keeps the current rows until the refreshed page replaces them", async () => {
+    const store = source();
+    store.readHistoryDirectory.mockResolvedValueOnce(result(0, 3, false));
+    const controller = createHistoryDirectoryController(store);
+    await settle();
+    expect(controller.getState().items).toHaveLength(3);
+    const refreshed = deferred<V4ConversationHistoryDirectoryResult>();
+    store.readHistoryDirectory.mockImplementationOnce(() => refreshed.promise);
+    const published: number[] = [];
+    controller.subscribe(() => published.push(controller.getState().items.length));
+    store.bumpRevision();
+    expect(controller.getState()).toMatchObject({ loading: true, error: null });
+    expect(controller.getState().items).toHaveLength(3);
+    refreshed.resolve(result(0, 4, false));
+    await settle();
+    expect(controller.getState().items).toHaveLength(4);
+    // The navigator hides below two rows, so an empty publish would blink it for a frame.
+    expect(published).not.toContain(0);
+    store.readHistoryDirectory.mockImplementationOnce(() => new Promise(() => undefined));
+    store.changeOwner();
+    expect(controller.getState().items).toHaveLength(0);
     controller.close();
   });
 

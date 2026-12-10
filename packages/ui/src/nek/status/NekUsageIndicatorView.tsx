@@ -29,11 +29,15 @@ export function NekUsageIndicatorView(props: NekUsageIndicatorViewProps) {
     `${intl.formatMessage({ id: "settings.nek.modelEditor.cost" })}: ${view.tokens.cost}`,
   ].join(" · ");
   const compactLabel = intl.formatMessage({ id: "nek.status.usage.compact" });
+  // Every message_end marks usage stale until getNekSessionStats answers (~one frame later).
+  // Dimming at once made the bar blink on each send, so dim only once the numbers have stayed
+  // stale past the 1 s refresh throttle (e.g. a failed refresh), and brighten back at once.
   return (
     <Fold
       defaultOpen={false}
       data-status-view="usage-indicator"
-      className={`rounded-lg border border-card-border bg-card px-3 py-1.5 ${view.stale ? "opacity-70" : ""}`}
+      data-stale={view.stale ? "true" : "false"}
+      className={`rounded-lg border border-card-border bg-card px-3 py-1.5 transition-opacity ${view.stale ? "opacity-70 delay-2000" : ""}`}
       onKeyDown={onKeyDown}
     >
       <div className="flex min-w-0 items-center gap-2">

@@ -91,10 +91,16 @@ export function createHistoryDirectoryController(
     };
     for (const listener of listeners) listener();
   };
-  const reset = () => {
+  /**
+   * `keepItems` is for a same-owner revision bump (a turn was added or removed): the current
+   * rows stay on screen until the fresh page replaces them, so the navigator does not unmount
+   * for a frame. A new owner or query starts from empty, because the old rows belong elsewhere.
+   */
+  const reset = ({ keepItems = false }: { keepItems?: boolean } = {}) => {
     generation++;
     action = ASYNC_ACTION_IDLE;
     started = false;
+    if (keepItems) return;
     cursor = undefined;
     state = emptyState();
   };
@@ -150,9 +156,10 @@ export function createHistoryDirectoryController(
       if (!started && ready()) void read(false);
       return;
     }
+    const sameOwner = owner === nextOwner;
     owner = nextOwner;
     directoryRevision = nextRevision;
-    reset();
+    reset({ keepItems: sameOwner });
     publish({});
     if (ready()) void read(false);
   });

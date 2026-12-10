@@ -342,4 +342,16 @@ describe("nek status views", () => {
     expect(screen.getByText("Input:")).toBeTruthy();
     expect(screen.getByText("Cache Read:")).toBeTruthy();
   });
+
+  it("US: a routine stats refresh only dims the usage bar after a grace delay", () => {
+    setStats();
+    useNekStatusStore.getState().consumeEvent("s", { type: "message_end" });
+    renderView(<NekUsageIndicatorView sessionKey="s" onCompact={vi.fn()} />);
+    const indicator = document.querySelector('[data-status-view="usage-indicator"]');
+    expect(indicator?.getAttribute("data-stale")).toBe("true");
+    // Without the delay the bar blinks for the ~1 frame the stats RPC takes after every send.
+    expect(indicator?.className).toContain("opacity-70");
+    expect(indicator?.className).toContain("delay-2000");
+    expect(indicator?.className).toContain("transition-opacity");
+  });
 });
