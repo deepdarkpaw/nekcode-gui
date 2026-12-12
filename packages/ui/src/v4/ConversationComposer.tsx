@@ -1161,7 +1161,10 @@ function ConversationComposerImpl({
   const routingAllowsSend = draftMode || (snapshot !== null && mode !== "reject");
   // 压缩中提交的输入由 GUI 暂存：发送 Promise 会一直等到压缩收口，界面必须说明为什么还在转圈。
   const awaitingCompactionSend = pending && isCompactingInputRouting(snapshot?.inputRouting);
-  useLocalUserInput(awaitingCompactionSend ? null : (localFeedback ?? null));
+  const visibleFeedback = awaitingCompactionSend ? null : (localFeedback ?? null);
+  useLocalUserInput(visibleFeedback);
+  // 本地回显已离开居中空态，不把草稿的工作区切换栏短暂带到底部。
+  const draftHeader = visibleFeedback ? null : contextHeader;
   const attachmentsReady = !attachmentsApi.hasUnreadyAttachments;
   // Local commands don't need a complete model selection to be submitted.
   const canSubmitSelection = submissionReady || parseNekBuiltinSlashCommand(text) !== null;
@@ -1175,8 +1178,10 @@ function ConversationComposerImpl({
   // 旧 UI 状态机：streaming + 空草稿 → Stop；有草稿 → 发送键（入队）。
   const startingRun =
     !awaitingCompactionSend && (awaitingRunControl || (promotedDraftSession && !snapshot));
+  // 仅统一视觉反馈；停止操作仍须等到会话明确允许 canStop。
+  const showProcessing = canStop || startingRun;
   const showStopControl =
-    (canStop || startingRun) &&
+    showProcessing &&
     (!hasDraftToSubmit || (pending && currentDirectInput && !awaitingCompactionSend));
 
   useEffect(() => {
@@ -1621,12 +1626,11 @@ function ConversationComposerImpl({
     };
   }, [listenAddToChatEvents, updateText, workspaceIdentity, workspacePath]);
 
-  // 动态 placeholder（旧 chatViewPlaceholder 语义）：无历史 → newTask；
-  // 有历史空闲 → followUpAsk；有历史处理中 → followUpQueue。
+  // 首发的本地回显、用户行和可停止状态可能分帧到达，提示语与按钮同步切换。
   const placeholder = intl.formatMessage({
     id: resolveChatPlaceholderKey({
-      hasHistoryMessages: (snapshot?.rows.totalCount ?? 0) > 0,
-      isTaskProcessing: canStop,
+      hasHistoryMessages: Boolean(visibleFeedback) || (snapshot?.rows.totalCount ?? 0) > 0,
+      isTaskProcessing: showProcessing,
       compactNewTask: false,
     }),
   });
@@ -2191,12 +2195,12 @@ function ConversationComposerImpl({
       <div
         className={cn(
           "chat-composer-input-surface w-full",
-          contextHeader && "rounded-2xl bg-surface shadow-xl/5",
+          draftHeader && "rounded-2xl bg-surface shadow-xl/5",
         )}
       >
-        {contextHeader ? (
+        {draftHeader ? (
           // 旧 ChatViewComposer contextHeaderContent 同款包装（workspace 菜单 + Git 分支）。
-          <div className="p-1.5 flex min-w-0 flex-wrap items-center gap-0">{contextHeader}</div>
+          <div className="p-1.5 flex min-w-0 flex-wrap items-center gap-0">{draftHeader}</div>
         ) : null}
         {conversationSelectionLimitReason ? (
           <div

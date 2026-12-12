@@ -182,7 +182,11 @@ export async function prepareHistoryPage(
     }
     const { page: owner, entry } = await lookup.target(origin.entryId, origin.position);
     if (entry.role !== "assistant") invalid("tool owner is not an assistant message");
-    const tool = projectHistory({ ...owner, entries: [entry], targetEntryId: entry.id }).find(
+    const tool = projectHistory({
+      ...owner,
+      entries: [entry],
+      targetPosition: entry.position,
+    }).find(
       (row) =>
         row.kind === "toolCall" &&
         row.toolCallId === origin.toolCallId &&

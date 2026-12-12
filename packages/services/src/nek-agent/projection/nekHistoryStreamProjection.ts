@@ -10,7 +10,11 @@ import { closeTurn, ensureTurn } from "./nekLiveTurn.js";
 import { applyAssistantErrorMarker } from "./nekLiveMessages.js";
 import { observedReasoningDuration, settleFailedAssistantResponse } from "./nekSettledWork.js";
 import { applyCompactionEnd } from "./nekLiveMarkers.js";
-import { projectHistory, type ProjectableHistoryPage } from "./nekHistoryProjection.js";
+import {
+  historyRowId,
+  projectHistory,
+  type ProjectableHistoryPage,
+} from "./nekHistoryProjection.js";
 import { validateHistoryDisplay } from "./nekHistoryDisplay.js";
 import { withNekModelSelection } from "./nekProjectionSnapshot.js";
 import { advanceHistorySelection } from "./nekSelectionMarkers.js";
@@ -31,7 +35,9 @@ const LIVE_OMISSIONS: Record<string, string[]> = {
 /** Ordered starts and committed facts are paired by delivery order, NEVER timestamp/text equality. */
 export class NekHistoryStreamProjection {
   private starts: Array<{ role: string; key: string }> = [];
-  private seeds: Array<{ role: "user"; turnId: string } | { role: "assistant"; id: string }> = [];
+  private seeds: Array<
+    { role: "user"; turnId: string; headerRowId: number } | { role: "assistant"; id: string }
+  > = [];
   private storedResponse = false;
   clear(activeResponse?: string): void {
     this.starts = activeResponse ? [{ role: "assistant", key: activeResponse }] : [];
@@ -71,8 +77,11 @@ export class NekHistoryStreamProjection {
         // A plan approval can commit the next input *inside* the previous run's settle hook.
         // Only its consumed message_start can transfer the live clock, not its locator.
         closeTurn(ctx, "completedSuccess");
-        ctx.nextTurnIdentity = seed?.role === "user" ? seed.turnId : `turn:${key}`;
-        ensureTurn(ctx, Number(message.timestamp) || ctx.now());
+        ensureTurn(
+          ctx,
+          Number(message.timestamp) || ctx.now(),
+          seed?.role === "user" ? seed : { turnId: `turn:${key}` },
+        );
         return true; // No fabricated empty accepted user message.
       }
       const stored = seed?.role === "assistant" ? seed.id : undefined;
@@ -203,7 +212,11 @@ export class NekHistoryStreamProjection {
       if (!start) {
         if (this.seeds.length >= 256)
           throw new Error("history persisted pairing exceeds 256; reload history");
-        this.seeds.push(role === "user" ? { role, turnId: turn.id } : { role, id: target.id });
+        this.seeds.push(
+          role === "user"
+            ? { role, turnId: turn.id, headerRowId: historyRowId(turn.header.position, 0) }
+            : { role, id: target.id },
+        );
       } else if (role === "user") aliases.set(`turn:${start.key}`, turn.id);
       else {
         assistantKey = start.key;
@@ -219,7 +232,7 @@ export class NekHistoryStreamProjection {
       sessionId: ctx.store.sessionId,
       turns: [turn],
       entries: [target],
-      targetEntryId: target.id,
+      targetPosition: target.position,
       seed: source.selection,
       originAnchors: page.originAnchors,
       anchors: ctx.historyAnchors?.() ?? oldRows,
@@ -250,6 +263,13 @@ export class NekHistoryStreamProjection {
       merged.set(entity ?? row.rowId, row);
     }
     for (const row of projected) {
+      // A locator proves persistence, not completion. Publish the user immediately, but keep
+      // cold replay's synthetic completed header out of every target until message_start.
+      if (
+        row.kind === "turnHeader" &&
+        this.seeds.some((seed) => seed.role === "user" && seed.turnId === row.turnId)
+      )
+        continue;
       const old = merged.get(row.entityId ?? row.rowId);
       const repeatedHeader =
         row.entityId === turn.id || row.entityId === `entry:${turn.header.id}:user`;
@@ -322,6 +342,7 @@ export class NekHistoryStreamProjection {
     source.selection = advanceHistorySelection(source.selection, entry);
     source.nextPosition = target.position + 1;
     source.leafId = target.id;
+    if (turn.header.position > target.position) return; // Don't advertise a future user in the directory either.
     source.turn = turn;
     return turn;
   }

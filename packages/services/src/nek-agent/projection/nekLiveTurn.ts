@@ -39,7 +39,6 @@ export interface NekLiveContext {
   /** 当前 assistant response 的身份前缀（来自 `message_start.message.timestamp`）。 */
   assistantResponseKey?: string;
   assistantErrorKey?: string;
-  nextTurnIdentity?: string;
   assistantModel?: string;
   /** `resp:<...>:text:<i>` / `...:thinking:<i>` → rowId。 */
   streamRows: Map<string, number>;
@@ -102,13 +101,16 @@ export function currentTurnId(ctx: NekLiveContext): string {
 }
 
 /** 确保有一轮在进行（没有就开一轮，并落下轮头行）。 */
-export function ensureTurn(ctx: NekLiveContext, startedAt: number): NekLiveTurn {
+export function ensureTurn(
+  ctx: NekLiveContext,
+  startedAt: number,
+  source?: { turnId: string; headerRowId?: number },
+): NekLiveTurn {
   if (ctx.turn?.open) return ctx.turn;
   closeTurn(ctx, "completedSuccess");
-  const liveEntityId = ctx.nextTurnIdentity ?? `turn:${startedAt}`;
-  ctx.nextTurnIdentity = undefined;
-  const rowId = ctx.store.allocate(liveEntityId);
-  const previous = ctx.store.getRow(rowId);
+  const liveEntityId = source?.turnId ?? `turn:${startedAt}`;
+  const rowId = source?.headerRowId ?? ctx.store.allocate(liveEntityId);
+  const previous = source?.headerRowId === undefined ? ctx.store.getRow(rowId) : undefined;
   const entityId = previous?.kind === "turnHeader" ? previous.turnId : liveEntityId;
   const turn: NekLiveTurn = {
     entityId,
@@ -117,9 +119,12 @@ export function ensureTurn(ctx: NekLiveContext, startedAt: number): NekLiveTurn 
     headerRowId: rowId,
     open: true,
   };
-  ctx.store.add(
-    buildTurnHeaderRow(rowIdentity(entityId, rowId, entityId, startedAt), { state: "running" }),
-  );
+  const header = buildTurnHeaderRow(rowIdentity(entityId, rowId, entityId, startedAt), {
+    state: "running",
+  });
+  // 用户行先落盘时，轮头在它之前已有固定位置，不能在末尾另分配一个 ID。
+  if (source?.headerRowId !== undefined) ctx.store.restoreAnchor(header);
+  else ctx.store.add(header);
   ctx.turn = turn;
   return turn;
 }

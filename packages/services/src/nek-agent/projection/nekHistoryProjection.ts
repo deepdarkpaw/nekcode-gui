@@ -129,8 +129,8 @@ export function projectHistory(input: {
   entries: NekHistoryEntry[];
   nekState?: NekState;
   seed?: NekHistorySelection;
-  /** Live target projection: a repeated non-user header is context, not a new selection fact. */
-  targetEntryId?: string;
+  /** Single-entry projection: an owning header beyond this position has not been observed yet. */
+  targetPosition?: number;
   anchors?: readonly ConversationRow[];
   originAnchors?: readonly ConversationRow[];
 }): ConversationRow[] {
@@ -142,14 +142,23 @@ export function projectHistory(input: {
     thought: input.seed?.thinkingLevel,
   };
   for (const turn of input.turns) {
+    // nek groups the initial system/config entries with the first user. A target page can
+    // therefore include a user header whose own locator hasn't been consumed yet.
+    const { targetPosition } = input;
+    const headerObserved = targetPosition === undefined || turn.header.position <= targetPosition;
+    const includeHeader =
+      headerObserved &&
+      (targetPosition === undefined ||
+        turn.header.position === targetPosition ||
+        turn.header.role === "user");
     const byId = new Map([
-      ...(!input.targetEntryId ||
-      turn.header.id === input.targetEntryId ||
-      turn.header.role === "user"
-        ? [[turn.header.id, turn.header] as const]
-        : []),
+      ...(includeHeader ? [[turn.header.id, turn.header] as const] : []),
       ...input.entries
-        .filter((entry) => entry.turnId === turn.id)
+        .filter(
+          (entry) =>
+            entry.turnId === turn.id &&
+            (targetPosition === undefined || entry.position === targetPosition),
+        )
         .map((entry) => [entry.id, entry] as const),
     ]);
     const sources = [...byId.values()].sort((a, b) => a.position - b.position);
@@ -178,7 +187,7 @@ export function projectHistory(input: {
       historyLayout: { turnId: turn.id, resolve, subagentAnchors, selection },
       nekState: input.nekState,
       // An ordered live target is a current tool fact, not a cold registry restore.
-      isSessionRunning: input.targetEntryId !== undefined,
+      isSessionRunning: targetPosition !== undefined,
       existing: { rows: anchors, byEntity: new Map(), nextRowId: 1 },
     });
     for (const entry of entries) {
@@ -201,6 +210,7 @@ export function projectHistory(input: {
         ? lastResponse.stopReason
         : undefined;
     for (const row of projected.rows) {
+      if (!headerObserved && row.kind === "turnHeader") continue;
       result.set(
         row.rowId,
         row.kind === "turnHeader"
@@ -222,7 +232,11 @@ export function projectHistory(input: {
     anchors.push(
       ...projected.rows.filter((row) => row.kind === "toolCall" || row.kind === "subagent"),
     );
-    if (projected.rows.length > 0 && !projected.rows.some((row) => row.kind === "turnHeader")) {
+    if (
+      headerObserved &&
+      projected.rows.length > 0 &&
+      !projected.rows.some((row) => row.kind === "turnHeader")
+    ) {
       const row = buildTurnHeaderRow(
         {
           rowId: historyRowId(turn.header.position, 0),

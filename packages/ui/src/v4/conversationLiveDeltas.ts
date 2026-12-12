@@ -37,8 +37,21 @@ export function hasProjectedRunControl(
   next: ConversationSnapshot,
   deltas?: readonly ConversationDelta[],
 ): boolean {
-  if (!previous || previous.logEpoch !== next.logEpoch) return true;
   const { control } = next;
+  // A first send can precede the subscription. Its initial idle snapshot (possibly already
+  // containing the user row) is a baseline, not a transition to completedSuccess.
+  if (!previous) {
+    if (control.canStop || control.phase === "error" || control.phase === "completedInterrupted")
+      return true;
+    const user = next.rows.window.findLast(
+      (row) => row.kind === "userInput" && row.origin === "realUser",
+    );
+    const header = next.rows.window.findLast((row) => row.kind === "turnHeader");
+    return Boolean(
+      header && header.state !== "running" && (!user || header.turnId === user.turnId),
+    );
+  }
+  if (previous.logEpoch !== next.logEpoch) return true;
   if (control.canStop !== previous.control.canStop || control.phase !== previous.control.phase)
     return control.canStop || control.sessionEnded || control.phase === "error";
   if (!control.sessionEnded) return false;

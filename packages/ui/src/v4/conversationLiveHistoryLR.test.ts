@@ -5,7 +5,7 @@ import {
   type ConversationDelta,
   type V4ConversationHistoryPageResult,
 } from "@zcode/shared/zcode-protocol-v4";
-import { applyConversationLiveDeltas } from "./conversationLiveDeltas.js";
+import { applyConversationLiveDeltas, hasProjectedRunControl } from "./conversationLiveDeltas.js";
 import { historyAppendJsonBytes } from "./conversationHistoryBoundary.js";
 import {
   ConversationHistoryWindow,
@@ -38,6 +38,52 @@ async function setup(initial = livePage(0, 20)) {
 }
 
 describe("LR bounded live history renderer", () => {
+  it("an initial idle snapshot with just the saved input does not complete a local first send", async () => {
+    const page = livePage(0, 1);
+    page.rows = [
+      {
+        kind: "userInput",
+        rowId: 2,
+        createdAt: 1,
+        createdAtSeq: 2,
+        origin: "realUser",
+        text: "11",
+        turnId: "turn:0",
+      },
+    ];
+    const h = await setup(page);
+    expect(h.store.getState().runControlRevision).toBe(0);
+    // The whole run can finish before the renderer sees another frame. A real terminal
+    // header then retires the local feedback even though the final control is also idle.
+    h.send([
+      {
+        op: "row.appended",
+        row: {
+          kind: "turnHeader",
+          rowId: 1,
+          turnId: "turn:0",
+          createdAt: 1,
+          createdAtSeq: 1,
+          origin: "userInput",
+          executionKind: "agent",
+          state: "completedSuccess",
+          startedAt: 1,
+          endedAt: 2,
+        },
+      },
+    ]);
+    expect(h.store.getState().runControlRevision).toBe(1);
+    const settled = h.store.getState().snapshot!;
+    expect(hasProjectedRunControl(null, settled)).toBe(true);
+    const nextUser = { ...page.rows[0]!, rowId: 4, turnId: "turn:1" };
+    expect(
+      hasProjectedRunControl(null, {
+        ...settled,
+        rows: { ...settled.rows, totalCount: 3, window: [...settled.rows.window, nextUser] },
+      }),
+    ).toBe(false); // An older ended turn doesn't settle the new input.
+  });
+
   it("hands the local busy button off on run/settle control, not an unrelated row or ACK", async () => {
     const h = await setup();
     const revision = () => h.store.getState().runControlRevision;

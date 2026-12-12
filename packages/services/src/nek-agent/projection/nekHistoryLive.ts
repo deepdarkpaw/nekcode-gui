@@ -110,7 +110,7 @@ export function reconcileHistoryAppend(
     sessionId: ctx.store.sessionId,
     turns: [turn],
     entries: [display],
-    targetEntryId: entry.id,
+    targetPosition: display.position,
     seed: source.selection,
     anchors: ctx.historyAnchors?.() ?? oldRows,
   });

@@ -795,6 +795,55 @@ test("LS6: a bounded reload during live locators never rewinds the observed sour
   }
 });
 
+test("a persisted input reaches the timeline without a false completion before message_start", async () => {
+  const h = await integration();
+  try {
+    const timestamp = Date.now();
+    const system = stored("system", null, { role: "system", timestamp, content: "setup" });
+    const prompt = stored("u", "system", { role: "user", timestamp, content: "11" });
+    // Both entries have committed when the host reads the earlier locator. The returned
+    // turn descriptor contains the future user, but its body/preview must not render yet.
+    h.entries.push(system, prompt);
+    await h.append(system, true);
+    assert.deepEqual(h.rendered().rows.window, []);
+    assert.ok(!h.rendered().history?.turns.some((turn) => turn.userEntryId === "u"));
+    await h.append(prompt, true);
+    const user = h.rendered().rows.window[0];
+    assert.equal(user?.kind, "userInput");
+    assert.equal(user.turnId, "turn:u");
+    assert.equal(h.rendered().control.canStop, false);
+    // Other persisted facts can repeat the owning user header before it is consumed.
+    await h.append({
+      type: "session_info",
+      id: "title",
+      parentId: "u",
+      name: "11",
+      timestamp: new Date(timestamp).toISOString(),
+    });
+    assert.deepEqual(h.rendered().rows.window, [user]);
+    h.event({ type: "agent_start" });
+    h.event({ type: "message_start", message: { role: "user", timestamp } }, body);
+    await h.stream.drain();
+    const [header, input] = h.rendered().rows.window;
+    assert.equal(header?.kind, "turnHeader");
+    assert.equal(header.state, "running");
+    assert.equal(header.turnId, user.turnId);
+    assert.equal(header.rowId, user.rowId - 1);
+    assert.equal(header.startedAt, timestamp);
+    assert.deepEqual(input, user);
+    assert.equal(h.rendered().control.canStop, true);
+    h.event({ type: "agent_settled", outcome: "completed" });
+    await h.stream.drain();
+    const settled = h.rendered().rows.window[0];
+    assert.equal(settled?.kind, "turnHeader");
+    assert.equal(settled.rowId, header.rowId);
+    assert.equal(settled.state, "completedSuccess");
+    assert.deepEqual(h.rendered().rows, h.projector.rows);
+  } finally {
+    await h.close();
+  }
+});
+
 test("TC1: an approved plan can commit the execution input before the plan settles without moving live work", async () => {
   const h = await integration();
   const start = Date.now() - 250_000;

@@ -37,7 +37,12 @@ export function fixtureHistory(
     leafId: entries.at(-1)?.id ?? null,
     watermark: { entryId: entries.length, conversationId: 1, nextSeq: entries.length },
   };
-  let turnId = "preamble";
+  // nek folds leading config/system entries into the first user turn, whose header can
+  // therefore be later than the requested target. Only a branch with no user is a preamble.
+  const firstUser = entries.find(
+    (entry) => entry.type === "message" && entry.message.role === "user",
+  );
+  let turnId = firstUser ? `turn:${firstUser.id}` : "preamble";
   const sources: NekHistoryEntry[] = entries.map((entry, position) => {
     if (entry.type === "message" && entry.message.role === "user") turnId = `turn:${entry.id}`;
     return {
@@ -57,8 +62,14 @@ export function fixtureHistory(
   });
   const turns: NekHistoryTurn[] = [];
   for (const source of sources) {
-    if (turns.at(-1)?.id === source.turnId) {
-      turns.at(-1)!.entryCount += 1;
+    const turn = turns.at(-1);
+    if (turn?.id === source.turnId) {
+      turn.entryCount += 1;
+      if (source.role === "user") {
+        turn.header = source;
+        turn.userEntryId = source.id;
+        turn.preview = source.preview;
+      }
       continue;
     }
     turns.push({

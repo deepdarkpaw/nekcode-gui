@@ -419,6 +419,7 @@ it("shows the first draft message before the session has even been created", asy
     <ConversationComposer
       snapshot={null}
       draftMode
+      contextHeader={<button>Draft workspace</button>}
       workspacePath="/first-send"
       composerDraft={{ text: "first input", updatedAt: 1 }}
       updateComposerContent={vi.fn()}
@@ -433,7 +434,12 @@ it("shows the first draft message before the session has even been created", asy
     { wrapper },
   );
   await waitFor(() => expect(editorValue()).toBe("first input"));
+  const editor = screen.getByRole<HTMLTextAreaElement>("textbox");
+  const draftHint = editor.placeholder;
+  expect(screen.getByRole("button", { name: "Draft workspace" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Invoke editor submit" }));
+  expect(screen.queryByRole("button", { name: "Draft workspace" })).toBeNull();
+  expect(editor.placeholder).toBe("Keep typing to queue follow-up changes");
   expect(document.querySelector("[data-local-user-input]")?.textContent).toBe("first input");
   expect(screen.getByText("Working").closest("[data-conversation-work-divider]")).not.toBeNull();
   expect(screen.getByTestId("v4-stop").getAttribute("aria-busy")).toBe("true");
@@ -441,6 +447,8 @@ it("shows the first draft message before the session has even been created", asy
   await act(async () => gate.reject(new Error("not admitted")));
   expect(document.querySelector("[data-local-user-input]")).toBeNull();
   expect(screen.queryByText("Working")).toBeNull();
+  expect(screen.getByRole("button", { name: "Draft workspace" })).toBeTruthy();
+  expect(editor.placeholder).toBe(draftHint);
   expect(editorValue()).toBe("first input");
 });
 
@@ -496,6 +504,10 @@ it("keeps first input in place across its draft promotion until the user row is 
   );
   expect(document.querySelector("[data-local-user-input]")).toBeNull();
   expect(document.querySelector('[data-echoed-work-turn="t"]')).not.toBeNull();
+  expect(screen.getByTestId("v4-stop").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox").placeholder).toBe(
+    "Keep typing to queue follow-up changes",
+  );
 });
 
 it("drops a removed image from the autosaved draft", async () => {
