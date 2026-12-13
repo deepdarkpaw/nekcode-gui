@@ -51,8 +51,25 @@ for (const background of [false, true])
             ? {
                 role: "assistant",
                 tool_calls: [
+                  // The first result may already be committed when the extension records the
+                  // child launch, even though the parent session hasn't consumed that event.
                   {
                     index: 0,
+                    id: "todo_fixture",
+                    type: "function",
+                    function: {
+                      name: "todo_write",
+                      arguments: JSON.stringify({
+                        merge: false,
+                        todos: [
+                          { id: "one", content: "Prepare fixture", status: "completed" },
+                          { id: "two", content: "Inspect fixture", status: "in_progress" },
+                        ],
+                      }),
+                    },
+                  },
+                  {
+                    index: 1,
                     id: "spawn_fixture",
                     type: "function",
                     function: {
@@ -228,14 +245,36 @@ for (const background of [false, true])
                 frame.event.name === "nek.subagent",
             ),
           );
+          assert.ok(
+            snapshot().rows.window.some(
+              (row) =>
+                row.kind === "toolCall" &&
+                row.toolCallId === "todo_fixture" &&
+                row.status === "success",
+            ),
+            "the sibling tool result must remain on the same branch as the child",
+          );
           const spawn = snapshot().rows.window.find((row) => row.kind === "subagent")!;
           assert.equal(spawn.parentToolCallId, "spawn_fixture");
           const from = events.length;
           await adapter.service.sendPrompt({
             sessionKey: key,
             message: "CONTINUE_ONLY: answer briefly.",
+            streamingBehavior: "follow_up",
           });
-          await wait(() => events.slice(from).some((event) => event.type === "agent_settled"));
+          // A background completion can settle its own notice while the next input is queued.
+          // Only settlement after the new user message proves that the follow-up finished.
+          await wait(() => {
+            const next = events.slice(from);
+            const user = next.findIndex(
+              (event) =>
+                event.type === "message_start" &&
+                (event.message as { role: string }).role === "user",
+            );
+            return (
+              user >= 0 && next.slice(user + 1).some((event) => event.type === "agent_settled")
+            );
+          });
           assert.equal(snapshot().control.lastError ?? null, null);
           assert.ok(
             snapshot().rows.window.some(
