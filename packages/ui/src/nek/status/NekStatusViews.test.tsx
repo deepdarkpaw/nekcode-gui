@@ -227,7 +227,10 @@ describe("nek status views", () => {
     // 多行排队消息完整显示，右侧按钮不会和正文重叠（正文是独立的 min-w-0 flex-1 列）。
     const steeringRow = document.querySelector('[data-queue-item="steering:0"]');
     expect(steeringRow?.textContent).toContain("第一行\n第二行");
-    fireEvent.click(screen.getByRole("button", { name: "全部取回到输入框" }));
+    const retrieve = screen.getByRole("button", { name: "全部取回到输入框" });
+    fireEvent.focus(retrieve);
+    expect((await screen.findByRole("tooltip")).querySelector("kbd")?.textContent).toBeTruthy();
+    fireEvent.click(retrieve);
     await waitFor(() => expect(clearQueue).toHaveBeenCalled());
     expect(setComposerText).toHaveBeenCalledWith("第一行\n第二行\n\nlater\n\ndraft");
   });
@@ -341,6 +344,30 @@ describe("nek status views", () => {
     fireEvent.click(screen.getByText("42% · 84k/200k"));
     expect(screen.getByText("Input:")).toBeTruthy();
     expect(screen.getByText("Cache Read:")).toBeTruthy();
+  });
+
+  it("US: the compact button doesn't echo its label on hover or focus, and errors stay inline", async () => {
+    setStats();
+    const onCompact = vi.fn().mockRejectedValue(new Error("压缩失败"));
+    renderView(<NekUsageIndicatorView sessionKey="s" onCompact={onCompact} />);
+    const button = screen.getByRole("button", { name: "压缩上下文" });
+    fireEvent.pointerMove(button, { pointerType: "mouse" });
+    fireEvent.focus(button);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(button.hasAttribute("title")).toBe(false);
+    fireEvent.click(button);
+    expect((await screen.findByRole("alert")).textContent).toBe("压缩失败");
+    expect(onCompact).toHaveBeenCalledTimes(1);
+  });
+
+  it("US: the disabled compact button still explains why it is unavailable", async () => {
+    setStats();
+    useNekStatusStore.getState().consumeEvent("s", { type: "compaction_start", reason: "manual" });
+    renderView(<NekUsageIndicatorView sessionKey="s" onCompact={vi.fn()} />);
+    const button = screen.getByRole("button", { name: "压缩上下文" });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    fireEvent.focus(button.closest('[data-slot="disabled-reason-trigger"]')!);
+    expect((await screen.findByRole("tooltip")).textContent).toBe("正在压缩");
   });
 
   it("US: a routine stats refresh only dims the usage bar after a grace delay", () => {

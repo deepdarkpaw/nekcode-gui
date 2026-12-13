@@ -52,9 +52,8 @@ export function StatusActionButton({
   return (
     <span className="inline-flex min-w-0 flex-col items-start gap-1">
       <ActionTooltip
-        label={label}
+        label={shortcut ? label : undefined}
         shortcut={shortcut}
-        description={action.error}
         disabled={disabled}
         disabledReason={disabledReason}
       >
