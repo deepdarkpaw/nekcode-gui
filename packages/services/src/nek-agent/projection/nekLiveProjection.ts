@@ -58,7 +58,10 @@ export function applyNekLiveEvent(ctx: NekLiveContext, event: NekRpcEvent): void
     case "queue_update":
       ctx.store.setState({
         queue: {
-          items: buildQueueItems(event.steering, event.followUp, ctx.now()),
+          items: ctx.store.queueImages.reconcile(
+            ctx.store.state.queue.items,
+            buildQueueItems(event.steering, event.followUp, ctx.now()),
+          ),
           autoDrain: true,
         },
       });

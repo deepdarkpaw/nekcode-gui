@@ -11,8 +11,6 @@ import type {
   NekSessionStats,
   NekState,
   NekSubagentRecord,
-} from "@zcode/shared/nek-protocol";
-import type {
   NekBashResult,
   NekHistorySummaryPage,
   NekHistoryStreamOmission,
@@ -140,6 +138,10 @@ export class NekConversationProjector {
     return this.store.sessionId;
   }
 
+  get queueImages() {
+    return this.store.queueImages;
+  }
+
   get seqValue(): number {
     return this.seq;
   }
@@ -224,6 +226,8 @@ export class NekConversationProjector {
   }
 
   resetHistoryProcessSeeds(): void {
+    this.queueImages.clear();
+    this.store.setState({ queue: { items: [], autoDrain: true } });
     this.history.resetProcessSeeds();
   }
 
@@ -392,6 +396,7 @@ export class NekConversationProjector {
     this.disposed = true;
     this.cancelScheduledFlush();
     this.listeners.clear();
+    this.queueImages.clear();
     this.history.anchors.clear();
   }
 

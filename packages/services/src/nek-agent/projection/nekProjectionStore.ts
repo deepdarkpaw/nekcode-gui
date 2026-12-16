@@ -13,6 +13,7 @@ import type {
   LiveHistoryPreview,
 } from "@zcode/shared/zcode-protocol-v4";
 import { appendConversationRowStream } from "@zcode/shared/zcode-protocol-v4";
+import { NekQueueImages } from "./nekQueueImages.js";
 import { replaceRowByteLedger, streamAppendJsonBytes } from "./nekProjectionBytes.js";
 import { buildControlProjection, buildConversationSnapshot } from "./nekProjectionSnapshot.js";
 
@@ -50,6 +51,7 @@ export interface NekProjectionStoreOptions {
 const DEFAULT_MAX_WINDOW_ROWS = 5000;
 
 export class NekProjectionStore {
+  readonly queueImages = new NekQueueImages();
   private readonly rows: ConversationRow[];
   private readonly byEntity: Map<string, number>;
   private readonly emitted = new Set<number>();

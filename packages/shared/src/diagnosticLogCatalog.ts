@@ -1511,6 +1511,7 @@ export const diagnosticModules: readonly string[] = [
   "packages/services/src/nek-agent/projection/nekProjectionSnapshot.ts",
   "packages/services/src/nek-agent/projection/nekProjectionStore.ts",
   "packages/services/src/nek-agent/projection/nekProjectorHistory.ts",
+  "packages/services/src/nek-agent/projection/nekQueueImages.ts",
   "packages/services/src/nek-agent/projection/nekRows.ts",
   "packages/services/src/nek-agent/projection/nekSelectionMarkers.ts",
   "packages/services/src/nek-agent/projection/nekSettledWork.ts",

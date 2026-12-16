@@ -1009,6 +1009,26 @@ test("Q1: queue-only admission and consumption reach the renderer without snapsh
   projector.dispose();
 });
 
+test("Q1: image-only queue previews are released on rejection, consumption and process replacement", () => {
+  const { projector, frames, scheduler } = createProjector();
+  const image = { type: "image" as const, mimeType: "image/png", data: "YWJj" };
+  const cancel = projector.queueImages.stage("", "guide", [image]);
+  cancel();
+  projector.handleEvent({ type: "queue_update", steering: [""], followUp: [] });
+  scheduler.flushAll();
+  assert.deepEqual(replay(frames).queue.items[0]?.attachments, []);
+  projector.handleEvent({ type: "queue_update", steering: [], followUp: [] });
+  projector.queueImages.stage("", "guide", [image]);
+  projector.handleEvent({ type: "queue_update", steering: [""], followUp: [] });
+  scheduler.flushAll();
+  const ref = replay(frames).queue.items[0]!.attachments[0]!.ref;
+  assert.deepEqual(projector.queueImages.read(ref), image);
+  projector.resetHistoryProcessSeeds();
+  assert.equal(projector.snapshot().queue.items.length, 0);
+  assert.throws(() => projector.queueImages.read(ref), /失效/);
+  projector.dispose();
+});
+
 test("Q2: pure state changes are emitted once and snapshots reset the pending state baseline", () => {
   const { projector, frames, scheduler } = createProjector();
   projector.handleEvent({ type: "session_info_changed", name: "renamed" });

@@ -80,28 +80,30 @@ async function submitPrompt(
     Boolean(input.message.trim() || images?.length || attachments?.length) && supersedePlanReview();
   const wasBusy = replacedReview || target.phase === "running" || target.phase === "waiting_input";
   // 扩展命令必须走 prompt 分发；steer/follow_up 只接普通文本或附件。
-  if (wasBusy && !(replacedReview && input.message.startsWith("/"))) {
-    const delivery = input.streamingBehavior ?? (replacedReview ? "steer" : undefined);
-    if (!delivery) throw new Error("streamingBehavior is required while nek is running");
-    // nek 在 agent_settled hook 内用 steer/follow_up 接纳并延后文本；prompt 此时会延迟 ACK。
-    if (delivery === "steer")
-      return await target.client.call({
-        type: "steer",
-        ...content,
-      });
-    return await target.client.call({
-      type: "follow_up",
-      ...content,
-    });
-  }
-  const result = await target.client.call({
-    type: "prompt",
-    ...content,
+  const enqueue = wasBusy && !(replacedReview && input.message.startsWith("/"));
+  const delivery = input.streamingBehavior ?? (replacedReview ? "steer" : undefined);
+  if (enqueue && !delivery) throw new Error("streamingBehavior is required while nek is running");
+  const steer = delivery === "steer";
+  const discard =
+    images?.length || enqueue
+      ? target.projector?.queueImages.stage(input.message, steer ? "guide" : "queue", images ?? [])
+      : undefined;
+  let queued = false;
+  try {
     // nek makes admission atomic: maintenance/a run can begin after our last observed event.
-    streamingBehavior: input.streamingBehavior === "steer" ? "steer" : "followUp",
-  });
-  if (result.disposition === "started") target.setPhase("running");
-  return result;
+    const result = enqueue
+      ? await target.client.call({ type: steer ? "steer" : "follow_up", ...content })
+      : await target.client.call({
+          type: "prompt",
+          ...content,
+          streamingBehavior: steer ? "steer" : "followUp",
+        });
+    queued = result.disposition === "queued";
+    if (result.disposition === "started") target.setPhase("running");
+    return result;
+  } finally {
+    if (!queued) discard?.();
+  }
 }
 
 export async function abort(context: NekAgentCommandContext, sessionKey: string): Promise<void> {

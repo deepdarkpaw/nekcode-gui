@@ -435,6 +435,46 @@ test("chooses prompt while idle and steer/follow_up while running, then aborts",
   await harness.service.dispose();
 });
 
+test("queued image previews survive identical text, FIFO consumption and separate delivery lanes", async (t) => {
+  const harness = serviceHarness();
+  t.after(() => harness.service.dispose());
+  const { sessionKey } = await harness.service.createSession({ cwd: "/workspace" });
+  const client = harness.sessions[0]!;
+  client.emit({ type: "agent_start" });
+  const queue = () => harness.service.conversationSnapshot(sessionKey).queue.items;
+  const image = { type: "image" as const, data: "YWJj", mimeType: "image/png" };
+  const other = { ...image, data: "ZGVm" };
+  const send = (images: (typeof image)[], streamingBehavior: "steer" | "followUp" = "steer") =>
+    harness.service.sendPrompt({ sessionKey, message: "same", images, streamingBehavior });
+  await send([]);
+  await send([image, other]);
+  await send([other], "followUp");
+  client.emit({ type: "queue_update", steering: ["same", "same"], followUp: ["same"] });
+  assert.deepEqual(
+    queue().map((item) => item.attachments.length),
+    [0, 2, 1],
+  );
+  const refs = queue()[1]!.attachments;
+  assert.equal(JSON.stringify(queue()).includes(image.data), false);
+  assert.deepEqual(await harness.service.readUserImage(sessionKey, refs[0]!.ref), image);
+  assert.deepEqual(await harness.service.readUserImage(sessionKey, refs[1]!.ref), other);
+  client.emit({ type: "queue_update", steering: ["same"], followUp: ["same"] });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(queue().length, 2);
+  assert.deepEqual(queue()[0]?.attachments, refs);
+  client.emit({ type: "queue_update", steering: [], followUp: ["same"] });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await assert.rejects(harness.service.readUserImage(sessionKey, refs[0]!.ref), /失效/);
+  assert.deepEqual(
+    await harness.service.readUserImage(sessionKey, queue()[0]!.attachments[0]!.ref),
+    other,
+  );
+  assert.deepEqual(client.commands.filter((c) => c.type === "steer").at(-1)?.images, [
+    image,
+    other,
+  ]);
+});
+
 const COMPACTION_END = {
   type: "compaction_end" as const,
   reason: "manual" as const,

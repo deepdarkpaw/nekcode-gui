@@ -399,7 +399,12 @@ export class NekAgentService extends NekPlanSessionBase implements Methods {
    * 用按字节封顶的 LRU 缓存最近解析的图片（ref 含会话与内容哈希，可跨会话共用）。
    */
   async readUserImage(sessionKey: string, ref: string): Promise<NekImageContent> {
-    const key = `${this.requireRecord(sessionKey).sessionId}\0${ref}`;
+    const record = this.requireRecord(sessionKey);
+    if (ref.startsWith("nek-image:queued:")) {
+      if (!record.process || !record.projector) throw new Error("排队图片所属任务已关闭");
+      return record.projector.queueImages.read(ref);
+    }
+    const key = `${record.sessionId}\0${ref}`;
     const cached = this.userImageCache.get(key);
     if (cached) {
       this.userImageCache.delete(key);

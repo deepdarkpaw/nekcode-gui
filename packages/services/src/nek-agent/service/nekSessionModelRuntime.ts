@@ -47,6 +47,7 @@ export async function applyNekInputSelection(
 
 /** Retire the model admission lease before releasing event subscriptions/process identity. */
 export function detachNekSessionProcess(record: NekSessionRecord): void {
+  record.projector?.queueImages.clear();
   record.historyStream?.dispose();
   record.historyStream = undefined;
   record.modelRuntime?.dispose();
