@@ -1,3 +1,4 @@
+import { createStore, useStore, type StoreApi } from "zustand";
 import { modelSelectionSchema, type ModelSelection } from "@zcode/shared/model-selection";
 import { submissionModeSchema, type SubmissionMode } from "@zcode/shared/zcode-protocol-v4";
 import type { ModelSelectionView } from "@zcode/services";
@@ -14,10 +15,39 @@ interface StorageLike {
 interface ComposerRecent {
   readonly modelSelection?: ModelSelection;
   readonly mode?: SubmissionMode;
+  /** 使用发送时刻而非 ACK 到达或助手最后输出的时间。 */
+  readonly submittedAt?: number;
+}
+
+interface AcceptedSubmission {
+  workspaceKey: string;
+  sequence: number;
+}
+
+interface AcceptedSubmissions {
+  latest?: AcceptedSubmission;
+  byWorkspace: ReadonlyMap<string, number>;
 }
 
 let submissionSequence = 0;
-const acceptedSequences = new WeakMap<StorageLike, Map<string, number>>();
+const MAX_RECENT_SUBMISSIONS = 256;
+const noStorage = {};
+const acceptedByStorage = new WeakMap<object, StoreApi<AcceptedSubmissions>>();
+
+/** 复用防止迟到 ACK 的提交记录。只有用户发送成功才通知侧栏，不订阅流式输出。 */
+function acceptedSubmissions(storage: StorageLike | null) {
+  const key = storage ?? noStorage;
+  let store = acceptedByStorage.get(key);
+  if (!store) {
+    store = createStore<AcceptedSubmissions>(() => ({ byWorkspace: new Map() }));
+    acceptedByStorage.set(key, store);
+  }
+  return store;
+}
+
+export function useAcceptedComposerSubmissions() {
+  return useStore(acceptedSubmissions(browserStorage()));
+}
 
 function resolveComposerRecentKey(workspacePath: string, workspaceIdentity?: string): string {
   const workspaceKey = workspaceIdentity?.trim() || workspacePath;
@@ -44,6 +74,12 @@ export function readComposerRecent(
     return {
       ...(selection.success ? { modelSelection: selection.data } : {}),
       ...(mode.success ? { mode: mode.data } : {}),
+      ...("submittedAt" in record &&
+      typeof record.submittedAt === "number" &&
+      Number.isFinite(record.submittedAt) &&
+      record.submittedAt > 0
+        ? { submittedAt: record.submittedAt }
+        : {}),
     };
   } catch {
     return null;
@@ -57,7 +93,8 @@ export function captureComposerRecentSubmission(
   workspaceIdentity?: string,
   storage: StorageLike | null = browserStorage(),
 ): () => void {
-  if (!storage) return () => {};
+  const submittedAt = Date.now();
+  const workspaceKey = workspaceIdentity?.trim() || workspacePath;
   const key = resolveComposerRecentKey(workspacePath, workspaceIdentity);
   const mode = submissionModeSchema.safeParse(submission.mode);
   const modelSelection = normalizeSparseModelSelection(submission.modelSelection);
@@ -70,23 +107,22 @@ export function captureComposerRecentSubmission(
     return () => {};
   }
   const sequence = ++submissionSequence;
-  const recent = {
-    modelSelection,
-    mode: mode.data,
-  };
-  let accepted = acceptedSequences.get(storage);
-  if (!accepted) {
-    accepted = new Map();
-    acceptedSequences.set(storage, accepted);
-  }
+  const recent = { modelSelection, mode: mode.data, submittedAt };
+  const accepted = acceptedSubmissions(storage);
   return () => {
     // 只保存模型会让首发迁移 Root 后丢失权限；两个字段必须一起保存。
     // 同一 Renderer 内按发起顺序取最近已接纳提交，防止跨 Pane 的迟到 ACK 回写旧偏好。
     // 未接纳候选不推进水位，也不改变草稿或 CLI 的输入队列。
-    if (sequence <= (accepted.get(key) ?? 0)) return;
-    accepted.set(key, sequence);
+    const current = accepted.getState();
+    if (sequence <= (current.byWorkspace.get(workspaceKey) ?? 0)) return;
+    const entry = { workspaceKey, sequence };
+    const byWorkspace = new Map(current.byWorkspace);
+    byWorkspace.delete(workspaceKey);
+    byWorkspace.set(workspaceKey, sequence);
+    if (byWorkspace.size > MAX_RECENT_SUBMISSIONS)
+      byWorkspace.delete(byWorkspace.keys().next().value!);
     try {
-      storage.setItem(key, JSON.stringify(recent));
+      storage?.setItem(key, JSON.stringify(recent));
     } catch (error) {
       // 权威发送已经接纳，本地偏好写入失败不能把它报告成发送失败。
       logger.warn("[ComposerRecent] 保存最近提交配置失败", {
@@ -95,6 +131,10 @@ export function captureComposerRecentSubmission(
         error,
       });
     }
+    accepted.setState({
+      byWorkspace,
+      latest: !current.latest || sequence > current.latest.sequence ? entry : current.latest,
+    });
   };
 }
 

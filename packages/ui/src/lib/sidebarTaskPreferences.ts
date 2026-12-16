@@ -3,10 +3,12 @@ import { getSafeLocalStorage } from "@/lib/browserEnvironment.js";
 
 export type SidebarTaskOrganizeBy = "grouped" | "project" | "chronological";
 export type SidebarTaskSortBy = "created" | "updated";
+export type SidebarProjectSortBy = "recent" | "manual";
 
 interface SidebarTaskPreferences {
   organizeBy: SidebarTaskOrganizeBy;
   sortBy: SidebarTaskSortBy;
+  projectSortBy: SidebarProjectSortBy;
 }
 
 const SIDEBAR_TASK_PREFERENCES_STORAGE_KEY = "zcode-sidebar-task-preferences";
@@ -14,6 +16,7 @@ const SIDEBAR_TASK_PREFERENCES_STORAGE_KEY = "zcode-sidebar-task-preferences";
 const DEFAULT_SIDEBAR_TASK_PREFERENCES: SidebarTaskPreferences = {
   organizeBy: "project",
   sortBy: "updated",
+  projectSortBy: "recent",
 };
 
 function isSidebarTaskOrganizeBy(value: unknown): value is SidebarTaskOrganizeBy {
@@ -40,6 +43,7 @@ export function readSidebarTaskPreferences(
   try {
     const parsed = JSON.parse(rawValue) as Partial<SidebarTaskPreferences>;
     return {
+      projectSortBy: parsed.projectSortBy === "manual" ? "manual" : "recent",
       organizeBy: isSidebarTaskOrganizeBy(parsed.organizeBy)
         ? parsed.organizeBy
         : DEFAULT_SIDEBAR_TASK_PREFERENCES.organizeBy,
@@ -65,6 +69,7 @@ export function persistSidebarTaskPreferences(
       JSON.stringify({
         organizeBy: preferences.organizeBy,
         sortBy: preferences.sortBy,
+        projectSortBy: preferences.projectSortBy,
       }),
     );
   } catch {

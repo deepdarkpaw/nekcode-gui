@@ -23,6 +23,7 @@ export interface WorkspaceTaskListGroup {
   total: number;
   hasMore: boolean;
   hasUnread: boolean;
+  latestTaskActivityAt: number;
 }
 
 export function buildWorkspaceTaskListDisplayGroups(params: {
@@ -89,12 +90,14 @@ export function buildWorkspaceTaskListDisplayGroups(params: {
       items,
       total,
       hasMore: Math.max(total, items.length) > items.length,
+      latestTaskActivityAt: displayResult?.latestTaskActivityAt ?? 0,
       hasUnread,
     };
     if (
       previousGroup &&
       previousGroup.workspacePath === nextGroup.workspacePath &&
       previousGroup.workspaceIdentity === nextGroup.workspaceIdentity &&
+      previousGroup.latestTaskActivityAt === nextGroup.latestTaskActivityAt &&
       previousGroup.total === nextGroup.total &&
       previousGroup.hasMore === nextGroup.hasMore &&
       previousGroup.hasUnread === nextGroup.hasUnread &&

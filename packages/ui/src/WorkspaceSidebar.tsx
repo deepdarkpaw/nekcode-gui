@@ -76,11 +76,13 @@ import { useZCodeStore } from "@/store/StoreProvider.js";
 import { useTabStore } from "@/store/TabStoreProvider.js";
 import { isWorkspaceReadOnly, isWorkspaceTab, type WorkspaceTabState } from "@/store/tabStore.js";
 import { useWorkspaceTaskLists } from "@/hooks/useWorkspaceTaskLists.js";
+import { useSidebarProjectOrder } from "@/hooks/useSidebarProjectOrder.js";
 import {
   persistSidebarTaskPreferences,
   readSidebarTaskPreferences,
   type SidebarTaskOrganizeBy,
   type SidebarTaskSortBy,
+  type SidebarProjectSortBy,
 } from "@/lib/sidebarTaskPreferences.js";
 import {
   persistSidebarPurposeSectionPreferences,
@@ -240,7 +242,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
   isDesktop = false,
   isMacDesktop: _isMacDesktop = false,
   isWindowsDesktop = false,
-  isSidebarVisible: _isSidebarVisible = true,
+  isSidebarVisible = true,
   onToggleSidebar: _onToggleSidebar,
   toggleSidebarShortcutLabel: _toggleSidebarShortcutLabel,
   canGoBack: _canGoBack = false,
@@ -369,11 +371,13 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
   const [isFileTreeOpen, setIsFileTreeOpen] = useState(false);
   const [fileTreeTarget, setFileTreeTarget] = useState<SidebarFileTreeTarget | null>(null);
   const [groupedStickyHeader, setGroupedStickyHeader] = useState<ReactNode | null>(null);
+  const [initialPreferences] = useState(() => readSidebarTaskPreferences());
   const [taskOrganizeBy, setTaskOrganizeBy] = useState<TaskOrganizeBy>(
-    () => readSidebarTaskPreferences().organizeBy,
+    initialPreferences.organizeBy,
   );
-  const [taskSortBy, setTaskSortBy] = useState<TaskSortBy>(
-    () => readSidebarTaskPreferences().sortBy,
+  const [taskSortBy, setTaskSortBy] = useState<TaskSortBy>(initialPreferences.sortBy);
+  const [projectSortBy, setProjectSortBy] = useState<SidebarProjectSortBy>(
+    initialPreferences.projectSortBy,
   );
   const [purposeSectionPreferences, setPurposeSectionPreferences] = useState(
     readSidebarPurposeSectionPreferences,
@@ -381,8 +385,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
   const [workspaceTaskOrganizeBy, setWorkspaceTaskOrganizeBy] = useState<
     Extract<TaskOrganizeBy, "project" | "chronological">
   >(() => {
-    const initialOrganizeBy = readSidebarTaskPreferences().organizeBy;
-    return initialOrganizeBy === "chronological" ? "chronological" : "project";
+    return initialPreferences.organizeBy === "chronological" ? "chronological" : "project";
   });
   const [workspaceTaskVisibleLimitByKey, setWorkspaceTaskVisibleLimitByKey] =
     useState<WorkspaceTaskVisibleLimitByKey>({});
@@ -534,8 +537,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
     persistSidebarTaskPreferences({
       organizeBy: taskOrganizeBy,
       sortBy: taskSortBy,
+      projectSortBy,
     });
-  }, [taskOrganizeBy, taskSortBy]);
+  }, [taskOrganizeBy, taskSortBy, projectSortBy]);
   useEffect(() => {
     if (taskOrganizeBy === "project" || taskOrganizeBy === "chronological") {
       setWorkspaceTaskOrganizeBy(taskOrganizeBy);
@@ -624,6 +628,19 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
       ),
     [workspaceTaskLists.groups],
   );
+  const activeWorkspaceKey = buildTaskWorkspaceKey(workspacePath, workspaceIdentity);
+  const { ordered: sidebarProjects, listRef: projectListRef } = useSidebarProjectOrder({
+    tabs: projectWorkspaceTabs,
+    groups: workspaceTaskGroupByKey,
+    recent: projectSortBy === "recent",
+    visible:
+      isSidebarVisible &&
+      taskViewMode === "workspace" &&
+      purposeSectionPreferences.projectsExpanded &&
+      !isFileTreeOpen,
+    activeKey: activeWorkspaceKey,
+    scrollRef: workspaceScrollRef,
+  });
   const handleShowMoreWorkspaceTasks = useCallback((workspaceKey: string) => {
     setWorkspaceTaskVisibleLimitByKey((current) =>
       increaseWorkspaceTaskVisibleLimit(current, workspaceKey),
@@ -1127,6 +1144,27 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
                       </DropdownMenuRadioGroup>
                     </>
                   ) : null}
+                  {taskViewMode === "workspace" ? (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuLabel>
+                        {intl.formatMessage({ id: "workspaceSidebar.projectSort" })}
+                      </DropdownMenuLabel>
+                      <DropdownMenuRadioGroup
+                        value={projectSortBy}
+                        onValueChange={(value) => {
+                          if (value === "manual" || value === "recent") setProjectSortBy(value);
+                        }}
+                      >
+                        <DropdownMenuRadioItem value="recent">
+                          {intl.formatMessage({ id: "workspaceSidebar.projectSortRecent" })}
+                        </DropdownMenuRadioItem>
+                        <DropdownMenuRadioItem value="manual">
+                          {intl.formatMessage({ id: "workspaceSidebar.projectSortManual" })}
+                        </DropdownMenuRadioItem>
+                      </DropdownMenuRadioGroup>
+                    </>
+                  ) : null}
                   {showWorkspaceViewOptions && showTaskSortOptions ? (
                     <DropdownMenuSeparator />
                   ) : null}
@@ -1202,6 +1240,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
       showTaskSortOptions,
       showTaskViewFilter,
       showWorkspaceViewOptions,
+      projectSortBy,
       taskSortBy,
       taskViewMode,
       toggleAllTaskGroupsPresentation,
@@ -1433,11 +1472,16 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
                                   onDragCancel={handleWorkspaceDragCancel}
                                 >
                                   <SortableContext
-                                    items={projectWorkspaceTabs.map((tab) => tab.id)}
+                                    items={sidebarProjects.map((tab) => tab.id)}
                                     strategy={workspaceVerticalListSortingStrategy}
+                                    disabled={projectSortBy !== "manual"}
                                   >
-                                    <ul data-testid={TID_WORKSPACE_LIST} className="space-y-2 pb-4">
-                                      {projectWorkspaceTabs.map((tab) => {
+                                    <ul
+                                      ref={projectListRef}
+                                      data-testid={TID_WORKSPACE_LIST}
+                                      className="space-y-2 pb-4"
+                                    >
+                                      {sidebarProjects.map((tab) => {
                                         const workspaceKey = buildTaskWorkspaceKey(
                                           tab.workspacePath,
                                           tab.workspaceIdentity,
@@ -1451,7 +1495,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
                                           <SortableWorkspaceSidebarItem
                                             key={tab.id}
                                             tab={tab}
-                                            isActiveWorkspace={tab.workspacePath === workspacePath}
+                                            isActiveWorkspace={workspaceKey === activeWorkspaceKey}
                                             isExpanded={resolveWorkspaceDragExpanded({
                                               activeDragId: activeWorkspaceDragId,
                                               expanded: expandedWorkspacePaths.has(

@@ -46,6 +46,7 @@ interface TaskQueryCacheState {
       total: number;
       hasMore: boolean;
       unreadTaskKeys?: TaskEntityKey[];
+      latestTaskActivityAt?: number;
       partial?: boolean;
       loadingShardKeys?: string[];
       failedShardKeys?: string[];
@@ -87,6 +88,7 @@ function buildCachedTaskListResult(params: {
   descriptor: TaskListCacheDescriptor;
   taskKeys: TaskEntityKey[];
   unreadTaskKeys?: TaskEntityKey[];
+  latestTaskActivityAt?: number;
   searchSnippetsByTaskKey?: Record<TaskEntityKey, string>;
   searchSnippetListsByTaskKey?: Record<TaskEntityKey, string[]>;
   total: number;
@@ -99,6 +101,7 @@ function buildCachedTaskListResult(params: {
   return {
     taskKeys: params.taskKeys,
     unreadTaskKeys: params.unreadTaskKeys,
+    latestTaskActivityAt: params.latestTaskActivityAt,
     searchSnippetsByTaskKey: params.searchSnippetsByTaskKey,
     searchSnippetListsByTaskKey: params.searchSnippetListsByTaskKey,
     total: params.total,
@@ -264,6 +267,7 @@ function isQueryResultEquivalent(params: {
   previousResult: CachedTaskListResult | undefined;
   taskKeys: TaskEntityKey[];
   unreadTaskKeys?: TaskEntityKey[];
+  latestTaskActivityAt?: number;
   searchSnippetsByTaskKey?: Record<TaskEntityKey, string>;
   searchSnippetListsByTaskKey?: Record<TaskEntityKey, string[]>;
   total: number;
@@ -279,6 +283,7 @@ function isQueryResultEquivalent(params: {
   if (
     previous.total !== params.total ||
     previous.hasMore !== params.hasMore ||
+    previous.latestTaskActivityAt !== params.latestTaskActivityAt ||
     previous.partial !== params.partial
   ) {
     return false;
@@ -546,6 +551,7 @@ export const useTaskQueryCacheStore = create<TaskQueryCacheState>()((set) => ({
           descriptor: entry.descriptor,
           taskKeys,
           unreadTaskKeys: entry.unreadTaskKeys,
+          latestTaskActivityAt: entry.latestTaskActivityAt,
           searchSnippetsByTaskKey:
             Object.keys(searchSnippetsByTaskKey).length > 0 ? searchSnippetsByTaskKey : undefined,
           searchSnippetListsByTaskKey:
@@ -571,6 +577,7 @@ export const useTaskQueryCacheStore = create<TaskQueryCacheState>()((set) => ({
             previousResult,
             taskKeys,
             unreadTaskKeys: resultParams.unreadTaskKeys,
+            latestTaskActivityAt: resultParams.latestTaskActivityAt,
             searchSnippetsByTaskKey: resultParams.searchSnippetsByTaskKey,
             searchSnippetListsByTaskKey: resultParams.searchSnippetListsByTaskKey,
             total: resultParams.total,

@@ -73,6 +73,7 @@ interface WorkspaceTaskListGroupResult {
   total: number;
   hasMore: boolean;
   unreadTaskKeys: string[];
+  latestTaskActivityAt: number;
 }
 
 interface WorkspaceTaskListRefreshFlight {
@@ -129,11 +130,11 @@ async function buildWorkspaceGroupsFromSessions(params: {
     const scopeTaskIndexItems = taskIndexItems.filter(
       (task) => buildTaskWorkspaceKey(task.workspacePath, task.workspaceIdentity) === scopeKey,
     );
-    // "workspace" 视图规则 = !pinned && !archived，与 "timeline" 同（matchesTaskMembership）。
+    // 先取未归档任务的活动时间：不能让置顶、分页或组内按创建时间排序改变项目顺序。
     const result = buildTaskListResult({
       taskIndexItems: scopeTaskIndexItems,
       sessions: scopeSessions,
-      kind: "timeline",
+      kind: "active",
       pinnedIds,
       archivedIds,
       deletedIds,
@@ -143,15 +144,21 @@ async function buildWorkspaceGroupsFromSessions(params: {
       cronAutomationIdByTaskId,
       sortBy: params.sortBy,
     });
+    // 置顶任务仍只在全局置顶区显示。
+    const items = result.items.filter((task) => !pinnedIds.has(task.taskId));
     map.set(scopeKey, {
       workspacePath: scope.workspacePath,
       ...(scope.workspaceIdentity ? { workspaceIdentity: scope.workspaceIdentity } : {}),
-      items: result.items,
-      total: result.total,
+      latestTaskActivityAt: result.items.reduce(
+        (latest, task) => Math.max(latest, task.updatedAt || task.createdAt || 0),
+        0,
+      ),
+      items,
+      total: items.length,
       hasMore: false,
       // workspace task 会先分页再进入 query cache；若只检查可见 items，
       // 收起行会漏掉分页窗口之外的未读。这里在完整 regular-task 结果上先固化成员 key。
-      unreadTaskKeys: result.items
+      unreadTaskKeys: items
         .filter((task) => typeof task.unreadAt === "number")
         .map((task) => buildTaskEntityKey(task)),
     });
@@ -558,6 +565,7 @@ export function useWorkspaceTaskLists(params: {
                 total: 0,
                 hasMore: false,
                 unreadTaskKeys: [],
+                latestTaskActivityAt: 0,
               };
               const visibleItems = group.items.slice(0, config.visibleLimit);
               return {
@@ -567,6 +575,7 @@ export function useWorkspaceTaskLists(params: {
                 total: group.total,
                 hasMore: group.total > visibleItems.length,
                 unreadTaskKeys: group.unreadTaskKeys,
+                latestTaskActivityAt: group.latestTaskActivityAt,
                 expectedInvalidationVersion: expectedInvalidationVersionByQueryKey.get(
                   config.queryKey,
                 ),

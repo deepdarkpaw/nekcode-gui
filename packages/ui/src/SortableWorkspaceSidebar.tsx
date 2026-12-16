@@ -124,7 +124,7 @@ export const SortableWorkspaceSidebarItem = memo(function SortableWorkspaceSideb
       onOpenFileTree={onOpenFileTree}
       itemRef={setNodeRef}
       itemStyle={style}
-      sortableBindings={sortableBindings}
+      sortableBindings={listeners ? sortableBindings : undefined}
       isDragging={isDragging}
     />
   );

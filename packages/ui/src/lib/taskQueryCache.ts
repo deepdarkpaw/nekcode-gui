@@ -21,6 +21,8 @@ export interface TaskListCacheDescriptor {
 
 export interface CachedTaskListResult {
   taskKeys: TaskEntityKey[];
+  /** 整个项目在分页前的最后活动；旧版项目没有最近发送时间时用于排序。 */
+  latestTaskActivityAt?: number;
   /** workspace 分页前的完整未读成员；其它列表查询可省略。 */
   unreadTaskKeys?: TaskEntityKey[];
   searchSnippetsByTaskKey?: Record<TaskEntityKey, string>;

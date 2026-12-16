@@ -2199,6 +2199,7 @@ export const diagnosticModules: readonly string[] = [
   "packages/ui/src/hooks/useServices.tsx",
   "packages/ui/src/hooks/useSessionDebug.ts",
   "packages/ui/src/hooks/useSettingService.ts",
+  "packages/ui/src/hooks/useSidebarProjectOrder.ts",
   "packages/ui/src/hooks/useSlashCommands.ts",
   "packages/ui/src/hooks/useSshConfigAliases.ts",
   "packages/ui/src/hooks/useSubagentModelProviderName.ts",
