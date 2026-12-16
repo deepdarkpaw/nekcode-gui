@@ -7,6 +7,7 @@ import {
   buildModelConfigUnreadableUiError,
 } from "@/lib/chatPrepareError.js";
 import {
+  readModelView,
   useModelSelectionServiceView,
   type ModelSelectionState,
 } from "@/hooks/useModelSelectionView.js";
@@ -101,7 +102,11 @@ export function useDraftModelReadinessGate(params: {
       active.current.observation === observation &&
       request === sendEpoch.current;
     try {
-      const view = await modelSelectionService.getView({ selection: null, workspacePath });
+      const view = await readModelView(
+        modelSelectionService,
+        { selection: null, workspacePath },
+        isCurrent,
+      );
       if (!isCurrent()) return false;
       if (readinessOf(view) === "ready") {
         setState({ owner, observation, ...INITIAL_GATE_STATE });

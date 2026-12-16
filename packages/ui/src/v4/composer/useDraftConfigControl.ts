@@ -144,6 +144,7 @@ export function useDraftConfigControl(params: {
       selection: draft.modelSelection ?? null,
       workspacePath,
     },
+    true,
   );
   const modelSelectionView =
     modelSelectionRead.state.status === "ready" ? modelSelectionRead.state.view : null;

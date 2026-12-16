@@ -422,7 +422,6 @@ export const diagnosticMessages: readonly string[] = [
   "[model-selection] read timing",
   "[model-selection] view timing",
   "[model-selection] 目标 Host View 读取失败",
-  "[model-selection] 目标 Host watch 订阅失败",
   "[nek-status] failed to dispatch subagent notification",
   "[nekAgentFeed] dropping the oldest tracked session key",
   "[occupation-onboarding] 保存偏好",

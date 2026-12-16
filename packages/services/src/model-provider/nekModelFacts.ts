@@ -299,7 +299,10 @@ export function createNekModelFactsSource(
           stop = api.watch(
             target,
             (change) => {
-              if (disposed || scopes.get(cwd) !== owned) return;
+              // getView 在读目录前已等待初始扫描。建好监听不代表配置变化，否则每个目录
+              // 都会引发额外的 reload 和带着剩余时间预算的二次读取。
+              if (disposed || scopes.get(cwd) !== owned || change.revision === "watch-ready")
+                return;
               const name = change.file.replaceAll("\\", "/").split("/").at(-1);
               const observation = change.revision.startsWith("watch-");
               if (

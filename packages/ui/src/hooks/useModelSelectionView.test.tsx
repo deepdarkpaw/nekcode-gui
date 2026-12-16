@@ -85,11 +85,62 @@ describe("model selection read ownership", () => {
     }
   });
 
-  it("ML4/ML5: deadline error withdraws stale ready and requires explicit retry", async () => {
+  it("shares a watched catalog across panes, selection changes and window switches until invalidated", async () => {
+    const fake = host();
+    const mount = () =>
+      renderHook(
+        ({ path, model }) =>
+          useModelSelectionServiceView(
+            fake.service,
+            true,
+            "remote-waiting",
+            {
+              workspacePath: path,
+              selection: { providerId: "p", modelId: model },
+            },
+            true,
+          ),
+        { initialProps: { path: "/a", model: "m" } },
+      );
+    const first = mount();
+    const second = mount();
+    await waitFor(() => expect(first.result.current.state.status).toBe("ready"));
+    first.rerender({ path: "/a", model: "new" });
+    expect(fake.getView).toHaveBeenCalledTimes(1);
+    expect(fake.listeners.size).toBe(1);
+    first.unmount();
+    second.rerender({ path: "/b", model: "other" });
+    await waitFor(() => expect(second.result.current.state.status).toBe("ready"));
+    second.rerender({ path: "/a", model: "new" });
+    expect(second.result.current.state.status).toBe("ready");
+    expect(fake.getView).toHaveBeenCalledTimes(2);
+    second.unmount();
+    fake.invalidate();
+    expect(fake.listeners.size).toBe(0);
+    const next = mount();
+    await waitFor(() => expect(next.result.current.state.status).toBe("ready"));
+    expect(fake.getView).toHaveBeenCalledTimes(3);
+    next.unmount();
+    fake.invalidate();
+  });
+
+  it("retries admission timeout silently with a fresh budget", async () => {
+    const fake = host();
+    fake.getView.mockRejectedValueOnce(
+      new Error("nek model read deadline exceeded at admission; retry the read"),
+    );
+    const { result } = renderHook(() => useModelSelectionServiceView(fake.service));
+    await waitFor(() => expect(result.current.state.status).toBe("ready"));
+    expect(fake.getView).toHaveBeenCalledTimes(2);
+    expect(fake.getView.mock.calls.at(-1)).toEqual([undefined, { elapsedMs: 0 }]);
+  });
+
+  it("ML4/ML5: two successive deadline errors withdraw stale ready and require explicit retry", async () => {
     const fake = host();
     const { result } = renderHook(() => useModelSelectionServiceView(fake.service));
     await waitFor(() => expect(result.current.state.status).toBe("ready"));
-    fake.getView.mockRejectedValueOnce(new Error("nek model read deadline exceeded at queue"));
+    const timeout = new Error("nek model read deadline exceeded at queue");
+    fake.getView.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout);
     act(() => fake.invalidate());
     expect(result.current.state.status).toBe("loading");
     await waitFor(() => expect(result.current.state.status).toBe("error"));
