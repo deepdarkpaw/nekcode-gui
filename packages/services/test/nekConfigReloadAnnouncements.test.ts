@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -15,6 +15,7 @@ import {
   type NekConfigSessionHandle,
 } from "../src/nek-config-api/index.js";
 import { NekConfigRuntime } from "../src/nek-config-api/runtime.js";
+import { readTextDocument } from "../src/nek-config-api/documents.js";
 import {
   announcementPath,
   writeReloadAnnouncement,
@@ -228,6 +229,111 @@ void test("a write during a reload is not lost; retired sessions are skipped and
   assert.equal(results[1]?.reloaded, 1);
   assert.equal(cCalls, 1);
   assert.equal(callCount, 2);
+});
+
+void test("retiring a writer during models.json watch and queued reload does not fail the machine save", async (t) => {
+  const { executor } = await fixture(t);
+  const owner = runtime(t, executor);
+  const reports = capture(owner);
+  const entered = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<NekReloadResult>();
+  const port = owner.modelRuntime(LOCAL);
+  const handle = {
+    sessionKey: "same-task",
+    cwd: "/task",
+    isWritable: () => true,
+    call: async () => assert.fail("unexpected RPC"),
+    rebindModel: async () => undefined,
+    reload: async () => {
+      entered.resolve();
+      return pending.promise;
+    },
+  };
+  const path = join(executor.agentDir(), "models.json");
+  await mkdir(executor.agentDir(), { recursive: true });
+  await writeFile(path, '{"providers":{}}');
+  const { revision } = await readTextDocument(executor, path);
+  const old = port.register(handle);
+  const peer = port.register({ ...handle, sessionKey: "peer", reload: async () => OK });
+  await owner.publishWrite(LOCAL, [{ path, revision }]);
+  await entered.promise;
+  old.dispose();
+  let replacementCalls = 0;
+  port.register({
+    ...handle,
+    reload: async () => {
+      replacementCalls++;
+      return OK;
+    },
+  });
+  pending.resolve({ deferred: true, diagnostics: [] });
+  await until(() => reports.some(({ trigger }) => trigger === "write"));
+  assert.deepEqual(
+    reports.flatMap(({ failures }) => failures),
+    [],
+  );
+  assert.equal(
+    reports.reduce((count, item) => count + item.reloaded, 0),
+    1,
+  );
+  assert.equal(
+    reports.reduce((count, item) => count + item.deferred, 0),
+    0,
+  );
+  assert.equal(replacementCalls, 0);
+  peer.dispose();
+  assert.equal((await owner.reloadRunningSessions(LOCAL)).reloaded, 1);
+  assert.equal(replacementCalls, 1);
+});
+
+void test("late reload results do not count a retired task and live errors are not filtered by text", async (t) => {
+  const { executor } = await fixture(t);
+  let live = true;
+  const message = "nek model runtime process changed or disposed; retry";
+  const owner = runtime(t, executor, [
+    task(
+      "/closing",
+      async () => {
+        live = false;
+        return {
+          deferred: true,
+          diagnostics: [{ file: "models.json", severity: "error", message: "stale" }],
+        };
+      },
+      () => live,
+    ),
+    task(
+      "/live",
+      async () => {
+        throw new Error(message);
+      },
+      () => true,
+    ),
+  ]);
+  const result = await owner.reloadRunningSessions(LOCAL);
+  assert.equal(result.deferred, 0);
+  assert.deepEqual(result.diagnostics, []);
+  assert.deepEqual(result.failures, [{ sessionKey: "/live", message }]);
+});
+
+void test("closing the control during reload does not report its cancelled lease as a task failure", async (t) => {
+  const { executor } = await fixture(t);
+  const control = new FakeControlClient();
+  const entered = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<NekReloadResult>();
+  control.call = (async () => {
+    entered.resolve();
+    return pending.promise;
+  }) as FakeControlClient["call"];
+  const owner = runtime(t, executor, [], control);
+  await owner.control(LOCAL);
+  const reload = owner.reloadRunningSessions(LOCAL);
+  await entered.promise;
+  await owner.abortControl(LOCAL);
+  pending.resolve(OK);
+  const result = await reload;
+  assert.deepEqual(result.failures, []);
+  assert.equal(result.reloaded, 0);
 });
 
 void test("journal starts at a cursor, expires bounded history explicitly, and does not replay on repeat scans", async (t) => {

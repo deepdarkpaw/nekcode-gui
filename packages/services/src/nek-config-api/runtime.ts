@@ -398,11 +398,7 @@ export class NekConfigRuntime {
       current: () => !this.disposed && this.options.hosts.executor(target) === executor,
       sessions: () => this.sessionsOf(target),
       control: includeControl
-        ? async (modelsOnly) => {
-            if (!this.modelControls.has(target)) return;
-            if (modelsOnly) return await this.modelControls.refreshContent(target, {});
-            return await (await this.control(target)).call({ type: "reload" }, {});
-          }
+        ? (modelsOnly) => this.modelControls.reloadIfOpen(target, modelsOnly)
         : undefined,
     });
   }

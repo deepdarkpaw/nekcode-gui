@@ -74,8 +74,21 @@ export class NekModelControls {
     return client;
   }
 
-  has(target: NekConfigTarget): boolean {
-    return this.controls.has(targetKeyOf(target));
+  /** Reload notifications never start a control or follow a cancelled login to its replacement. */
+  async reloadIfOpen(target: NekConfigTarget, modelsOnly: boolean) {
+    const control = this.controls.get(targetKeyOf(target));
+    if (!control || control.executor !== this.options.config.hosts.executor(target)) return;
+    const client = await waitForModelRead(control.promise, control.startup?.context);
+    const lease = control.lease;
+    if (!lease?.isLive()) return;
+    try {
+      const result = modelsOnly
+        ? await lease.refresh({})
+        : await client.call({ type: "reload" }, {});
+      return lease.isLive() ? result : undefined;
+    } catch (error) {
+      if (lease.isLive()) throw error;
+    }
   }
 
   async refreshContent(target: NekConfigTarget, context?: NekModelReadContext) {

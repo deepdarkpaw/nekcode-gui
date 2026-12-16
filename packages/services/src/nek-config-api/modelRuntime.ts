@@ -28,6 +28,7 @@ type ModelRefreshResult = NekReloadResult & { changed: boolean };
 
 export interface NekLiveModelRuntime extends NekModelRuntimeLease {
   readonly handle: NekModelRuntimeHandle;
+  isLive(): boolean;
   refresh(context?: NekModelReadContext): Promise<ModelRefreshResult>;
   invalidate(): void;
 }
@@ -66,8 +67,9 @@ export class NekModelRuntimeOwner {
     });
     let refreshing: Promise<ModelRefreshResult> | undefined;
     let reloading: Promise<NekReloadResult> | undefined;
+    const isLive = () => active && !this.disposed && handle.isWritable();
     const assertLive = () => {
-      if (!active || this.disposed || !handle.isWritable())
+      if (!isLive())
         throw new Error("nek model runtime process changed or closed; retry the operation");
     };
     const serialize = async <T>(
@@ -113,6 +115,7 @@ export class NekModelRuntimeOwner {
     };
     const lease: NekLiveModelRuntime = {
       handle,
+      isLive,
       invalidate: () => {
         if (!dirty) invalidation += 1;
         dirty = true;

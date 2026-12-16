@@ -38,10 +38,11 @@ export class NekLiveModelRuntimes {
               }
               if (basename(change.file) !== "models.json") return;
               for (const writer of owned.writers) {
+                if (!writer.isLive()) continue;
                 void writer
                   .refresh()
                   .then((result) => {
-                    if (result.changed)
+                    if (writer.isLive() && result.changed)
                       this.options.report(context.target, {
                         reloaded: result.deferred ? 0 : 1,
                         deferred: result.deferred ? 1 : 0,
@@ -50,6 +51,8 @@ export class NekLiveModelRuntimes {
                       });
                   })
                   .catch((error: unknown) => {
+                    // A closing/replaced writer cancels its own pending refresh, not the machine's save.
+                    if (!writer.isLive()) return;
                     this.options.warn("model runtime refresh failed", error);
                     this.reportFailure(
                       context.target,
@@ -101,12 +104,11 @@ export class NekLiveModelRuntimes {
 
   sessions(key: string): NekConfigSessionHandle[] {
     return [...(this.targets.get(key)?.writers ?? [])]
-      .filter((writer) => writer.handle.isWritable())
+      .filter((writer) => writer.isLive())
       .map((writer) => ({
         sessionKey: writer.handle.sessionKey,
         cwd: writer.handle.cwd,
-        isLive: () =>
-          this.targets.get(key)?.writers.has(writer) === true && writer.handle.isWritable(),
+        isLive: writer.isLive,
         busy: false,
         refreshModels: () => writer.refresh({}),
         call: ((command) =>

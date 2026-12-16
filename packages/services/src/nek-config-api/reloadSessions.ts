@@ -53,8 +53,9 @@ export async function reloadLiveSessions(options: {
           request.modelsOnly && session.refreshModels
             ? session.refreshModels()
             : session.call({ type: "reload" }),
-        { busy: session.busy },
+        session,
       );
+      assertCurrent();
     }
     const control = direct?.trigger === "manual" ? { modelsOnly: false } : scopes.get(undefined);
     if (options.control && control) {
@@ -63,6 +64,7 @@ export async function reloadLiveSessions(options: {
       await reloadOne(outcomeFor(direct?.trigger ?? "write"), "control", () =>
         call(control.modelsOnly),
       );
+      assertCurrent();
     }
   } catch (error) {
     const trigger = changes[0]?.trigger;
@@ -75,11 +77,13 @@ async function reloadOne(
   outcome: NekReloadOutcome,
   label: string,
   call: () => Promise<(NekReloadResult & { changed?: boolean }) | undefined>,
-  task?: { busy: boolean },
+  task?: NekConfigSessionHandle,
 ): Promise<void> {
   try {
     const result = await call();
-    if (!result) return;
+    // A task can retire while queued or awaiting the RPC. Neither a late ACK nor
+    // a cancellation belongs to a replacement task, even with the same key.
+    if (!result || task?.isLive?.() === false) return;
     outcome.diagnostics.push(...result.diagnostics);
     const errors = result.diagnostics.filter(({ severity }) => severity === "error");
     if (errors.length) throw new Error(errors.map(({ message }) => message).join("; "));
@@ -90,6 +94,7 @@ async function reloadOne(
     if (result.deferred || task.busy) outcome.deferred += 1;
     else if (result.changed !== false) outcome.reloaded += 1;
   } catch (error) {
+    if (task?.isLive?.() === false) return;
     pushFailure(outcome, label, error);
   }
 }
