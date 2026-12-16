@@ -2,11 +2,13 @@
  * 模型相关控件：模型下拉（按服务商分组）、思考等级下拉与徽标。
  */
 import { useId } from "react";
+import { nekModelFastSupport, nekSupportsFastMode } from "@zcode/shared/nek-protocol";
 import { TriangleAlertIcon } from "lucide-react";
 import type { NekCatalogModel, NekThinkingLevel } from "@zcode/shared/nek-protocol";
 import type { AnthropicThinkingMode } from "../lib/thinkingLevels.js";
 import { Field } from "./Field.js";
 import { Segmented } from "./inputs.js";
+import { Switch } from "@/components/ui/switch.js";
 import {
   Select,
   SelectContent,
@@ -22,6 +24,28 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { formatModelRef, groupModelsByProvider } from "../lib/modelRef.js";
 
 export const UNSET_VALUE = "__nek_unset__";
+
+export function ModelSwitchRow({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string;
+  hint?: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <label className="flex items-center justify-between gap-4">
+      <span className="flex flex-col">
+        <span className="text-ui-sm font-medium">{label}</span>
+        {hint ? <span className="text-ui-sm text-foreground-subtle">{hint}</span> : null}
+      </span>
+      <Switch checked={checked} onCheckedChange={onChange} />
+    </label>
+  );
+}
 
 /** 模型下拉；`unsetLabel` 提供"跟随主模型 / 继承"之类的空选项。值不在列表中时仍显示原值（标注缺失）。 */
 export function ModelSelect({
@@ -211,6 +235,80 @@ export function AnthropicThinkingField({
         </p>
       ) : null}
     </Field>
+  );
+}
+
+/** 网关可以声明 Fast 能力。实际付费选择是单独的全局模型偏好。 */
+export function FastModeField({
+  api,
+  modelId,
+  version,
+  providerCompat,
+  override,
+  enabled,
+  onChange,
+}: {
+  api: string;
+  modelId: string;
+  version?: string;
+  providerCompat?: Record<string, unknown>;
+  override: "auto" | "yes" | "no";
+  enabled: boolean;
+  onChange: (patch: { fastSupport?: "auto" | "yes" | "no"; fastMode?: boolean }) => void;
+}) {
+  const { intl } = useZCodeIntl();
+  const t = (id: string) => intl.formatMessage({ id });
+  const id = useId();
+  const detected = nekModelFastSupport(api, modelId, providerCompat);
+  if (detected === undefined) return null;
+  if (!nekSupportsFastMode(version))
+    return <p className="text-ui-sm text-foreground-subtle">{t("settings.nek.fast.upgrade")}</p>;
+  const support = override === "auto" ? detected : override === "yes";
+  return (
+    <div className="flex flex-col gap-2">
+      <Field
+        label={t("settings.nek.fast.support")}
+        htmlFor={id}
+        hint={support ? undefined : t("settings.nek.fast.gateway")}
+      >
+        <Segmented<"auto" | "yes" | "no">
+          id={id}
+          ariaLabel={t("settings.nek.fast.support")}
+          value={override}
+          options={[
+            { value: "auto", label: t("settings.nek.fast.auto") },
+            { value: "yes", label: t("settings.nek.fast.yes") },
+            { value: "no", label: t("settings.nek.fast.no") },
+          ]}
+          onChange={(fastSupport) =>
+            onChange({
+              fastSupport,
+              ...(fastSupport === "no" || (fastSupport === "auto" && !detected)
+                ? { fastMode: false }
+                : {}),
+            })
+          }
+        />
+      </Field>
+      {support ? (
+        <Field
+          label={t("chat.toolbar.speed.label")}
+          htmlFor={`${id}-speed`}
+          hint={t("chat.toolbar.speed.cost")}
+        >
+          <Segmented
+            id={`${id}-speed`}
+            ariaLabel={t("chat.toolbar.speed.label")}
+            value={enabled ? "fast" : "standard"}
+            options={[
+              { value: "standard", label: t("chat.toolbar.speed.standard") },
+              { value: "fast", label: "Fast" },
+            ]}
+            onChange={(value) => onChange({ fastMode: value === "fast" })}
+          />
+        </Field>
+      ) : null}
+    </div>
   );
 }
 

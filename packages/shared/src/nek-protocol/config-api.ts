@@ -106,6 +106,7 @@ export interface INekConfigApi extends INekResourceConfigApi {
       previousId?: string;
       cwd?: string;
       defaultThinkingLevel?: NekThinkingLevel | null;
+      fastMode?: boolean;
     },
   ): Promise<NekConfigRevision>;
   addModels(

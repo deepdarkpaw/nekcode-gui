@@ -21,7 +21,11 @@ import type {
   NekTestProviderResult,
   NekTestWebSearchResult,
 } from "@zcode/shared/nek-protocol";
-import { nekThinkingLevelsFromMap } from "@zcode/shared/nek-protocol";
+import {
+  nekThinkingLevelsFromMap,
+  nekModelFastSupport,
+  nekSupportsFastMode,
+} from "@zcode/shared/nek-protocol";
 import type { NekModel } from "@zcode/shared/nek-protocol";
 import { readNekProjectTrust } from "../nek-agent/projectTrust.js";
 import type { NekConfigRuntime } from "./runtime.js";
@@ -175,7 +179,13 @@ export function createControlGroup(runtime: NekConfigRuntime): NekControlGroup {
     listAvailableModels: async (target, context) => {
       const control = await runtime.control(target, context);
       const data = await control.call({ type: "get_available_models" }, context);
-      return (data.models ?? []).map(toCatalogModel);
+      const fast = nekSupportsFastMode(control.nekVersion);
+      return (data.models ?? []).map((model) => ({
+        ...toCatalogModel(model),
+        ...(fast && nekModelFastSupport(model.api, model.id, model.compat)
+          ? { supportsFastMode: true }
+          : {}),
+      }));
     },
 
     getModelScope: (target, cwd, context) => readModelScope(runtime, target, cwd, context),

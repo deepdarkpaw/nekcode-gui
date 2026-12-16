@@ -262,15 +262,18 @@ export class NekConfigRuntime {
   async publishWrite(
     target: NekConfigTarget,
     files: ReadonlyArray<{ path: string; revision: string }>,
-    scope?: { cwd?: string },
+    scope?: { cwd?: string; waitForLocalReload?: boolean },
   ): Promise<void> {
     if (!files.length) return;
     this.watchHub.publish(
       targetKeyOf(target),
       files.map((file) => ({ file: file.path, revision: file.revision })),
     );
-    await this.publishAutomatic(target, "write", ({ layout }) =>
-      reloadChangesForWrite(layout.agentDir, files, scope),
+    await this.publishAutomatic(
+      target,
+      "write",
+      ({ layout }) => reloadChangesForWrite(layout.agentDir, files, scope),
+      scope?.waitForLocalReload,
     );
   }
 
@@ -285,6 +288,7 @@ export class NekConfigRuntime {
     target: NekConfigTarget,
     trigger: ReloadTrigger,
     prepare: (context: NekTargetContext) => ReloadChange[],
+    waitForLocalReload = false,
   ): Promise<void> {
     if (!this.autoReload || this.disposed) return;
     try {
@@ -293,9 +297,11 @@ export class NekConfigRuntime {
       const outcome = await this.announce(context, changes, trigger);
       // Config and announcement are already on disk. An RPC result must not turn that write into
       // a failed save/login (or prompt a caller to replay a credential mutation).
-      void this.reload(context, changes, trigger === "write", outcome).then(() =>
+      const applied = this.reload(context, changes, trigger === "write", outcome).then(() =>
         this.emitReloadResult(target, outcome),
       );
+      // The composer barrier must not let an immediate send overtake a Fast preference change.
+      if (waitForLocalReload) await applied;
     } catch (error) {
       const outcome = emptyReloadOutcome(trigger);
       this.reportAnnouncementFailure(outcome, error);

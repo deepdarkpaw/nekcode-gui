@@ -109,6 +109,8 @@ export function planReferenceRewrites(
   }
   const thinkingPatch = rewriteRecordKeys(recordField(settings, "modelThinkingLevels"), from, to);
   if (thinkingPatch) patch.modelThinkingLevels = thinkingPatch;
+  const fastPatch = rewriteRecordKeys(recordField(settings, "modelFastModes"), from, to);
+  if (fastPatch) patch.modelFastModes = fastPatch;
 
   const presetRewrites: ProviderRenamePlan["presetRewrites"] = [];
   for (const entry of presets) {
@@ -142,15 +144,23 @@ export function modelThinkingPatch(
   previousId: string,
   modelId: string,
   level?: NekThinkingLevel | null,
+  fastMode?: boolean,
 ): Record<string, unknown> {
   const previous = `${provider}/${previousId}`;
   const next = `${provider}/${modelId}`;
-  const levels = values.modelThinkingLevels ?? {};
-  const patch: Record<string, NekThinkingLevel | null> = {};
-  if (previous !== next && levels[previous] !== undefined) patch[previous] = null;
-  const desired = level === undefined ? levels[previous] : level;
-  if (desired !== undefined && (desired ?? undefined) !== levels[next]) patch[next] = desired;
-  return Object.keys(patch).length ? { modelThinkingLevels: patch } : {};
+  const changes: Record<string, unknown> = {};
+  for (const [key, value] of [
+    ["modelThinkingLevels", level],
+    ["modelFastModes", fastMode],
+  ] as const) {
+    const current = values[key] ?? {};
+    const patch: Record<string, unknown> = {};
+    if (previous !== next && current[previous] !== undefined) patch[previous] = null;
+    const desired = value === undefined ? current[previous] : value;
+    if (desired !== undefined && (desired ?? undefined) !== current[next]) patch[next] = desired;
+    if (Object.keys(patch).length) changes[key] = patch;
+  }
+  return changes;
 }
 
 /** 键需要改名的对象：新键带上原值，旧键写 `null`（删除）。 */

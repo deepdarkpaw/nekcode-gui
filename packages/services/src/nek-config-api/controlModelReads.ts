@@ -15,6 +15,9 @@ export function withModelReadAdmission(
   reads: NekControlModelReads,
 ): NekControlClient {
   return {
+    get nekVersion() {
+      return client.nekVersion;
+    },
     onAuthEvent: (listener) => client.onAuthEvent(listener),
     respondExtensionUi: (response) => client.respondExtensionUi(response),
     setStructuredHandler: (handler) => client.setStructuredHandler(handler),

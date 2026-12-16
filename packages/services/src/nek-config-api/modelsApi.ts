@@ -292,10 +292,17 @@ export function createModelsGroup(runtime: NekConfigRuntime): NekModelsGroup {
         });
       }
       const globalSettings =
-        rename || level !== undefined
+        rename || level !== undefined || options.fastMode !== undefined
           ? {
               patch: (settings: NekSettingsDocument) =>
-                modelThinkingPatch(settings.values, providerId, key, model.id, level),
+                modelThinkingPatch(
+                  settings.values,
+                  providerId,
+                  key,
+                  model.id,
+                  level,
+                  options.fastMode,
+                ),
             }
           : undefined;
       return await save(target, snapshot, { ...options, rename, globalSettings }, [

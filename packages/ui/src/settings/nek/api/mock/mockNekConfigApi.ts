@@ -99,6 +99,14 @@ export class MockNekConfigApi extends MockNekConfigApiBase implements INekConfig
       );
       const ref = `${providerId}/${model.id}`;
       const previous = `${providerId}/${options.previousId ?? model.id}`;
+      const fast = { ...machine.settings.value.modelFastModes };
+      const nextFast = options.fastMode ?? fast[previous];
+      if (previous !== ref) delete fast[previous];
+      if (nextFast !== undefined) fast[ref] = nextFast;
+      if (JSON.stringify(fast) !== JSON.stringify(machine.settings.value.modelFastModes ?? {})) {
+        machine.settings.value.modelFastModes = fast;
+        touch(machine.settings);
+      }
       const levels = { ...machine.settings.value.modelThinkingLevels };
       const level =
         options.defaultThinkingLevel === undefined

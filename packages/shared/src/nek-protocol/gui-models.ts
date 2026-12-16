@@ -35,6 +35,7 @@ export interface NekCatalogModel {
   contextWindow: number;
   maxTokens: number;
   reasoning: boolean;
+  supportsFastMode?: boolean;
   /** `getSupportedThinkingLevels` 的结果。 */
   thinkingLevels: NekThinkingLevel[];
   thinkingLevelMap?: Partial<Record<NekThinkingLevel, string | null>>;

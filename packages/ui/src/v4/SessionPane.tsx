@@ -1063,6 +1063,20 @@ export function SessionPane({
   const composerBindingRef = useRef({ sessionId, workspaceKey });
   composerBindingRef.current = { sessionId, workspaceKey };
   const configCommandBarrier = useMemo(() => createConfigCommandBarrier(), []);
+  // 草稿模型不一定是当前会话模型。使用所属目标的全局设置，和 nek /fast 共用同一个键。
+  const handleSelectFastMode = useCallback(
+    (providerId: string, modelId: string, enabled: boolean) =>
+      configCommandBarrier.enqueue(async () => {
+        const { revision } = await nekWorkspaceConfigService.callConfig("readSettings", "global");
+        await nekWorkspaceConfigService.callConfig(
+          "patchSettings",
+          "global",
+          { modelFastModes: { [`${providerId}/${modelId}`]: enabled } },
+          { revision },
+        );
+      }),
+    [configCommandBarrier, nekWorkspaceConfigService],
+  );
   // 软审核不是阻塞交互，不能隐藏 Composer 或禁用选区引用。
   const blockingInteractionId =
     snapshot?.pendingInteractions.find(
@@ -3581,6 +3595,7 @@ export function SessionPane({
       onStop={handleStopFromButton}
       onSelectModel={handleSelectModel}
       onSelectThought={handleSelectThought}
+      onSelectFastMode={handleSelectFastMode}
       onSwitchMode={handleSwitchMode}
       onOpenRunningBackgroundWorks={
         sessionId && runningTerminalCount > 0 ? handleOpenRunningBackgroundWorks : undefined

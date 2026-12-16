@@ -11,7 +11,6 @@ import { NEK_ENDPOINT_APIS, NEK_THINKING_LEVELS } from "@zcode/shared/nek-protoc
 import { Checkbox } from "@/components/ui/checkbox.js";
 import { Input } from "@/components/ui/input.js";
 import { SettingAdvancedGroup } from "@/components/ui/setting-fields.js";
-import { Switch } from "@/components/ui/switch.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { TECHNICAL_INPUT_ATTRIBUTES } from "@/lib/technicalInputAttributes.js";
 import {
@@ -26,12 +25,15 @@ import { BaseUrlPreview } from "../../components/BaseUrlPreview.js";
 import { Segmented, TokenCountInput } from "../../components/inputs.js";
 import {
   AnthropicThinkingField,
+  FastModeField,
+  ModelSwitchRow as SwitchRow,
   ThinkingLevelSelect,
   thinkingLevelLabel,
 } from "../../components/modelControls.js";
 import { NekFormDialog } from "../../components/NekFormDialog.js";
 import {
   COST_FIELDS,
+  fastModeFields,
   isModelDraftDirty,
   modelDraftFrom,
   thinkingFromDraft,
@@ -40,28 +42,6 @@ import {
 } from "./modelDraft.js";
 
 const MODEL_API_INHERIT = "inherit-provider";
-
-function SwitchRow({
-  label,
-  hint,
-  checked,
-  onChange,
-}: {
-  label: string;
-  hint?: string;
-  checked: boolean;
-  onChange: (value: boolean) => void;
-}) {
-  return (
-    <label className="flex items-center justify-between gap-4">
-      <span className="flex flex-col">
-        <span className="text-ui-sm font-medium">{label}</span>
-        {hint ? <span className="text-ui-sm text-foreground-subtle">{hint}</span> : null}
-      </span>
-      <Switch checked={checked} onCheckedChange={onChange} />
-    </label>
-  );
-}
 
 function ThinkingEditor({
   draft,
@@ -169,6 +149,8 @@ export function ModelEditorDialog({
   providerId,
   providerApi,
   providerCompat,
+  nekVersion,
+  fastMode,
   providerBaseUrl,
   overridesBuiltin = false,
   defaultLevel,
@@ -182,6 +164,8 @@ export function ModelEditorDialog({
   model: NekModelConfig | undefined;
   providerId?: string;
   providerCompat?: NekModelConfig["compat"];
+  nekVersion?: string;
+  fastMode?: boolean;
   /** provider.api；空值表示每个模型必须明确设置 api。 */
   providerApi: string;
   providerBaseUrl: string;
@@ -294,7 +278,13 @@ export function ModelEditorDialog({
             <Segmented
               value={draft.api || (canInheritApi ? MODEL_API_INHERIT : "")}
               options={apiOptions}
-              onChange={(api) => update({ api: api === MODEL_API_INHERIT ? "" : api })}
+              onChange={(api) =>
+                update({
+                  api: api === MODEL_API_INHERIT ? "" : api,
+                  fastSupport: undefined,
+                  fastMode: undefined,
+                })
+              }
               ariaLabel={t("settings.nek.modelEditor.api")}
               id={ids.api}
             />
@@ -376,6 +366,12 @@ export function ModelEditorDialog({
               onChange={(defaultLevel) => update({ defaultLevel })}
             />
           </Field>
+          <FastModeField
+            {...fastModeFields(draft, model, provider)}
+            version={nekVersion}
+            enabled={draft.fastMode ?? fastMode ?? false}
+            onChange={update}
+          />
           <SettingAdvancedGroup title={t("settings.nek.modelEditor.cost")}>
             <p className="text-ui-sm text-foreground-subtle">
               {t("settings.nek.modelEditor.costHint")}

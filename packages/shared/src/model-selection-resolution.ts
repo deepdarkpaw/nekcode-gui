@@ -53,6 +53,8 @@ export interface ModelSelectionModelView {
   readonly displayName: string;
   /** 模型支持的思考等级（低→高），来自事实来源自己的判定。 */
   readonly reasoningLevels: readonly string[];
+  /** 仅支持 Fast 的模型提供该值。由目标机器的用户设置决定。 */
+  readonly fastMode?: boolean;
   /** 事实来源给出的该模型默认思考等级。 */
   readonly defaultReasoningLevel?: string;
   readonly supportsImage: boolean;

@@ -31,6 +31,7 @@ import type {
 import { ModelConfigSelect } from "@/ModelConfigSelect.js";
 import { Button } from "@/components/ui/button.js";
 import { ThoughtLevelCycleControl } from "@/chat-input-toolbar/ThoughtLevelCycleControl.js";
+import { FastModeMenu } from "./FastModeMenu.js";
 import { getNextThoughtLevelValue } from "@/chat-input-toolbar/thoughtLevelOptions.js";
 import type { V4ComposerConfigPicker } from "@/v4/composer/configPickerState.js";
 import {
@@ -76,6 +77,7 @@ export interface V4ComposerToolbarProps {
   modelSelectionView?: ModelSelectionView | null;
   modelSelectionState?: ModelSelectionState;
   modelSelectionReload?: () => void;
+  onSelectFastMode?: (provider: string, model: string, enabled: boolean) => Promise<void>;
   sessionId: string | null;
   phase: SessionPhase | null;
   provider?: ZCodeProvider;
@@ -123,6 +125,7 @@ function V4ComposerModelControlsImpl({
   modelSelectionView = null,
   modelSelectionState = MODEL_SELECTION_LOADING_STATE,
   modelSelectionReload,
+  onSelectFastMode,
   provider,
   draftMode = false,
   draftConfig,
@@ -317,6 +320,9 @@ function V4ComposerModelControlsImpl({
     ],
   );
 
+  const fastMode = modelSelectionView?.providers
+    .find((item) => item.providerId === effectiveConfig?.provider)
+    ?.models.find((item) => item.modelId === effectiveConfig?.model)?.fastMode;
   const draftModelThoughtOption = useMemo(
     () =>
       effectiveConfig
@@ -448,7 +454,9 @@ function V4ComposerModelControlsImpl({
       ) : modelSelectionState.status === "error" ? (
         <span role="alert" className="flex min-w-0 items-center gap-1 text-ui-sm text-destructive">
           <span title={modelSelectionState.error.message} className="truncate px-2">
-            {modelSelectionState.error.message}
+            {/model read deadline exceeded/i.test(modelSelectionState.error.message)
+              ? intl.formatMessage({ id: "chat.toolbar.model.readTimeout" })
+              : modelSelectionState.error.message}
           </span>
           {modelSelectionReload ? (
             <Button type="button" variant="ghost" size="sm" onClick={modelSelectionReload}>
@@ -513,6 +521,22 @@ function V4ComposerModelControlsImpl({
           open={activeConfigPicker === "thought"}
           onOpenChange={handleThoughtPickerOpenChange}
           restoreFocusSelector={V4_COMPOSER_INPUT_SELECTOR}
+        />
+      ) : null}
+      {effectiveConfig &&
+      fastMode !== undefined &&
+      onSelectFastMode &&
+      modelSelectionState.status === "ready" ? (
+        <FastModeMenu
+          key={rawModelValue}
+          enabled={fastMode}
+          disabled={disabled || recoveryPending}
+          open={activeConfigPicker === "speed"}
+          onOpenChange={(open) => onConfigPickerOpenChange("speed", open)}
+          focusSelector={V4_COMPOSER_INPUT_SELECTOR}
+          onSave={(enabled) =>
+            onSelectFastMode(effectiveConfig.provider, effectiveConfig.model, enabled)
+          }
         />
       ) : null}
     </>

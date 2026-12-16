@@ -167,6 +167,8 @@ export interface NekSettingsView {
   defaultModel?: string;
   defaultThinkingLevel?: NekThinkingLevel;
   modelThinkingLevels?: Record<string, NekThinkingLevel>;
+  /** 按 provider/modelId 记录的付费加速偏好；只从用户全局配置读取。 */
+  modelFastModes?: Record<string, boolean>;
   enabledModels?: string[];
   defaultTools?: string[];
   shellPath?: string;

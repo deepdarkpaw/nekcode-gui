@@ -182,6 +182,7 @@ function catalogKey(facts: NekModelFacts): string {
       model.displayName,
       model.reasoningLevels,
       model.supportsImage,
+      model.fastMode !== undefined,
     ]),
   ]);
 }
@@ -205,6 +206,7 @@ function project(
           ? { defaultReasoningLevel: model.defaultReasoningLevel }
           : {}),
         supportsImage: model.supportsImage,
+        ...(model.fastMode !== undefined ? { fastMode: model.fastMode } : {}),
       })),
   }));
   const catalog = { providers };

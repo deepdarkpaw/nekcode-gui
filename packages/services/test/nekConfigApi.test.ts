@@ -3,7 +3,11 @@ import os from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { NekMcpServerConfig, NekProviderWrite } from "@zcode/shared/nek-protocol";
-import { isNekWebSearchProviderSupported } from "@zcode/shared/nek-protocol";
+import {
+  isNekWebSearchProviderSupported,
+  nekModelFastSupport,
+  nekSupportsFastMode,
+} from "@zcode/shared/nek-protocol";
 import {
   createLocalNekConfigTargetHost,
   createMemoryNekConfigHostExecutor,
@@ -1200,6 +1204,73 @@ test("an executor without a lock is reported instead of writing unlocked", async
   );
   assert.match(error.message, /no settings lock/);
   assert.equal(harness.local.files.get(SETTINGS_PATH), "{}");
+});
+
+test("Fast eligibility follows the target CLI, protocol, model id and merged compat", () => {
+  assert.equal(nekSupportsFastMode("0.6.0-beta.5"), false);
+  assert.equal(nekSupportsFastMode("0.6.0-beta.6"), true);
+  assert.equal(nekSupportsFastMode(undefined), false);
+  assert.equal(nekModelFastSupport("anthropic-messages", "proxy/claude-opus-5-5-20261201"), true);
+  assert.equal(nekModelFastSupport("openai-codex-responses", "GPT-6.3-Astra"), true);
+  assert.equal(
+    nekModelFastSupport("openai-responses", "gpt-6.3-astra", { supportsFastMode: false }),
+    false,
+  );
+  assert.equal(
+    nekModelFastSupport("openai-completions", "alias", { supportsFastMode: true }),
+    true,
+  );
+  assert.equal(
+    nekModelFastSupport("google-generative-ai", "alias", { supportsFastMode: true }),
+    undefined,
+  );
+});
+
+test("Fast preferences follow model and provider renames and never come from a trusted project", async (t) => {
+  const harness = createHarness({
+    nekVersion: "0.6.0-beta.6",
+    localFiles: {
+      [MODELS_PATH]: modelsFile(
+        '{"local":{"api":"openai-responses","baseUrl":"http://a","models":[{"id":"gpt-6.3-astra"}]}}',
+      ),
+      [SETTINGS_PATH]: JSON.stringify({ modelFastModes: { "other/m": false } }),
+      [join(PROJECT_DIR, "settings.json")]: JSON.stringify({
+        modelFastModes: { "local/gpt-6.3-astra": true },
+      }),
+    },
+  });
+  t.after(() => harness.api.dispose());
+  harness.control.projectTrusted = true;
+  const project = await harness.api.readSettings(LOCAL, "project", PROJECT);
+  assert.deepEqual(project.effective.modelFastModes, { "other/m": false });
+  await expectNekError(
+    () =>
+      harness.api.patchSettings(
+        LOCAL,
+        "project",
+        { modelFastModes: { "local/gpt-6.3-astra": true } },
+        { revision: project.revision, cwd: PROJECT },
+      ),
+    "validation",
+  );
+  const doc = await harness.api.readModelsConfig(LOCAL);
+  const ref = "gpt-6.3-astra";
+  const saved = await harness.api.saveModel(
+    LOCAL,
+    "local",
+    { id: ref },
+    { revision: doc.revision, fastMode: true, defaultThinkingLevel: "max" },
+  );
+  const renamed = await harness.api.saveModel(
+    LOCAL,
+    "local",
+    { id: "gpt-6.2-sol" },
+    { previousId: ref, revision: saved.revision },
+  );
+  await harness.api.renameProvider(LOCAL, "local", "gateway", renamed);
+  const { values } = await harness.api.readSettings(LOCAL, "global");
+  assert.deepEqual(values.modelFastModes, { "other/m": false, "gateway/gpt-6.2-sol": true });
+  assert.deepEqual(values.modelThinkingLevels, { "gateway/gpt-6.2-sol": "max" });
 });
 
 test("model CRUD keeps order, rejects duplicates and appends unlisted models on reorder", async () => {

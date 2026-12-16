@@ -17,6 +17,7 @@ export const NEK_SETTINGS_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "defaultModel",
   "defaultThinkingLevel",
   "modelThinkingLevels",
+  "modelFastModes",
   "enabledModels",
   "defaultTools",
   "shellPath",
@@ -231,6 +232,13 @@ export function nekSettingsIssues(
   const issues: SettingsIssue[] = nekCompactionIssues(settings.compaction);
   const add: AddIssue = (path, message) => issues.push({ path, message });
   checkWebSearch(settings.webSearch, add);
+  if (scope === "global" && settings.modelFastModes !== undefined) {
+    if (!isRecord(settings.modelFastModes)) add(["modelFastModes"], "expected an object");
+    else
+      for (const [key, value] of Object.entries(settings.modelFastModes)) {
+        if (typeof value !== "boolean") add(["modelFastModes", key], "expected a boolean");
+      }
+  }
   for (const key of ["httpIdleTimeoutMs", "websocketConnectTimeoutMs"]) {
     const value = settings[key];
     if (value !== undefined && parseNekTimeoutMs(value) === undefined) {

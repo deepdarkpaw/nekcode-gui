@@ -391,6 +391,7 @@ interface ConversationComposerProps {
   modelSelectionState?: ModelSelectionState;
   /** Model Selection 首次读取失败后的显式重试入口。 */
   modelSelectionReload?: () => void;
+  onSelectFastMode?: (provider: string, model: string, enabled: boolean) => Promise<void>;
   /** 草稿态使用预热 session 作附件 transaction 载体。 */
   attachmentSessionId?: string | null;
   attachmentPut: AttachmentPutFn;
@@ -487,6 +488,7 @@ function ConversationComposerImpl({
   modelSelectionView = null,
   modelSelectionState = MODEL_SELECTION_LOADING_STATE,
   modelSelectionReload,
+  onSelectFastMode,
   attachmentSessionId = null,
   attachmentPut,
   onRuntimeRestart,
@@ -2024,6 +2026,7 @@ function ConversationComposerImpl({
             modelSelectionView={modelSelectionView}
             modelSelectionState={modelSelectionState}
             modelSelectionReload={modelSelectionReload}
+            onSelectFastMode={onSelectFastMode}
             sessionId={sessionId ?? null}
             phase={composerPhase}
             provider={provider}
@@ -2095,6 +2098,7 @@ function ConversationComposerImpl({
       mode,
       handleSelectModel,
       modelSelectionReload,
+      onSelectFastMode,
       modelSelectionState,
       modelSelectionView,
       onSelectThought,

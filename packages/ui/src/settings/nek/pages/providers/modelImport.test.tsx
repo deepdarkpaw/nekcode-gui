@@ -196,6 +196,42 @@ describe("import address inheritance", () => {
   });
 });
 
+describe("model speed", () => {
+  it("keeps a gateway capability override separate from the Fast billing choice", async () => {
+    const original = {
+      id: "proxy-model",
+      api: "anthropic-messages",
+      compat: { forceAdaptiveThinking: true },
+    };
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ModelEditorDialog
+        open
+        model={original}
+        providerApi=""
+        providerBaseUrl={provider.baseUrl}
+        nekVersion="0.6.0-beta.6"
+        defaultLevel={undefined}
+        otherIds={new Set()}
+        onOpenChange={() => {}}
+        onSave={onSave}
+      />,
+      { wrapper: env.wrapper },
+    );
+    expect(screen.queryByRole("radio", { name: "Fast" })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "支持" }));
+    expect(screen.getByRole("radio", { name: "标准" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("radio", { name: "Fast" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存模型" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+    const draft = onSave.mock.calls[0]![0];
+    expect(draft.fastMode).toBe(true);
+    const model = modelConfigFromDraft(draft, original);
+    expect(model.compat).toEqual({ forceAdaptiveThinking: true, supportsFastMode: true });
+    expect(model).not.toHaveProperty("fastMode");
+  });
+});
+
 describe("model-specific address and builtin defaults", () => {
   it("saves a separate model URL without losing passthrough fields", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);

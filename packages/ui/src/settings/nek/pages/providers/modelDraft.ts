@@ -29,6 +29,9 @@ export interface ModelDraft {
   image: boolean;
   thinking: ThinkingDraft;
   thinkingMode?: AnthropicThinkingMode;
+  /** 仅用户明确修改时写入；服务商能力与付费偏好不能混为一个开关。 */
+  fastSupport?: "auto" | "yes" | "no";
+  fastMode?: boolean;
   /** settings.modelThinkingLevels 中该模型的默认等级。 */
   defaultLevel: NekThinkingLevel | undefined;
   cost: Record<CostField, string>;
@@ -66,6 +69,29 @@ export function modelDraftFrom(
       cacheRead: model?.cost ? String(model.cost.cacheRead) : "",
       cacheWrite: model?.cost ? String(model.cost.cacheWrite) : "",
     },
+  };
+}
+
+const FAST_PROVIDER_DEFAULTS = new Map([
+  ["anthropic", "anthropic-messages"],
+  ["openai", "openai-responses"],
+  ["openai-codex", "openai-codex-responses"],
+]);
+
+/** 仅模型显式覆盖的能力写回模型，自动识别始终尊重服务商的兼容配置。 */
+export function fastModeFields(
+  draft: ModelDraft,
+  model: NekModelConfig | undefined,
+  provider: ThinkingProvider,
+) {
+  const support = model?.compat?.supportsFastMode;
+  const override: NonNullable<ModelDraft["fastSupport"]> =
+    draft.fastSupport ?? (support === true ? "yes" : support === false ? "no" : "auto");
+  return {
+    api: draft.api || provider.api || FAST_PROVIDER_DEFAULTS.get(provider.id ?? "") || "",
+    modelId: draft.id.trim(),
+    providerCompat: provider.compat,
+    override,
   };
 }
 
@@ -174,6 +200,12 @@ export function modelConfigFromDraft(
     compat: thinking.compat ?? original?.compat,
     cost: cost && cost !== "invalid" ? cost : undefined,
   };
+  if (draft.fastSupport) {
+    const compat = { ...config.compat };
+    if (draft.fastSupport === "auto") delete compat.supportsFastMode;
+    else compat.supportsFastMode = draft.fastSupport === "yes";
+    config.compat = Object.keys(compat).length ? compat : undefined;
+  }
   return Object.fromEntries(
     Object.entries(config).filter(([, value]) => value !== undefined),
   ) as NekModelConfig;

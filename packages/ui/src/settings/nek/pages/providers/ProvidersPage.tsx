@@ -43,7 +43,7 @@ function ProvidersBody({
 }) {
   const { intl } = useZCodeIntl();
   const showUndo = useUndoToast();
-  const { targetKey } = useNekTarget();
+  const { targetKey, targetInfo } = useNekTarget();
   const providers = models.data?.providers ?? [];
   const [selectedId, setSelectedId] = useState<string | undefined>(providers[0]?.id);
   const [dialog, setDialog] = useState<DialogState>({ kind: "none" });
@@ -182,6 +182,10 @@ function ProvidersBody({
         providerId={selected.id}
         providerApi={selected.api}
         providerCompat={selected.compat}
+        nekVersion={targetInfo?.nek.state === "ready" ? targetInfo.nek.version : undefined}
+        fastMode={
+          editingModel && values.modelFastModes?.[formatModelRef(selected.id, editingModel.id)]
+        }
         providerBaseUrl={selected.baseUrl}
         overridesBuiltin={selected.overridesBuiltin}
         defaultLevel={
@@ -196,6 +200,7 @@ function ProvidersBody({
           models.saveModel(selected.id, modelConfigFromDraft(draft, editingModel, selected), {
             previousId: editingModel?.id,
             defaultThinkingLevel: draft.defaultLevel ?? null,
+            fastMode: draft.fastMode,
           })
         }
       />

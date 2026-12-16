@@ -32,6 +32,7 @@ export type NekStructuredHandler = (
 
 /** 设置页需要的最小控制进程能力。 */
 export interface NekControlClient {
+  readonly nekVersion?: string;
   call: <C extends NekRpcCommandType>(
     command: NekRpcCommandOfType<C>,
     context?: NekModelReadContext,
@@ -78,6 +79,7 @@ export async function createNekControlClient(options: {
 }): Promise<NekControlClient> {
   const { executor, logger } = options;
   let startupContext = options.context;
+  let nekVersion: string | undefined;
   let structuredHandler: NekStructuredHandler | undefined;
   const authListeners = new Set<(record: NekAuthEventRecord) => void>();
   const pool = new NekProcessPool<ControlProcess>({
@@ -110,7 +112,7 @@ export async function createNekControlClient(options: {
       // A pipe handle only proves spawn, not that the CLI has finished loading. Keep the
       // first round trip (and its cancellation/cleanup) inside control-start, not model facts.
       try {
-        await client.call({ type: "get_info" }, context);
+        nekVersion = (await client.call({ type: "get_info" }, context)).nekVersion;
       } catch (error) {
         await client.close();
         throw error;
@@ -137,6 +139,9 @@ export async function createNekControlClient(options: {
   // The initial read's deadline must not poison later crash recovery of this reusable client.
   startupContext = undefined;
   return {
+    get nekVersion() {
+      return nekVersion;
+    },
     // 每次调用都取当前进程：控制进程崩过之后，退避重启出来的新进程会接上。
     call: async (command, context) => {
       assertModelRead(context);

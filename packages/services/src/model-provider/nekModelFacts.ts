@@ -82,6 +82,7 @@ export interface NekModelFactsModel {
   readonly reasoningLevels: readonly string[];
   /** nek 的默认等级（模型覆盖 → 全局默认）按 `clampThinkingLevel` 夹到受支持等级。 */
   readonly defaultReasoningLevel?: string;
+  readonly fastMode?: boolean;
   readonly supportsImage: boolean;
 }
 
@@ -389,8 +390,8 @@ function composeFacts(input: {
   readonly modelsConfig: Pick<NekModelsConfigView, "providers">;
   readonly settings: Pick<NekSettingsReadResult, "effective" | "defaults">;
 }): NekModelFacts {
-  const availableKeys = new Set(
-    input.available.map((model) => availableKey(model.provider, model.id)),
+  const available = new Map(
+    input.available.map((model) => [availableKey(model.provider, model.id), model]),
   );
   const configuredNames = new Map(
     input.modelsConfig.providers.map(
@@ -405,11 +406,11 @@ function composeFacts(input: {
   // `defaults`（镜像 nek `core/defaults.ts` 的 DEFAULT_THINKING_LEVEL）兜住默认档位。
   const defaultReasoningLevel =
     effective.defaultThinkingLevel ?? input.settings.defaults.defaultThinkingLevel;
-  const modelReasoningLevels = effective.modelThinkingLevels ?? {};
   const providers: NekModelFactsProvider[] = [];
   const models: NekModelFactsModel[] = [];
   for (const model of input.catalog) {
-    if (!availableKeys.has(availableKey(model.provider, model.id))) continue;
+    const active = available.get(availableKey(model.provider, model.id));
+    if (!active) continue;
     if (!providers.some((provider) => provider.providerId === model.provider)) {
       providers.push({
         providerId: model.provider,
@@ -419,18 +420,17 @@ function composeFacts(input: {
           model.provider,
       });
     }
-    const requestedReasoningLevel =
-      modelReasoningLevels[`${model.provider}/${model.id}`] ?? defaultReasoningLevel;
-    const clampedReasoningLevel = requestedReasoningLevel
-      ? clampNekThinkingLevel(model.thinkingLevels, requestedReasoningLevel)
-      : undefined;
+    const ref = `${model.provider}/${model.id}`;
+    const level = effective.modelThinkingLevels?.[ref] ?? defaultReasoningLevel;
+    const clamped = level ? clampNekThinkingLevel(model.thinkingLevels, level) : undefined;
     models.push({
       providerId: model.provider,
       modelId: model.id,
       displayName: model.name?.trim() || model.id,
       reasoningLevels: model.thinkingLevels,
-      ...(clampedReasoningLevel ? { defaultReasoningLevel: clampedReasoningLevel } : {}),
+      ...(clamped ? { defaultReasoningLevel: clamped } : {}),
       supportsImage: model.input.includes("image"),
+      ...(active.supportsFastMode ? { fastMode: effective.modelFastModes?.[ref] === true } : {}),
     });
   }
   const modelKeys = new Set(models.map((model) => availableKey(model.providerId, model.modelId)));

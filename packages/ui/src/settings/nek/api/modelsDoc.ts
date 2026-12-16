@@ -78,7 +78,7 @@ function orderModels(models: readonly NekModelConfig[], ids: readonly string[]):
 
 type SaveModelOptions = Pick<
   Parameters<INekConfigApi["saveModel"]>[3],
-  "previousId" | "defaultThinkingLevel"
+  "previousId" | "defaultThinkingLevel" | "fastMode"
 >;
 
 export interface NekModelsDocument extends NekDocument<NekModelsConfigView> {

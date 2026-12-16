@@ -50,6 +50,7 @@ const scoped: ModelSelectionView = {
 function renderToolbar(view = scoped, state: ModelSelectionState = { status: "ready", view }) {
   const retry = vi.fn();
   const select = vi.fn();
+  const speed = vi.fn(async () => {});
   function Toolbar() {
     const [picker, setPicker] = useState<V4ComposerConfigPicker | null>(null);
     return (
@@ -73,6 +74,7 @@ function renderToolbar(view = scoped, state: ModelSelectionState = { status: "re
         activeConfigPicker={picker}
         onConfigPickerOpenChange={(name, open) => setPicker(open ? name : null)}
         onSelectModel={select}
+        onSelectFastMode={speed}
         onSelectThought={() => undefined}
         onSwitchMode={() => undefined}
       />
@@ -85,15 +87,35 @@ function renderToolbar(view = scoped, state: ModelSelectionState = { status: "re
       </TooltipProvider>
     </ZCodeIntlProvider>,
   );
-  return { retry, select };
+  return { retry, select, speed };
 }
 
 const openMenu = () =>
   fireEvent.keyDown(screen.getByTestId(TID_CHAT_MODEL_SELECT_TRIGGER), { key: "Enter" });
 
 describe("composer model menu", () => {
+  it.each([false, true])(
+    "offers a separate speed menu for a Fast-capable model (fast=%s)",
+    async (enabled) => {
+      const { speed, select } = renderToolbar({
+        ...scoped,
+        providers: [{ ...available[0]!, models: [{ ...model("current"), fastMode: enabled }] }],
+      });
+      const trigger = screen.getByRole("button", { name: /响应速度/ });
+      expect(trigger.textContent).toContain(enabled ? "Fast" : "标准");
+      fireEvent.keyDown(trigger, { key: "Enter" });
+      expect(await screen.findByText(/额外费用/)).toBeTruthy();
+      fireEvent.click(
+        await screen.findByRole("menuitemradio", { name: enabled ? "标准" : "Fast" }),
+      );
+      expect(speed).toHaveBeenCalledWith("a", "current", !enabled);
+      expect(select).not.toHaveBeenCalled();
+    },
+  );
+
   it("lists every configured provider directly, ignoring enabledModels", async () => {
     renderToolbar();
+    expect(screen.queryByRole("button", { name: /响应速度/ })).toBeNull();
     expect(screen.getByTestId(TID_CHAT_MODEL_SELECT_TRIGGER).textContent).toContain("current");
     openMenu();
     expect(await screen.findByText("Provider A")).toBeDefined();

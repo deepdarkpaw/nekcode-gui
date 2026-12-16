@@ -84,6 +84,8 @@ export function createSettingsGroup(runtime: NekConfigRuntime): NekSettingsGroup
         ? await settingsProjectTrusted(runtime, context, cwd, read)
         : undefined;
       const project = projectTrusted ? await readScope("project") : {};
+      // Fast 有额外费用，nek 只读 globalSettings，受信任项目也不能替用户开启。
+      delete project.modelFastModes;
       const explicit = mergeDeep(global, project);
       diagnostics.push(...webSearchMergeDiagnostics(path, explicit));
       const values: NekSettingsView = document.values;
@@ -106,6 +108,10 @@ export function createSettingsGroup(runtime: NekConfigRuntime): NekSettingsGroup
       }
       await assertSettingsProjectTrusted(runtime, context, scope, options.cwd);
       const record = settingsPatchToRecord(patch as Record<string, unknown>);
+      if (scope === "project" && "modelFastModes" in record)
+        throw validationError("Fast mode is a user-only setting", {
+          modelFastModes: "global only",
+        });
       const inherited =
         scope === "project"
           ? (await readSettingsDocument(context.executor, settingsPath(context.layout, "global")))
@@ -130,7 +136,11 @@ export function createSettingsGroup(runtime: NekConfigRuntime): NekSettingsGroup
             capabilities,
           ),
       });
-      await runtime.publishWrite(target, [patched]);
+      await runtime.publishWrite(
+        target,
+        [patched],
+        "modelFastModes" in record ? { waitForLocalReload: true } : undefined,
+      );
       return { revision: patched.revision };
     },
   };
