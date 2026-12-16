@@ -1,7 +1,12 @@
 /**
  * 模型相关控件：模型下拉（按服务商分组）、思考等级下拉与徽标。
  */
+import { useId } from "react";
+import { TriangleAlertIcon } from "lucide-react";
 import type { NekCatalogModel, NekThinkingLevel } from "@zcode/shared/nek-protocol";
+import type { AnthropicThinkingMode } from "../lib/thinkingLevels.js";
+import { Field } from "./Field.js";
+import { Segmented } from "./inputs.js";
 import {
   Select,
   SelectContent,
@@ -158,6 +163,54 @@ export function ThinkingLevelSelect({
         ))}
       </SelectContent>
     </Select>
+  );
+}
+
+/** 展示模型实际发送的思考参数，区分旧配置和本次保存后的效果。 */
+export function AnthropicThinkingField({
+  mode,
+  managed,
+  needsRepair,
+  onChange,
+}: {
+  mode: AnthropicThinkingMode;
+  managed?: boolean;
+  needsRepair?: boolean;
+  onChange: (mode: AnthropicThinkingMode) => void;
+}) {
+  const { intl } = useZCodeIntl();
+  const t = (id: string) => intl.formatMessage({ id });
+  const id = useId();
+  const label = t("settings.nek.modelEditor.thinkingMode");
+  const hint = managed
+    ? "settings.nek.modelEditor.managedEffortHint"
+    : mode === "effort"
+      ? "settings.nek.modelEditor.effortHint"
+      : "settings.nek.modelEditor.budgetHint";
+  return (
+    <Field label={label} htmlFor={managed ? undefined : id}>
+      {!managed ? (
+        <Segmented
+          id={id}
+          ariaLabel={label}
+          value={mode}
+          options={[
+            { value: "effort", label: t("settings.nek.modelEditor.effort") },
+            { value: "budget", label: t("settings.nek.modelEditor.budget") },
+          ]}
+          onChange={onChange}
+        />
+      ) : null}
+      <p role="status" className="text-ui-sm text-foreground-subtle">
+        {t(hint)}
+      </p>
+      {needsRepair && mode === "effort" ? (
+        <p className="flex items-start gap-1.5 text-ui-sm text-foreground">
+          <TriangleAlertIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-warning" />
+          {t("settings.nek.modelEditor.repairEffort")}
+        </p>
+      ) : null}
+    </Field>
   );
 }
 

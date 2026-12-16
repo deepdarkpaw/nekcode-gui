@@ -9,7 +9,12 @@ import type {
   NekRemoteModel,
   NekThinkingLevel,
 } from "@zcode/shared/nek-protocol";
-import { thinkingDraftFromModel, thinkingFieldsFromDraft } from "./thinkingLevels.js";
+import {
+  anthropicThinking,
+  thinkingDraftFromModel,
+  thinkingFieldsFromDraft,
+  type ThinkingProvider,
+} from "./thinkingLevels.js";
 
 export const NEK_DEFAULT_CONTEXT_WINDOW = 128_000;
 export const NEK_DEFAULT_MAX_TOKENS = 16_384;
@@ -77,6 +82,7 @@ export function modelConfigFromRow(
   row: FetchedModelRow,
   api?: string,
   baseUrl?: string,
+  provider?: ThinkingProvider,
 ): NekModelConfig {
   const config: NekModelConfig = {
     id: row.id,
@@ -103,7 +109,8 @@ export function modelConfigFromRow(
       }).thinkingLevelMap;
     }
   }
-  return config;
+  const compat = anthropicThinking(config, provider)?.compat;
+  return compat ? { ...config, compat } : config;
 }
 
 export type FetchErrorKind = "auth" | "notFound" | "other";

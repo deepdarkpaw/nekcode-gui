@@ -179,7 +179,9 @@ function ProvidersBody({
         open={dialog.kind === "model"}
         onOpenChange={(open) => !open && close()}
         model={editingModel}
+        providerId={selected.id}
         providerApi={selected.api}
+        providerCompat={selected.compat}
         providerBaseUrl={selected.baseUrl}
         overridesBuiltin={selected.overridesBuiltin}
         defaultLevel={
@@ -191,7 +193,7 @@ function ProvidersBody({
           new Set(selected.models.map((model) => model.id).filter((id) => id !== editingModel?.id))
         }
         onSave={(draft) =>
-          models.saveModel(selected.id, modelConfigFromDraft(draft, editingModel), {
+          models.saveModel(selected.id, modelConfigFromDraft(draft, editingModel, selected), {
             previousId: editingModel?.id,
             defaultThinkingLevel: draft.defaultLevel ?? null,
           })

@@ -97,6 +97,34 @@ describe("explicit endpoint import", () => {
     expect(onAdd.mock.calls[0]![0][0]).not.toHaveProperty("api");
   });
 
+  it("imports effort only for an Anthropic target and keeps the inherited API implicit", async () => {
+    const onAdd = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(env.config.fetchProviderModels).mockResolvedValue({
+      ok: true,
+      endpoint: "https://gateway.invalid/v1/models",
+      models: [{ id: "custom", reasoning: true, thinkingLevels: ["low", "high", "max"] }],
+    });
+    render(
+      <FetchModelsDialog
+        open
+        provider={{ ...provider, api: "anthropic-messages" }}
+        onOpenChange={() => {}}
+        onAdd={onAdd}
+        onManualAdd={() => {}}
+      />,
+      { wrapper: env.wrapper },
+    );
+    await chooseModel();
+    fireEvent.click(screen.getByRole("button", { name: "添加 1 个模型" }));
+    await waitFor(() => expect(onAdd).toHaveBeenCalledOnce());
+    const saved = onAdd.mock.calls[0]![0][0];
+    expect(saved).not.toHaveProperty("api");
+    expect(saved).toMatchObject({
+      compat: { forceAdaptiveThinking: true },
+      thinkingLevelMap: { xhigh: null, max: "max" },
+    });
+  });
+
   it("keeps a failed import open and clears the endpoint choice on reopen", async () => {
     const onAdd = vi.fn().mockRejectedValue(new Error("revision conflict"));
     const onOpenChange = vi.fn();

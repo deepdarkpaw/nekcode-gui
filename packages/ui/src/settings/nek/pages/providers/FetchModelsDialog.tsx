@@ -379,7 +379,9 @@ export function FetchModelsDialog({
             onClick={async () => {
               if (apiRequired || baseUrlMissing || baseUrlInvalid) return;
               await onAdd(
-                chosen.map((row) => modelConfigFromRow(row, importApi, importBaseUrl.trim())),
+                chosen.map((row) =>
+                  modelConfigFromRow(row, importApi, importBaseUrl.trim(), provider),
+                ),
               );
               onOpenChange(false);
             }}

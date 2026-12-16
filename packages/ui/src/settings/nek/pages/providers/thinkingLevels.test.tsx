@@ -8,7 +8,9 @@ import { mergeFetchedModels, modelConfigFromRow } from "../../lib/fetchedModels.
 import { thinkingDraftFromModel, thinkingFieldsFromDraft } from "../../lib/thinkingLevels.js";
 import { createNekTestEnv, installDomPolyfills } from "../../test/nekTestUtils.js";
 import { ModelEditorDialog } from "./ModelEditorDialog.js";
-import { modelConfigFromDraft, type ModelDraft } from "./modelDraft.js";
+import { modelConfigFromDraft, modelDraftFrom, type ModelDraft } from "./modelDraft.js";
+import { ProvidersPage } from "./ProvidersPage.js";
+import { providerDraftFromView, providerWriteFromDraft } from "./providerDraft.js";
 import { modelThinkingLevels } from "./ModelTable.js";
 
 const LOCAL = { kind: "local" as const };
@@ -24,6 +26,123 @@ beforeEach(installDomPolyfills);
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+describe("Anthropic thinking transport", () => {
+  const gateway = { id: "new-api", api: "anthropic-messages", baseUrl: "https://gateway.invalid" };
+  const legacy = {
+    id: "claude-opus-5-5",
+    reasoning: true,
+    thinkingLevelMap: { off: null, xhigh: "xhigh", max: "max" },
+    compat: { supportsStrictTools: true },
+  };
+
+  it("repairs a legacy inherited endpoint on explicit save without touching other models", async () => {
+    const env = createNekTestEnv();
+    const machine = env.config.machines.get("local")!;
+    const other = { ...legacy, id: "other", api: "openai-responses" };
+    machine.models.value = [{ ...gateway, models: [legacy, other] }];
+    render(<ProvidersPage />, { wrapper: env.wrapper });
+    const repair = await screen.findByRole("button", { name: "等级映射未生效 · 编辑" });
+    fireEvent.click(repair);
+    expect(screen.getByRole("radio", { name: /推理等级/ }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    expect(screen.getByText(/保存模型后将按等级发送/)).toBeTruthy();
+    expect(machine.models.value[0]!.models[0]).toEqual(legacy);
+    fireEvent.click(screen.getByRole("button", { name: "保存模型" }));
+    await waitFor(() =>
+      expect(machine.models.value[0]!.models[0]?.compat?.forceAdaptiveThinking).toBe(true),
+    );
+    const [saved, untouched] = machine.models.value[0]!.models;
+    expect(saved).toMatchObject(legacy);
+    expect(saved).not.toHaveProperty("api");
+    expect(untouched).toEqual(other);
+    await waitFor(() => expect(screen.queryByText("等级映射未生效 · 编辑")).toBeNull());
+  });
+
+  it("checking Max switches a budget model to effort; explicit budget excludes advanced levels", async () => {
+    const env = createNekTestEnv();
+    const original = {
+      id: "custom",
+      api: gateway.api,
+      reasoning: true,
+      compat: { forceAdaptiveThinking: false },
+    };
+    const onSave = vi.fn(async (_draft: ModelDraft) => {});
+    render(
+      <ModelEditorDialog
+        open
+        model={original}
+        providerApi="openai-responses"
+        providerBaseUrl={gateway.baseUrl}
+        defaultLevel={undefined}
+        otherIds={new Set()}
+        onOpenChange={() => {}}
+        onSave={onSave}
+      />,
+      { wrapper: env.wrapper },
+    );
+    expect(screen.getByText(/budget_tokens/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "最高" }));
+    expect(screen.getByText(/output_config.effort/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /思考预算/ }));
+    expect(screen.getByRole("checkbox", { name: "最高" }).getAttribute("aria-checked")).toBe(
+      "false",
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: "很高" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存模型" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+    expect(modelConfigFromDraft(onSave.mock.calls[0]![0], original)).toMatchObject({
+      compat: { forceAdaptiveThinking: true },
+      thinkingLevelMap: { xhigh: "xhigh", max: null },
+    });
+  });
+
+  it("respects provider inheritance, custom mappings, basic budget models and non-Anthropic overrides", () => {
+    const basic = { id: "basic", reasoning: true };
+    const draft = modelDraftFrom(basic, undefined);
+    expect(modelConfigFromDraft(draft, basic, gateway)).not.toHaveProperty("compat");
+    expect(modelConfigFromDraft(draft, undefined, gateway).compat).toEqual({
+      forceAdaptiveThinking: true,
+    });
+    const custom = { ...basic, thinkingLevelMap: { high: "medium" } };
+    expect(modelConfigFromDraft(modelDraftFrom(custom, undefined), custom, gateway)).toMatchObject({
+      compat: { forceAdaptiveThinking: true },
+      thinkingLevelMap: { high: "medium" },
+    });
+    const inherited = {
+      ...gateway,
+      compat: { forceAdaptiveThinking: true, supportsStrictTools: true },
+    };
+    expect(
+      modelConfigFromDraft(modelDraftFrom(legacy, undefined), legacy, inherited).compat,
+    ).toEqual(legacy.compat);
+    expect(
+      modelConfigFromDraft({ ...draft, thinkingMode: "budget" }, basic, inherited).compat,
+    ).toEqual({ forceAdaptiveThinking: false });
+    expect(
+      modelConfigFromDraft({ ...draft, api: "openai-responses" }, undefined, gateway),
+    ).not.toHaveProperty("compat");
+    expect(
+      modelConfigFromDraft(modelDraftFrom(undefined, undefined), undefined, gateway),
+    ).not.toHaveProperty("compat");
+  });
+
+  it("a provider protocol change only upgrades affected models", () => {
+    const other = { ...legacy, id: "other", api: "openai-responses" };
+    const provider = {
+      ...gateway,
+      api: "openai-completions",
+      apiKey: { kind: "none" as const },
+      overridesBuiltin: false,
+      models: [legacy, other],
+    };
+    const draft = providerDraftFromView(provider);
+    const saved = providerWriteFromDraft({ ...draft, api: "anthropic-messages" }, provider);
+    expect(saved.models[0]?.compat).toEqual({ ...legacy.compat, forceAdaptiveThinking: true });
+    expect(saved.models[1]).toEqual(other);
+  });
 });
 
 describe("thinking level configuration", () => {

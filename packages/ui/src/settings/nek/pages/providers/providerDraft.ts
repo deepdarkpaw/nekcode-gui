@@ -16,6 +16,7 @@ import {
   type ApiKeyDraft,
 } from "../../lib/apiKey.js";
 import { analyzeBaseUrl } from "../../lib/baseUrl.js";
+import { anthropicThinking } from "../../lib/thinkingLevels.js";
 import {
   recordFromRows,
   rowsFromRecord,
@@ -177,6 +178,15 @@ export function providerWriteFromDraft(
     models: previous?.models ?? [],
     extra: previous?.extra,
   };
+  // 切换服务商端点时，只处理本次开始继承 Anthropic 协议的模型。
+  if (previous && draft.api === "anthropic-messages" && previous.api !== draft.api) {
+    const provider = { api: draft.api, compat: write.compat };
+    write.models = previous.models.map((model) => {
+      if (model.api) return model;
+      const thinking = anthropicThinking(model, provider);
+      return thinking?.needsRepair ? { ...model, compat: thinking.compat } : model;
+    });
+  }
   return Object.fromEntries(
     Object.entries(write).filter(([, value]) => value !== undefined),
   ) as NekProviderWrite;

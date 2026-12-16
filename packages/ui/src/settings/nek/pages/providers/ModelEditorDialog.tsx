@@ -14,17 +14,27 @@ import { SettingAdvancedGroup } from "@/components/ui/setting-fields.js";
 import { Switch } from "@/components/ui/switch.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { TECHNICAL_INPUT_ATTRIBUTES } from "@/lib/technicalInputAttributes.js";
-import { enabledThinkingLevels } from "../../lib/thinkingLevels.js";
+import {
+  anthropicThinking,
+  enabledThinkingLevels,
+  type AnthropicThinkingMode,
+  type ThinkingProvider,
+} from "../../lib/thinkingLevels.js";
 import { NEK_DEFAULT_CONTEXT_WINDOW, NEK_DEFAULT_MAX_TOKENS } from "../../lib/fetchedModels.js";
 import { Field, invalidProps } from "../../components/Field.js";
 import { BaseUrlPreview } from "../../components/BaseUrlPreview.js";
 import { Segmented, TokenCountInput } from "../../components/inputs.js";
-import { ThinkingLevelSelect, thinkingLevelLabel } from "../../components/modelControls.js";
+import {
+  AnthropicThinkingField,
+  ThinkingLevelSelect,
+  thinkingLevelLabel,
+} from "../../components/modelControls.js";
 import { NekFormDialog } from "../../components/NekFormDialog.js";
 import {
   COST_FIELDS,
   isModelDraftDirty,
   modelDraftFrom,
+  thinkingFromDraft,
   validateModelDraft,
   type ModelDraft,
 } from "./modelDraft.js";
@@ -55,20 +65,52 @@ function SwitchRow({
 
 function ThinkingEditor({
   draft,
+  model,
+  provider,
   onChange,
 }: {
   draft: ModelDraft;
+  model?: NekModelConfig;
+  provider: ThinkingProvider;
   onChange: (draft: ModelDraft) => void;
 }) {
+  const { mode, managed } = thinkingFromDraft(draft, model, provider);
+  const needsRepair = model && anthropicThinking(model, provider)?.needsRepair;
   const { intl } = useZCodeIntl();
+  const t = (id: string) => intl.formatMessage({ id });
+  const rawDefault = (level: NekThinkingLevel) => {
+    if (mode !== "effort") return t("settings.nek.modelEditor.rawDefault");
+    return level === "minimal" ? "low" : level;
+  };
   const toggle = (level: NekThinkingLevel, checked: boolean) => {
     const enabled = new Set(draft.thinking.enabled);
     if (checked) enabled.add(level);
     else enabled.delete(level);
-    onChange({ ...draft, thinking: { ...draft.thinking, enabled } });
+    const upgrade = mode && checked && (level === "xhigh" || level === "max");
+    onChange({
+      ...draft,
+      thinkingMode: upgrade ? "effort" : draft.thinkingMode,
+      thinking: { ...draft.thinking, enabled },
+    });
+  };
+  const changeMode = (thinkingMode: AnthropicThinkingMode) => {
+    const enabled = new Set(draft.thinking.enabled);
+    if (thinkingMode === "budget") {
+      enabled.delete("xhigh");
+      enabled.delete("max");
+    }
+    onChange({ ...draft, thinkingMode, thinking: { ...draft.thinking, enabled } });
   };
   return (
     <div className="flex flex-col gap-2">
+      {mode ? (
+        <AnthropicThinkingField
+          mode={mode}
+          managed={managed}
+          needsRepair={needsRepair}
+          onChange={changeMode}
+        />
+      ) : null}
       <fieldset className="flex flex-wrap gap-x-4 gap-y-2">
         <legend className="mb-1 text-ui-sm text-foreground-subtle">
           {intl.formatMessage({ id: "settings.nek.modelEditor.levels" })}
@@ -83,37 +125,39 @@ function ThinkingEditor({
           </label>
         ))}
       </fieldset>
-      <SettingAdvancedGroup
-        title={intl.formatMessage({ id: "settings.nek.modelEditor.rawValues" })}
-      >
-        <p className="text-ui-sm text-foreground-subtle">
-          {intl.formatMessage({ id: "settings.nek.modelEditor.rawValuesHint" })}
-        </p>
-        <div className="grid grid-cols-2 gap-2">
-          {NEK_THINKING_LEVELS.filter((level) => draft.thinking.enabled.has(level)).map((level) => (
-            <label key={level} className="flex items-center gap-2 text-ui-sm">
-              <span className="w-16 shrink-0 text-foreground-subtle">
-                {thinkingLevelLabel(intl, level)}
-              </span>
-              <Input
-                {...TECHNICAL_INPUT_ATTRIBUTES}
-                value={draft.thinking.raw[level] ?? ""}
-                placeholder={intl.formatMessage({ id: "settings.nek.modelEditor.rawDefault" })}
-                className="font-mono"
-                onChange={(event) =>
-                  onChange({
-                    ...draft,
-                    thinking: {
-                      ...draft.thinking,
-                      raw: { ...draft.thinking.raw, [level]: event.target.value },
-                    },
-                  })
-                }
-              />
-            </label>
-          ))}
-        </div>
-      </SettingAdvancedGroup>
+      {mode !== "budget" ? (
+        <SettingAdvancedGroup title={t("settings.nek.modelEditor.rawValues")}>
+          <p className="text-ui-sm text-foreground-subtle">
+            {intl.formatMessage({ id: "settings.nek.modelEditor.rawValuesHint" })}
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            {NEK_THINKING_LEVELS.filter(
+              (level) => draft.thinking.enabled.has(level) && !(mode && level === "off"),
+            ).map((level) => (
+              <label key={level} className="flex items-center gap-2 text-ui-sm">
+                <span className="w-16 shrink-0 text-foreground-subtle">
+                  {thinkingLevelLabel(intl, level)}
+                </span>
+                <Input
+                  {...TECHNICAL_INPUT_ATTRIBUTES}
+                  value={draft.thinking.raw[level] ?? ""}
+                  placeholder={rawDefault(level)}
+                  className="font-mono"
+                  onChange={(event) =>
+                    onChange({
+                      ...draft,
+                      thinking: {
+                        ...draft.thinking,
+                        raw: { ...draft.thinking.raw, [level]: event.target.value },
+                      },
+                    })
+                  }
+                />
+              </label>
+            ))}
+          </div>
+        </SettingAdvancedGroup>
+      ) : null}
     </div>
   );
 }
@@ -122,7 +166,9 @@ export function ModelEditorDialog({
   open,
   onOpenChange,
   model,
+  providerId,
   providerApi,
+  providerCompat,
   providerBaseUrl,
   overridesBuiltin = false,
   defaultLevel,
@@ -134,6 +180,8 @@ export function ModelEditorDialog({
   onOpenChange: (open: boolean) => void;
   /** undefined = 手动添加。 */
   model: NekModelConfig | undefined;
+  providerId?: string;
+  providerCompat?: NekModelConfig["compat"];
   /** provider.api；空值表示每个模型必须明确设置 api。 */
   providerApi: string;
   providerBaseUrl: string;
@@ -151,6 +199,7 @@ export function ModelEditorDialog({
   const baseId = useId();
   const initial = useMemo(() => modelDraftFrom(model, defaultLevel), [model, defaultLevel]);
   const [draft, setDraft, resetDraft] = useDialogDraft(open, initial);
+  const provider = { id: providerId, api: providerApi, compat: providerCompat };
   const errors = validateModelDraft(draft, otherIds, t, providerApi, {
     builtin: overridesBuiltin,
     baseUrl: providerBaseUrl,
@@ -309,7 +358,9 @@ export function ModelEditorDialog({
             checked={draft.thinking.reasoning}
             onChange={(reasoning) => update({ thinking: { ...draft.thinking, reasoning } })}
           />
-          {draft.thinking.reasoning ? <ThinkingEditor draft={draft} onChange={setDraft} /> : null}
+          {draft.thinking.reasoning ? (
+            <ThinkingEditor draft={draft} model={model} provider={provider} onChange={setDraft} />
+          ) : null}
           <Field
             label={t("settings.nek.modelEditor.defaultLevel")}
             htmlFor={ids.level}

@@ -4,10 +4,12 @@
  * 这里就是 GUI 与 CLI 共用的模型列表（models.json），不另设第二份列表；
  * 可选的循环范围（enabledModels，CLI /scoped-models）只在默认模型页管理。
  */
-import { ImageIcon, PencilIcon, StarIcon, Trash2Icon } from "lucide-react";
+import { ImageIcon, PencilIcon, StarIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
 import type { NekModelConfig, NekProviderView } from "@zcode/shared/nek-protocol";
 import { nekThinkingLevelsFromMap } from "@zcode/shared/nek-protocol";
+import { Button } from "@/components/ui/button.js";
 import { IconButton } from "@/components/ui/icon-button.js";
+import { anthropicThinking } from "../../lib/thinkingLevels.js";
 import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { formatTokens } from "@/lib/displayFormat.js";
@@ -26,12 +28,14 @@ export function modelThinkingLevels(model: NekModelConfig) {
 
 function ModelRowView({
   model,
+  provider,
   isDefault,
   onEdit,
   onSetDefault,
   onDelete,
 }: {
   model: NekModelConfig;
+  provider: NekProviderView;
   isDefault: boolean;
   onEdit: () => void;
   onSetDefault: () => void;
@@ -57,7 +61,19 @@ function ModelRowView({
       <span className="font-mono text-foreground-subtle">
         {model.maxTokens ? formatTokens(model.maxTokens) : "—"}
       </span>
-      <ThinkingLevelBadges levels={modelThinkingLevels(model)} />
+      {anthropicThinking(model, provider)?.needsRepair ? (
+        <Button
+          variant="link"
+          size="xs"
+          className="h-auto justify-start whitespace-normal p-0 text-left text-ui-sm text-foreground"
+          onClick={onEdit}
+        >
+          <TriangleAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+          {intl.formatMessage({ id: "settings.nek.model.repairEffort" })}
+        </Button>
+      ) : (
+        <ThinkingLevelBadges levels={modelThinkingLevels(model)} />
+      )}
       <span>
         {model.input?.includes("image") ? (
           <ImageIcon
@@ -140,6 +156,7 @@ export function ModelTable({
           return model ? (
             <ModelRowView
               model={model}
+              provider={provider}
               isDefault={defaultModelId === model.id}
               onEdit={() => onEdit(model)}
               onSetDefault={() => onSetDefault(model)}

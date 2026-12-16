@@ -2894,11 +2894,20 @@ const zhCN: Record<string, string> = {
     "支持 200k、1M 这样的写法（1k = 1000）；留空使用 nek 默认值。",
   "settings.nek.modelEditor.image": "支持图片输入",
   "settings.nek.modelEditor.reasoning": "支持思考",
-  "settings.nek.modelEditor.reasoningHint": "写入 reasoning，并按下面的勾选写入 thinkingLevelMap。",
+  "settings.nek.modelEditor.reasoningHint": "只勾选模型和网关支持的等级。",
+  "settings.nek.model.repairEffort": "等级映射未生效 · 编辑",
+  "settings.nek.modelEditor.thinkingMode": "思考参数",
+  "settings.nek.modelEditor.effort": "推理等级（effort）",
+  "settings.nek.modelEditor.budget": "思考预算（budget）",
+  "settings.nek.modelEditor.effortHint": "开启自适应思考，按所选等级发送 output_config.effort。",
+  "settings.nek.modelEditor.managedEffortHint": "此模型按消息发送推理等级（effort）。",
+  "settings.nek.modelEditor.budgetHint":
+    "预算（budget_tokens）最高只支持「高」，保存时会移除自定义映射。勾选「很高」或「最高」会自动改用 effort。",
+  "settings.nek.modelEditor.repairEffort":
+    "当前配置没有启用自适应思考，等级映射未生效。保存模型后将按等级发送。",
   "settings.nek.modelEditor.levels": "可用的思考等级",
   "settings.nek.modelEditor.rawValues": "上游原始取值",
-  "settings.nek.modelEditor.rawValuesHint":
-    "为某个等级指定传给上游的原始值（如 budget 或 effort）；留空使用 nek 默认映射。",
+  "settings.nek.modelEditor.rawValuesHint": "可为每个等级指定发送给上游的值。留空使用默认映射。",
   "settings.nek.modelEditor.rawDefault": "默认映射",
   "settings.nek.modelEditor.defaultLevel": "默认思考等级",
   "settings.nek.modelEditor.defaultLevelHint": "写入 settings.json 的 modelThinkingLevels。",

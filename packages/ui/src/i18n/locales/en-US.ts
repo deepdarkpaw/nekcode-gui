@@ -3075,11 +3075,22 @@ const enUS: Record<string, string> = {
   "settings.nek.modelEditor.image": "Image input",
   "settings.nek.modelEditor.reasoning": "Supports thinking",
   "settings.nek.modelEditor.reasoningHint":
-    "Writes reasoning and a thinkingLevelMap from the levels below.",
+    "Select only levels supported by both the model and the gateway.",
+  "settings.nek.model.repairEffort": "Level mapping inactive · Edit",
+  "settings.nek.modelEditor.thinkingMode": "Thinking parameter",
+  "settings.nek.modelEditor.effort": "Reasoning level (effort)",
+  "settings.nek.modelEditor.budget": "Token budget",
+  "settings.nek.modelEditor.effortHint":
+    "Use adaptive thinking and send the selected level as output_config.effort.",
+  "settings.nek.modelEditor.managedEffortHint": "This model sends effort per message.",
+  "settings.nek.modelEditor.budgetHint":
+    "budget_tokens supports up to High. Saving in this mode removes custom mappings. Selecting Extra high or Max switches to effort.",
+  "settings.nek.modelEditor.repairEffort":
+    "Adaptive thinking is off, so the saved level mappings are inactive. Save the model to send effort instead.",
   "settings.nek.modelEditor.levels": "Available thinking levels",
   "settings.nek.modelEditor.rawValues": "Upstream raw values",
   "settings.nek.modelEditor.rawValuesHint":
-    "Override the raw value sent upstream for a level (such as a budget or effort); leave empty for nek's default mapping.",
+    "Override the value sent upstream for each level. Leave blank to use the default mapping.",
   "settings.nek.modelEditor.rawDefault": "Default mapping",
   "settings.nek.modelEditor.defaultLevel": "Default thinking level",
   "settings.nek.modelEditor.defaultLevelHint": "Stored in modelThinkingLevels in settings.json.",

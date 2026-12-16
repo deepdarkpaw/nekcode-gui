@@ -4,9 +4,12 @@
 import type { NekModelConfig, NekThinkingLevel } from "@zcode/shared/nek-protocol";
 import { analyzeBaseUrl } from "../../lib/baseUrl.js";
 import {
+  anthropicThinking,
   thinkingDraftFromModel,
   thinkingFieldsFromDraft,
   enabledThinkingLevels,
+  type ThinkingProvider,
+  type AnthropicThinkingMode,
   type ThinkingDraft,
 } from "../../lib/thinkingLevels.js";
 
@@ -25,6 +28,7 @@ export interface ModelDraft {
   maxValid: boolean;
   image: boolean;
   thinking: ThinkingDraft;
+  thinkingMode?: AnthropicThinkingMode;
   /** settings.modelThinkingLevels 中该模型的默认等级。 */
   defaultLevel: NekThinkingLevel | undefined;
   cost: Record<CostField, string>;
@@ -127,13 +131,35 @@ export function validateModelDraft(
   return errors;
 }
 
+/** 显示和保存共用同一决策；只在用户明确切到预算时移除不适用的自定义取值。 */
+export function thinkingFromDraft(
+  draft: ModelDraft,
+  original: NekModelConfig | undefined,
+  provider?: ThinkingProvider,
+) {
+  const fields = thinkingFieldsFromDraft(draft.thinking);
+  const anthropic = anthropicThinking(
+    { ...fields, api: draft.api, compat: original?.compat },
+    provider,
+    draft.thinkingMode ?? (original?.reasoning ? undefined : "new"),
+  );
+  if (anthropic?.mode === "budget" && draft.thinkingMode === "budget") {
+    fields.thinkingLevelMap = thinkingFieldsFromDraft({
+      ...draft.thinking,
+      raw: {},
+    }).thinkingLevelMap;
+  }
+  return { ...fields, ...anthropic };
+}
+
 /** 草稿 → 模型配置；保留原模型中 GUI 未编辑的字段（headers、compat、extra）。 */
 export function modelConfigFromDraft(
   draft: ModelDraft,
   original: NekModelConfig | undefined,
+  provider?: ThinkingProvider,
 ): NekModelConfig {
   const cost = costValues(draft.cost);
-  const thinking = thinkingFieldsFromDraft(draft.thinking);
+  const thinking = thinkingFromDraft(draft, original, provider);
   const config: NekModelConfig = {
     ...original,
     id: draft.id.trim(),
@@ -145,6 +171,7 @@ export function modelConfigFromDraft(
     input: draft.image ? ["text", "image"] : original?.input ? ["text"] : undefined,
     reasoning: thinking.reasoning || undefined,
     thinkingLevelMap: thinking.thinkingLevelMap,
+    compat: thinking.compat ?? original?.compat,
     cost: cost && cost !== "invalid" ? cost : undefined,
   };
   return Object.fromEntries(
