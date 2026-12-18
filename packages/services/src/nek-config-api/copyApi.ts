@@ -14,6 +14,7 @@
  * 跨平台：值原样搬运，不改写；预览对依赖源机器环境的值（环境变量、`!命令`、Windows 路径）
  * 给出提示（见 `copyPortability.ts`）。
  */
+import { addNekModelCopyPreview, NEK_COPY_DEFAULT_KEYS } from "@zcode/shared/nek-protocol";
 import type {
   NekConfigTarget,
   NekCopyItemResult,
@@ -25,6 +26,7 @@ import type {
 } from "@zcode/shared/nek-protocol";
 import { isPlainObject } from "../nek-agent/config/nekConfigDocuments.js";
 import { readModelsSnapshot } from "./modelsDocument.js";
+import { readModelScopeDocuments } from "./modelScopeSettings.js";
 import { writeModelsAndScope } from "./modelScopeWrite.js";
 import { mcpPath, modelsPath, settingsPath } from "./paths.js";
 import { patchSettingsDocument, readSettingsDocument } from "./settingsDocument.js";
@@ -52,17 +54,6 @@ export interface NekCopyGroup {
 export function copyItemKey(kind: NekCopyPreview["items"][number]["kind"], id: string): string {
   return `${kind}:${id}`;
 }
-
-/**
- * "默认模型与循环范围"：这些键作为一组复制，复制后目标与源一致。源没有 `enabledModels`
- * 表示不限范围（显示全部模型），目标上残留的旧范围必须一起删掉，否则新复制的模型在目标上被隐藏。
- */
-const DEFAULT_SETTING_KEYS = [
-  "defaultProvider",
-  "defaultModel",
-  "defaultThinkingLevel",
-  "enabledModels",
-] as const;
 
 /**
  * settings 补丁：合并后目标值与源值一致。补丁按嵌套对象逐键合并、`null` 删除，
@@ -177,10 +168,22 @@ export function createCopyGroup(runtime: NekConfigRuntime): NekCopyGroup {
         ),
       );
     }
-    if (selection.defaults) {
-      const raw = targetSettings.raw;
-      const conflict = DEFAULT_SETTING_KEYS.some((key) => raw[key] !== undefined);
-      items.push({ kind: "defaults", id: "defaults", conflict });
+    const preview: NekCopyPreview = { items };
+    if (selection.providers.length || selection.defaults) {
+      const { context } = targetModels;
+      const { project } = await readModelScopeDocuments(
+        runtime,
+        context,
+        selection.targetCwd,
+        targetSettings,
+      );
+      addNekModelCopyPreview(preview, {
+        agentDir: context.layout.agentDir,
+        defaults: selection.defaults,
+        source: (await settingsOf(from)).values,
+        target: targetSettings.values,
+        trustedProject: project?.values,
+      });
     }
     if (selection.compaction) {
       items.push({
@@ -189,7 +192,7 @@ export function createCopyGroup(runtime: NekConfigRuntime): NekCopyGroup {
         conflict: targetSettings.raw.compaction !== undefined,
       });
     }
-    return { items };
+    return preview;
   };
 
   const copy: NekCopyGroup["copy"] = async (from, to, selection, resolution) => {
@@ -257,14 +260,20 @@ export function createCopyGroup(runtime: NekConfigRuntime): NekCopyGroup {
             serializeMcpServers({ ...target.servers, [item.id]: config }),
           );
           written.push({ path: target.path, revision });
-        } else if (item.kind === "defaults" || item.kind === "compaction") {
-          const sourceSettings = await settingsOf(from);
+        } else if (
+          item.kind === "defaults" ||
+          item.kind === "modelScope" ||
+          item.kind === "compaction"
+        ) {
           const targetSettings = await settingsOf(to);
-          const patch = mirrorSettings(
-            item.kind === "defaults" ? DEFAULT_SETTING_KEYS : ["compaction"],
-            sourceSettings.raw,
-            targetSettings.raw,
-          );
+          const patch =
+            item.kind === "modelScope"
+              ? { enabledModels: null }
+              : mirrorSettings(
+                  item.kind === "defaults" ? NEK_COPY_DEFAULT_KEYS : ["compaction"],
+                  (await settingsOf(from)).raw,
+                  targetSettings.raw,
+                );
           if (Object.keys(patch).length === 0) {
             results.push({ key, status: "skipped", error: "the source has nothing to copy" });
             continue;

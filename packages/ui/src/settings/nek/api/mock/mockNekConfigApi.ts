@@ -412,7 +412,6 @@ export class MockNekConfigApi extends MockNekConfigApiBase implements INekConfig
       this.copyFailures.clear();
       const machine = this.machineOf(to);
       const before = new Map(machine.models.value.map((provider) => [provider.id, provider]));
-      const availableBefore = models.availableModels(machine);
       const touch = this.touchFor(to);
       const result = settings.copy(
         this.machineOf(from),
@@ -422,7 +421,7 @@ export class MockNekConfigApi extends MockNekConfigApiBase implements INekConfig
         touch,
         (key) => failures.get(key),
       );
-      const scope = mockModelScope(machine, availableBefore, selection.targetCwd);
+      // 与 writeModelsAndScope 一致：仅清理覆盖后失效的引用，不自动追加新模型。
       for (const provider of machine.models.value) {
         if (
           result.items.some(
@@ -435,7 +434,6 @@ export class MockNekConfigApi extends MockNekConfigApiBase implements INekConfig
             provider,
             selection.targetCwd,
             touch,
-            scope.models,
           );
         }
       }

@@ -29,7 +29,7 @@ import { LOCAL_TARGET, useNekConfigApi } from "../../api/NekSettingsContext.js";
 import { useModelScopeCwd } from "../../api/useModelScopeCwd.js";
 import { toNekConfigApiError } from "../../api/nekErrors.js";
 import { Segmented } from "../../components/inputs.js";
-import { CopyResults } from "./CopyResults.js";
+import { CopyModelSummary, CopyResults } from "./CopyResults.js";
 
 interface Sources {
   providers: Array<{ id: string; name: string }>;
@@ -137,6 +137,7 @@ export function CopyToHostDialog({
       toast(t("settings.nek.copy.partial", { failed, host: hostLabel }), { variant: "warning" });
       return;
     }
+    if (outcome.items.some((item) => item.status === "skipped")) return;
     toast(t("settings.nek.copy.done", { count: copied, host: hostLabel }));
     onOpenChange(false);
   };
@@ -166,11 +167,10 @@ export function CopyToHostDialog({
     selection.mcpServers.length +
     Number(selection.defaults) +
     Number(selection.compaction);
-  const copyCount = preview
-    ? preview.items.filter(
-        (item) => !item.conflict || resolution[copyItemKey(item)] === "overwrite",
-      ).length
-    : 0;
+  const selected = (preview?.items ?? []).filter(
+    (item) => !item.conflict || resolution[copyItemKey(item)] === "overwrite",
+  );
+  const copyCount = selected.length;
   /** 本次复制用到的决议（失败重试沿用同一份）。 */
   const resolutionOf = (): NekCopyResolution =>
     Object.fromEntries(
@@ -209,6 +209,14 @@ export function CopyToHostDialog({
                 <legend className="mb-1 text-ui-sm font-medium">
                   {t("settings.nek.copy.providers")}
                 </legend>
+                <CheckRow
+                  label={t("settings.nek.copy.defaults")}
+                  checked={selection.defaults}
+                  onChange={(defaults) => update({ defaults })}
+                />
+                <p className="mb-1 px-1 text-ui-sm text-foreground-subtle">
+                  {t("settings.nek.copy.defaultsHint")}
+                </p>
                 {sources.providers.map((provider) => (
                   <CheckRow
                     key={provider.id}
@@ -261,11 +269,6 @@ export function CopyToHostDialog({
                   />
                 ))}
                 <CheckRow
-                  label={t("settings.nek.copy.defaults")}
-                  checked={selection.defaults}
-                  onChange={(defaults) => update({ defaults })}
-                />
-                <CheckRow
                   label={t("settings.nek.copy.compaction")}
                   checked={selection.compaction}
                   onChange={(compaction) => update({ compaction })}
@@ -273,7 +276,10 @@ export function CopyToHostDialog({
               </fieldset>
             </>
           ) : null}
-          {preview ? (
+          {preview?.modelSettings && !result ? (
+            <CopyModelSummary settings={preview.modelSettings} selected={selected} />
+          ) : null}
+          {preview && !result ? (
             <ul
               aria-label={t("settings.nek.copy.previewLabel")}
               className="flex flex-col gap-1 rounded-xl border border-card-border bg-card p-2"
@@ -283,15 +289,32 @@ export function CopyToHostDialog({
                   <span className="rounded-sm bg-tag px-1 text-ui-xs text-foreground-subtle">
                     {t(`settings.nek.copy.kind.${item.kind}`)}
                   </span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-ui-sm">{item.id}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-ui-sm">
+                    {item.kind === "defaults"
+                      ? (preview.modelSettings?.source.defaultModel ??
+                        t("settings.nek.copy.noDefault"))
+                      : item.id}
+                  </span>
                   {item.conflict ? (
                     <Segmented<"overwrite" | "skip">
-                      ariaLabel={t("settings.nek.copy.conflictLabel", { id: item.id })}
+                      ariaLabel={t("settings.nek.copy.conflictLabel", {
+                        id:
+                          item.kind === "modelScope" || item.kind === "defaults"
+                            ? t(`settings.nek.copy.kind.${item.kind}`)
+                            : item.id,
+                      })}
                       value={resolution[copyItemKey(item)] ?? "skip"}
-                      options={[
-                        { value: "skip", label: t("settings.nek.copy.skip") },
-                        { value: "overwrite", label: t("settings.nek.copy.overwrite") },
-                      ]}
+                      options={
+                        item.kind === "modelScope"
+                          ? [
+                              { value: "skip", label: t("settings.nek.copy.keepScope") },
+                              { value: "overwrite", label: t("settings.nek.scoped.useAll") },
+                            ]
+                          : [
+                              { value: "skip", label: t("settings.nek.copy.skip") },
+                              { value: "overwrite", label: t("settings.nek.copy.overwrite") },
+                            ]
+                      }
                       onChange={(value) =>
                         setResolution((current) => ({ ...current, [copyItemKey(item)]: value }))
                       }
@@ -320,16 +343,20 @@ export function CopyToHostDialog({
           {result ? <CopyResults result={result} /> : null}
         </div>
         <DialogFooter>
-          {preview && !result ? (
-            <Button variant="ghost" className="sm:mr-auto" onClick={() => setPreview(null)}>
+          {preview || result ? (
+            <Button
+              variant="ghost"
+              className="sm:mr-auto"
+              onClick={() => {
+                setResult(null);
+                setPreview(null);
+              }}
+            >
               {t("settings.nek.copy.back")}
             </Button>
           ) : null}
           {result ? (
             <>
-              <Button variant="ghost" className="sm:mr-auto" onClick={() => setResult(null)}>
-                {t("settings.nek.copy.back")}
-              </Button>
               <Button variant="outline" onClick={() => onOpenChange(false)}>
                 {t("common.close")}
               </Button>
@@ -362,9 +389,14 @@ export function CopyToHostDialog({
                   disabled={count === 0}
                   disabledReason={t("settings.nek.copy.nothing")}
                   successFeedback="none"
-                  onClick={async () =>
-                    setPreview(await api.previewCopy(LOCAL_TARGET, target, selection))
-                  }
+                  onClick={async () => {
+                    const next = await api.previewCopy(LOCAL_TARGET, target, {
+                      ...selection,
+                      targetCwd,
+                    });
+                    setResolution({});
+                    setPreview(next);
+                  }}
                 >
                   {t("settings.nek.copy.preview", { count })}
                 </AsyncButton>

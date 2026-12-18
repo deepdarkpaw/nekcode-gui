@@ -7,6 +7,8 @@
 import {
   NEK_WEB_SEARCH_PROVIDERS,
   type NekConfigScope,
+  type NekCopyModelSettings,
+  type NekCopyPreview,
   type NekSettingsView,
 } from "./config-types.js";
 import { NEK_THINKING_LEVELS } from "./gui-rpc.js";
@@ -35,6 +37,54 @@ export const NEK_SETTINGS_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "hideThinkingBlock",
   "updateChannel",
 ] as const satisfies readonly Exclude<keyof NekSettingsView, "extra">[]);
+
+/** 同一组键用于判断复制冲突和镜像全局默认设置。 */
+export const NEK_COPY_DEFAULT_KEYS = [
+  "defaultProvider",
+  "defaultModel",
+  "defaultThinkingLevel",
+  "enabledModels",
+] as const;
+
+function copyModelSummary(settings: NekSettingsView): NekCopyModelSettings {
+  const { defaultProvider, defaultModel, enabledModels } = settings;
+  const scoped = Array.isArray(enabledModels) && enabledModels.length > 0;
+  if (typeof defaultModel !== "string" || !defaultModel) return { scoped };
+  return {
+    defaultModel:
+      typeof defaultProvider === "string" && defaultProvider
+        ? `${defaultProvider}/${defaultModel}`
+        : defaultModel,
+    scoped,
+  };
+}
+
+/** 复制服务商时，允许显式解除旧范围；不生成或追加第二份模型列表。 */
+export function addNekModelCopyPreview(
+  preview: NekCopyPreview,
+  input: {
+    agentDir: string;
+    defaults: boolean;
+    source: NekSettingsView;
+    target: NekSettingsView;
+    trustedProject?: NekSettingsView;
+  },
+): void {
+  const source = copyModelSummary(input.source);
+  const target = copyModelSummary(input.target);
+  preview.modelSettings = {
+    agentDir: input.agentDir,
+    source,
+    target,
+    projectScoped: !!input.trustedProject && copyModelSummary(input.trustedProject).scoped,
+  };
+  if (input.defaults) {
+    const conflict = NEK_COPY_DEFAULT_KEYS.some((key) => input.target[key] !== undefined);
+    preview.items.push({ kind: "defaults", id: "defaults", conflict });
+  } else if (target.scoped && !source.scoped) {
+    preview.items.push({ kind: "modelScope", id: "enabledModels", conflict: true });
+  }
+}
 
 export const NEK_COMPACTION_CONTENT_MINIMUMS = {
   thinkingMaxChars: 0,

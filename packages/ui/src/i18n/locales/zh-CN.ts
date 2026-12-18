@@ -2950,7 +2950,7 @@ const zhCN: Record<string, string> = {
   "settings.nek.defaultModel.thinkingHint": "只列出所选模型支持的等级。当前生效：{level}",
   "settings.nek.scoped.title": "循环范围",
   "settings.nek.scoped.description":
-    "对应 nek 的 enabledModels（CLI 的 /scoped-models）：快捷键切换模型只在这些模型间轮换，nek 也只把它们列给子代理选用。输入框旁的模型菜单不受影响，始终列出全部可用模型。拖动可调整顺序；不设置即不限制。",
+    "对应 nek 的 enabledModels（终端 /scoped-models）。范围生效时，终端 /model 默认只显示范围内的模型，按 Tab 可切到全部。范围也用于快捷键循环和子代理选模，不限制桌面端输入框的模型菜单。拖动可排序，留空则不限制。",
   "settings.nek.scoped.selected": "已选 {count} 个",
   "settings.nek.scoped.allModels": "未设置时在所有可用模型之间循环。",
   "settings.nek.scoped.pattern": "匹配模式",
@@ -3408,7 +3408,19 @@ const zhCN: Record<string, string> = {
   "settings.nek.hosts.install.copyCommand": "复制安装命令",
   "settings.nek.copy.title": "从本机复制到 {host}",
   "settings.nek.copy.description": "选择要复制的配置。同名项可以逐个选择覆盖或跳过。",
-  "settings.nek.copy.providers": "服务商",
+  "settings.nek.copy.providers": "服务商与模型",
+  "settings.nek.copy.defaultsHint":
+    "只复制服务商不会切换终端的默认模型。要同步默认模型、思考等级和循环范围，请勾选此项，并在有冲突时选择覆盖。",
+  "settings.nek.copy.destination": "目标目录：{path}",
+  "settings.nek.copy.keepDefault": "保留远端全局默认模型：{model}",
+  "settings.nek.copy.replaceDefault": "使用本机的全局默认模型：{model}",
+  "settings.nek.copy.noDefault": "未设置",
+  "settings.nek.copy.keepScope": "保留范围",
+  "settings.nek.copy.clearScope": "将清除远端全局循环范围，不再按该范围筛选模型。",
+  "settings.nek.copy.limitedScope":
+    "终端 /model 默认按循环范围筛选，可能看不到新模型。按 Tab 切到 all 可查看全部。",
+  "settings.nek.copy.projectScope":
+    "当前项目的 .nek/settings.json 单独限定了循环范围，优先于全局设置。在终端 /model 中按 Tab 可查看全部。",
   "settings.nek.copy.logins": "OAuth 登录",
   "settings.nek.copy.oauthWarning":
     "同一账号的刷新令牌会在两台机器之间轮换，可能导致其中一边需要重新登录。建议在远程主机上单独登录。",
@@ -3420,7 +3432,8 @@ const zhCN: Record<string, string> = {
   "settings.nek.copy.kind.provider": "服务商",
   "settings.nek.copy.kind.login": "登录",
   "settings.nek.copy.kind.mcpServer": "MCP",
-  "settings.nek.copy.kind.defaults": "默认模型",
+  "settings.nek.copy.kind.defaults": "默认模型与循环范围",
+  "settings.nek.copy.kind.modelScope": "全局循环范围",
   "settings.nek.copy.kind.compaction": "压缩",
   "settings.nek.copy.conflictLabel": "{id} 已存在",
   "settings.nek.copy.skip": "跳过",
@@ -3543,7 +3556,7 @@ const zhCN: Record<string, string> = {
   "settings.nek.machineReload.remote": "远端主机",
   "settings.nek.machineReload.requested": "已通知当前主机重新载入配置。",
   "settings.nek.machineReload.copyHint":
-    "复制会写入目标主机的配置，并请求已打开的任务重新载入；不会中断正在执行的回合。",
+    "复制后会通知该主机上已打开的桌面端任务重新载入。独立终端请重新启动 nek。",
   "settings.nek.advanced.reloadRun": "重新载入",
   "settings.nek.advanced.reloadResult":
     "已重新载入 {reloaded} 个任务，{deferred} 个将于本轮结束后生效",

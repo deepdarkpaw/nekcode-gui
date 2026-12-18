@@ -18,6 +18,7 @@ import type {
   NekYamlReadResult,
 } from "@zcode/shared/nek-protocol";
 import {
+  addNekModelCopyPreview,
   annotateAgentPresetOverrides,
   builtinAgentPresetEntries,
   effectiveAgentPresetTools,
@@ -315,11 +316,16 @@ export function previewCopy(
       conflict: id in to.mcp.value,
     })),
   ];
-  if (selection.defaults) {
-    items.push({
-      kind: "defaults",
-      id: "defaults",
-      conflict: Boolean(to.settings.value.defaultModel),
+  const preview: NekCopyPreview = { items };
+  if (selection.providers.length || selection.defaults) {
+    const cwd = selection.targetCwd;
+    const trusted = cwd && resolveNekProjectTrust(projectTrust(to, cwd)).trusted;
+    addNekModelCopyPreview(preview, {
+      agentDir: to.agentDir,
+      defaults: selection.defaults,
+      source: from.settings.value,
+      target: to.settings.value,
+      trustedProject: trusted ? to.projectSettings.get(cwd)?.value : undefined,
     });
   }
   if (selection.compaction) {
@@ -329,8 +335,7 @@ export function previewCopy(
       conflict: Boolean(to.settings.value.compaction),
     });
   }
-  void from;
-  return { items };
+  return preview;
 }
 
 export function copy(
@@ -380,6 +385,8 @@ function applyCopyItem(from: MockMachine, to: MockMachine, kind: string, id: str
     if (server) {
       to.mcp.value = { ...to.mcp.value, [id]: clone(server) };
     }
+  } else if (kind === "modelScope") {
+    delete to.settings.value.enabledModels;
   } else if (kind === "defaults") {
     const { defaultProvider, defaultModel, defaultThinkingLevel, enabledModels } =
       from.settings.value;

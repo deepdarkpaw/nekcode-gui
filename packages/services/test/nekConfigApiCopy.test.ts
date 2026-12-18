@@ -5,6 +5,8 @@ import type { NekCopySelection } from "@zcode/shared/nek-protocol";
 import {
   AGENT_DIR,
   LOCAL,
+  PROJECT,
+  PROJECT_DIR,
   REMOTE,
   REMOTE_AGENT_DIR,
   createHarness,
@@ -228,6 +230,78 @@ test("copy returns a per-item result instead of throwing midway", async () => {
   assert.ok(login);
   assert.equal(login.status, "failed");
   assert.match(login.error ?? "", /consent required/);
+});
+
+test("copy offers to clear an old global scope without replacing the remote default", async (t) => {
+  const projectSettings = join(PROJECT_DIR, "settings.json");
+  const project = JSON.stringify({ enabledModels: ["shared/old"] });
+  const defaults = { defaultProvider: "shared", defaultModel: "old", defaultThinkingLevel: "high" };
+  const remote = { ...defaults, enabledModels: ["shared/old"] };
+  const provider = { api: "openai-completions", baseUrl: "http://test", apiKey: "private-fixture" };
+  const models = (...ids: string[]) =>
+    JSON.stringify({
+      providers: { shared: { ...provider, models: ids.map((id) => ({ id })) } },
+    });
+  const h = createHarness({
+    localFiles: {
+      [localModels]: models("old", "new"),
+      [localSettings]: JSON.stringify({
+        defaultProvider: "shared",
+        defaultModel: "new",
+        enabledModels: [],
+      }),
+    },
+    remoteFiles: {
+      [remoteModels]: models("old"),
+      [remoteSettings]: JSON.stringify(remote),
+      [projectSettings]: project,
+    },
+  });
+  t.after(() => h.api.dispose());
+  const request = {
+    providers: ["shared"],
+    logins: [],
+    mcpServers: [],
+    defaults: false,
+    compaction: false,
+    targetCwd: PROJECT,
+  };
+  h.control.projectTrusted = false;
+  const preview = await h.api.previewCopy(LOCAL, REMOTE, request);
+  assert.deepEqual(preview.modelSettings, {
+    agentDir: REMOTE_AGENT_DIR,
+    source: { defaultModel: "shared/new", scoped: false },
+    target: { defaultModel: "shared/old", scoped: true },
+    projectScoped: false,
+  });
+  assert.deepEqual(preview.items, [
+    { kind: "provider", id: "shared", conflict: true },
+    { kind: "modelScope", id: "enabledModels", conflict: true },
+  ]);
+  assert.ok(!JSON.stringify(preview).includes("private-fixture"));
+  assert.equal(h.remote.writes.length, 0);
+  h.control.projectTrusted = true;
+  assert.equal(
+    (await h.api.previewCopy(LOCAL, REMOTE, request)).modelSettings?.projectScoped,
+    true,
+  );
+  const keep = await h.api.copy(LOCAL, REMOTE, request, { "provider:shared": "overwrite" });
+  assert.deepEqual(
+    keep.items.map((item) => item.status),
+    ["copied", "skipped"],
+  );
+  assert.match(h.remote.files.get(remoteModels)!, /"new"/);
+  assert.deepEqual(readJson(h.remote, remoteSettings), remote);
+  const clear = await h.api.copy(LOCAL, REMOTE, request, {
+    "modelScope:enabledModels": "overwrite",
+  });
+  assert.deepEqual(
+    clear.items.map((item) => item.status),
+    ["skipped", "copied"],
+  );
+  assert.deepEqual(readJson(h.remote, remoteSettings), defaults);
+  assert.equal(h.remote.files.get(projectSettings), project);
+  assert.equal((await h.api.previewCopy(LOCAL, REMOTE, request)).items.length, 1);
 });
 
 test("copying defaults mirrors the source: no scope on the source clears the stale target scope", async () => {

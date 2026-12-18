@@ -3136,7 +3136,7 @@ const enUS: Record<string, string> = {
     "Only levels supported by the selected model are listed. In effect: {level}",
   "settings.nek.scoped.title": "Scoped models",
   "settings.nek.scoped.description":
-    "nek's enabledModels (/scoped-models in the CLI): the model-cycling shortcut rotates only through these models, and nek offers only these models to subagents. The model menu next to the input is not affected and always lists all available models. Drag to reorder; leave empty for no restriction.",
+    "This is nek’s enabledModels (/scoped-models in the terminal). When active, /model opens on the scoped list. Press Tab to see all models. The scope also applies to cycling and subagent model choices, but not to the desktop composer menu. Drag to reorder or leave empty for no restriction.",
   "settings.nek.scoped.selected": "{count} selected",
   "settings.nek.scoped.allModels": "When empty, cycling covers all available models.",
   "settings.nek.scoped.pattern": "Pattern",
@@ -3645,7 +3645,20 @@ const enUS: Record<string, string> = {
   "settings.nek.copy.title": "Copy from this computer to {host}",
   "settings.nek.copy.description":
     "Choose what to copy. For items that already exist you can overwrite or skip each one.",
-  "settings.nek.copy.providers": "Providers",
+  "settings.nek.copy.providers": "Providers and models",
+  "settings.nek.copy.defaultsHint":
+    "Copying providers alone won’t switch the terminal’s default model. Select this option and overwrite any conflict to copy the default model, thinking level and scope.",
+  "settings.nek.copy.destination": "Destination: {path}",
+  "settings.nek.copy.keepDefault": "Keep the remote global default model: {model}",
+  "settings.nek.copy.replaceDefault": "Use the local global default model: {model}",
+  "settings.nek.copy.noDefault": "Not set",
+  "settings.nek.copy.keepScope": "Keep scope",
+  "settings.nek.copy.clearScope":
+    "The remote global model scope will be cleared. It will no longer filter models.",
+  "settings.nek.copy.limitedScope":
+    "In the terminal, /model opens on the scoped list, which may hide new models. Press Tab to switch to all.",
+  "settings.nek.copy.projectScope":
+    "This project’s .nek/settings.json sets a model scope that overrides the global setting. Press Tab in /model to see all models.",
   "settings.nek.copy.logins": "OAuth sign-ins",
   "settings.nek.copy.oauthWarning":
     "The same account's refresh token rotates between machines, which may sign one of them out. Signing in separately on the remote host is recommended.",
@@ -3657,7 +3670,8 @@ const enUS: Record<string, string> = {
   "settings.nek.copy.kind.provider": "Provider",
   "settings.nek.copy.kind.login": "Sign-in",
   "settings.nek.copy.kind.mcpServer": "MCP",
-  "settings.nek.copy.kind.defaults": "Defaults",
+  "settings.nek.copy.kind.defaults": "Default model and scoped models",
+  "settings.nek.copy.kind.modelScope": "Global model scope",
   "settings.nek.copy.kind.compaction": "Compaction",
   "settings.nek.copy.conflictLabel": "{id} already exists",
   "settings.nek.copy.skip": "Skip",
@@ -3789,7 +3803,7 @@ const enUS: Record<string, string> = {
   "settings.nek.machineReload.remote": "Remote host",
   "settings.nek.machineReload.requested": "A configuration reload was requested on this host.",
   "settings.nek.machineReload.copyHint":
-    "Copy writes the destination host’s configuration and requests a reload in its open tasks without interrupting a running turn.",
+    "Open desktop tasks on this host will be notified to reload. Restart nek in any separate terminal.",
   "settings.nek.advanced.reloadRun": "Reload",
   "settings.nek.advanced.reloadResult":
     "Reloaded {reloaded} tasks; {deferred} will reload after the current turn",

@@ -389,9 +389,22 @@ export type NekCopyWarning =
   | { kind: "command" }
   | { kind: "windowsPath" };
 
+/** 只传模型选择相关的摘要，不把包含密钥的 settings 文档返回给复制对话框。 */
+export interface NekCopyModelSettings {
+  defaultModel?: string;
+  scoped: boolean;
+}
+
 export interface NekCopyPreview {
+  modelSettings?: {
+    agentDir: string;
+    source: NekCopyModelSettings;
+    target: NekCopyModelSettings;
+    /** 受信任的目标项目显式配置了自己的非空范围。 */
+    projectScoped: boolean;
+  };
   items: Array<{
-    kind: "provider" | "login" | "mcpServer" | "defaults" | "compaction";
+    kind: "provider" | "login" | "mcpServer" | "defaults" | "modelScope" | "compaction";
     id: string;
     /** 目标机器已存在同名项。 */
     conflict: boolean;

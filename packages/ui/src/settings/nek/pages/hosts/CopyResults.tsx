@@ -1,9 +1,49 @@
 /**
  * 复制到远程的逐项结果：成功 / 跳过 / 失败（失败给出原因，可整批重试）。
  */
-import { CheckIcon, MinusIcon, XIcon } from "lucide-react";
-import type { NekCopyItemResult, NekCopyResult } from "@zcode/shared/nek-protocol";
+import { AlertTriangleIcon, CheckIcon, MinusIcon, XIcon } from "lucide-react";
+import type { NekCopyItemResult, NekCopyPreview, NekCopyResult } from "@zcode/shared/nek-protocol";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+
+/** 预览按实际决议显示。即使勾选了默认模型，跳过冲突仍会保留远端范围。 */
+export function CopyModelSummary({
+  settings,
+  selected,
+}: {
+  settings: NonNullable<NekCopyPreview["modelSettings"]>;
+  selected: NekCopyPreview["items"];
+}) {
+  const { intl } = useZCodeIntl();
+  const t = (id: string, values?: Record<string, string>) => intl.formatMessage({ id }, values);
+  const useSource = selected.some((item) => item.kind === "defaults");
+  const next = useSource ? settings.source : settings.target;
+  const clearScope =
+    selected.some((item) => item.kind === "modelScope") ||
+    (useSource && settings.target.scoped && !next.scoped);
+  return (
+    <div className="flex flex-col gap-1 text-ui-sm text-foreground-subtle" role="status">
+      <p className="break-all font-mono">
+        {t("settings.nek.copy.destination", { path: settings.agentDir })}
+      </p>
+      <p className="break-all">
+        {t(useSource ? "settings.nek.copy.replaceDefault" : "settings.nek.copy.keepDefault", {
+          model: next.defaultModel ?? t("settings.nek.copy.noDefault"),
+        })}
+      </p>
+      {clearScope ? <p>{t("settings.nek.copy.clearScope")}</p> : null}
+      {settings.projectScoped || (next.scoped && !clearScope) ? (
+        <p className="flex items-start gap-2 text-foreground">
+          <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden="true" />
+          {t(
+            settings.projectScoped
+              ? "settings.nek.copy.projectScope"
+              : "settings.nek.copy.limitedScope",
+          )}
+        </p>
+      ) : null}
+    </div>
+  );
+}
 
 /** `<kind>:<id>` → 展示用的两段；id 里允许出现冒号，所以只切第一个。 */
 function parseCopyItemKey(key: string): { kind: string; id: string } {
@@ -47,9 +87,15 @@ export function CopyResults({ result }: { result: NekCopyResult }) {
               <span className="rounded-sm bg-tag px-1 text-ui-xs text-foreground-subtle">
                 {t(`settings.nek.copy.kind.${parsed.kind}`)}
               </span>
-              <span className="min-w-0 flex-1 truncate font-mono text-ui-sm">{parsed.id}</span>
-              <span className="text-ui-xs text-foreground-subtle">
-                {t(`settings.nek.copy.status.${item.status}`)}
+              {parsed.kind === "provider" ||
+              parsed.kind === "login" ||
+              parsed.kind === "mcpServer" ? (
+                <span className="min-w-0 truncate font-mono text-ui-sm">{parsed.id}</span>
+              ) : null}
+              <span className="ml-auto text-ui-xs text-foreground-subtle">
+                {parsed.kind === "modelScope" && item.status === "copied"
+                  ? t("settings.nek.scoped.useAll")
+                  : t(`settings.nek.copy.status.${item.status}`)}
               </span>
               {item.error ? (
                 <span className="w-full text-ui-xs text-destructive">{item.error}</span>
