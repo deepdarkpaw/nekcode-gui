@@ -5,11 +5,11 @@
  * 读、`.tmp` + rename 原子写、stat、listDir、remove、rename，以及 settings 用的
  * `proper-lockfile` 同款 `<file>.lock` 目录锁（与远端 nek 进程互斥）。
  *
- * 远端运行时由 {@link detectRemoteConfigRuntime} 显式给出：Node 与启动参数取自远端
- * `nek gui-info`（运行 nek 的那份 Node，版本有保证），home / agentDir 在与 nek 进程相同的
- * `sh -l` 环境里探测。不在 PATH 上猜 Node：系统自带的旧 Node（例如 v12）跑不了配置脚本。
+ * 远端运行时由 {@link detectRemoteConfigRuntime} 显式给出：Node、启动参数和配置目录都取自
+ * 登录 shell 里的 `nek gui-info`。不能在另一份 shell 环境里重新查找 Node 或推算配置目录。
  */
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { NekGuiInfo } from "@zcode/shared/nek-protocol";
 import type { NekRpcProcessHandle } from "../nek-agent/nekRpcClient.js";
@@ -58,11 +58,8 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
-/**
- * 远端目录探测（纯 shell）：输出 `$HOME` 与 `$NEK_CODING_AGENT_DIR` 两行。
- * 与 {@link createRemoteNekConfigHostExecutor} 启动 nek 用同一个 `sh -l` 环境，两边的 agentDir 一致。
- */
-const REMOTE_PROBE_SCRIPT = 'printf "%s\\n" "${HOME-}" "${NEK_CODING_AGENT_DIR-}"';
+/** HOME 仅用于主目录相关操作，不能拿它替代 nek 在交互式登录环境中选定的 agentDir。 */
+const REMOTE_PROBE_SCRIPT = 'printf "%s\\n" "${HOME-}"';
 
 const REMOTE_SCRIPT = String.raw`
 const fs = require("node:fs");
@@ -213,14 +210,25 @@ function readMetadata(target, maxBytes) {
   }
 })();`;
 
-/**
- * 远端配置运行时：Node 与启动参数来自已检测通过的 `gui-info`，home / agentDir 由 shell 探测。
- * Node 不能在 PATH 上另找——那可能是系统的旧版本，跟运行 nek 的不是同一份。
- */
+/** 相对目录会随 SSH 命令或工作区的 cwd 变化，不能用于跨进程共享配置。 */
 export async function detectRemoteConfigRuntime(
   connection: NekRemoteConfigConnection,
-  nek: Pick<NekGuiInfo, "node" | "launch" | "platform">,
+  nek: Pick<NekGuiInfo, "node" | "launch" | "platform" | "agentDir">,
 ): Promise<NekRemoteConfigRuntime> {
+  const { agentDir } = nek;
+  if (
+    typeof agentDir !== "string" ||
+    !posix.isAbsolute(agentDir) ||
+    agentDir.includes("\0") ||
+    /[\\\r\n]/u.test(agentDir)
+  ) {
+    throw new Error(
+      "远端 nek gui-info 未返回有效的 agentDir 绝对路径，请检查 NEK_CODING_AGENT_DIR",
+    );
+  }
+  if (!nek.node.path.trim()) {
+    throw new Error(`远端 nek gui-info 没有给出 Node 路径，无法读写 ${agentDir} 下的 nek 配置`);
+  }
   const result = await runRemoteConfigCommand(
     connection,
     `sh -lc ${shellQuote(REMOTE_PROBE_SCRIPT)}`,
@@ -228,16 +236,10 @@ export async function detectRemoteConfigRuntime(
   if (result.code !== 0) {
     throw new Error(result.stderr || `远端环境探测失败，退出码 ${result.code}`);
   }
-  const [home = "", configuredAgentDir = ""] = result.stdout.split(/\r?\n/u);
-  if (!home.trim()) throw new Error("远端环境探测失败：拿不到 $HOME");
-  const agentDir = configuredAgentDir.trim()
-    ? configuredAgentDir.trim().replace(/^~(?=\/|$)/u, home.trim())
-    : `${home.trim()}/.nek/agent`;
-  if (!nek.node.path.trim()) {
-    throw new Error(`远端 nek gui-info 没有给出 Node 路径，无法读写 ${agentDir} 下的 nek 配置`);
-  }
+  const home = result.stdout.trimEnd().split(/\r?\n/u).at(-1);
+  if (!home || !posix.isAbsolute(home)) throw new Error("远端环境探测失败：拿不到 $HOME");
   return {
-    home: home.trim(),
+    home,
     agentDir,
     node: nek.node.path,
     launchArgs: [...nek.launch.args],
@@ -372,12 +374,15 @@ export function createRemoteNekConfigHostExecutor(
     },
   };
 
-  // 与 gui-info 的约定一致：直接用那份 Node + launch.args 启动，不再经 PATH 上的启动器挑 Node。
+  // 非交互式 sh 未必会加载用户的 .bashrc，显式绑定到与文件操作相同的目录。
   const spawnNek = async (args: readonly string[]): Promise<NekRpcProcessHandle> => {
-    const command = [runtime.node, ...runtime.launchArgs, ...args].map((value) =>
-      shellQuote(value),
-    );
-    const stream = await connection.exec(`sh -lc ${shellQuote(`exec ${command.join(" ")}`)}`);
+    const command = [
+      `NEK_CODING_AGENT_DIR=${runtime.agentDir}`,
+      runtime.node,
+      ...runtime.launchArgs,
+      ...args,
+    ].map(shellQuote);
+    const stream = await connection.exec(`sh -lc ${shellQuote(`exec env ${command.join(" ")}`)}`);
     const onExit = (
       listener: (info: { code: number | null; signal: NodeJS.Signals | null }) => void,
     ) => {

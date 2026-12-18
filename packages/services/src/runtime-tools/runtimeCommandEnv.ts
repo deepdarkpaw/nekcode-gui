@@ -46,6 +46,8 @@ function resolveWindowsNodePaths(env: NodeJS.ProcessEnv): string[] {
 }
 
 const INHERITED_LOGIN_SHELL_ENV_KEY_PATTERNS = [
+  // gui-server 与登录 shell 中的 nek 必须使用同一个配置目录，不透传其它 NEK_* 变量。
+  /^NEK_CODING_AGENT_DIR$/,
   /^KUBECONFIG$/i,
   /^KUBE_CONFIG_PATH$/i,
   /^KUBECTL_KUBECONFIG$/i,

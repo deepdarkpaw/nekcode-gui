@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { createLocalNekConfigHostExecutor, NekConfigApi } from "../src/nek-config-api/index.js";
+import { buildRuntimeProcessEnvPatch } from "../src/runtime-tools/runtimeCommandEnv.js";
 import {
   announcementPath,
   writeReloadAnnouncement,
@@ -31,6 +32,7 @@ function base64PayloadOf(command: string): string[] {
 
 /** 远端 `nek gui-info` 给出的启动信息：Node 不在 PATH 上（例如系统 PATH 里只有旧版 node）。 */
 const NEK_INFO = {
+  agentDir: "/home/remote/.nek/agent",
   node: { path: "/home/remote/.local/share/pi-node/bin/node", version: "v22.23.1" },
   launch: { args: ["--import", "file:///opt/nek/resolver.ts", "/opt/nek/cli.ts"] },
   platform: "linux",
@@ -95,7 +97,8 @@ function fakeConnection(options: { fail?: boolean } = {}): FakeRemote {
       } else if (operation === "listDir") {
         value = [{ name: "settings.json", isDirectory: false }];
       }
-      const probe = ["/home/remote", "/home/remote/.nek/agent"];
+      // 非交互登录时 HOME 正常，但没有 .bashrc 里设定的 NEK_CODING_AGENT_DIR。
+      const probe = "/home/remote\n";
       setImmediate(() => {
         // ssh2 的退出码可能先于最后一段输出到达：先报退出码，再写输出。
         if (options.fail) {
@@ -108,7 +111,7 @@ function fakeConnection(options: { fail?: boolean } = {}): FakeRemote {
         }
         for (const listener of listeners) listener(0);
         setImmediate(() => {
-          stdout.end(isProbe ? `${probe.join("\n")}\n` : JSON.stringify({ ok: true, value }));
+          stdout.end(isProbe ? probe : JSON.stringify({ ok: true, value }));
           stderr.end();
         });
       });
@@ -158,20 +161,34 @@ test("remote executor runs config primitives on a connected target", async () =>
   }
 });
 
-test("remote executor starts nek with gui-info's node and launch args through one nested sh", async () => {
+test("remote settings, control RPC and gui-server share the login shell's nek directory", async () => {
+  const agentDir = "/home/remote/nek's config/$agent";
   const fake = fakeConnection();
-  const runtime = await detectRemoteConfigRuntime(fake.connection, NEK_INFO);
+  const runtime = await detectRemoteConfigRuntime(fake.connection, { ...NEK_INFO, agentDir });
   const executor = createRemoteNekConfigHostExecutor({
     id: "remote:box",
     runtime,
     connection: fake.connection,
   });
+  const patch = buildRuntimeProcessEnvPatch(
+    { HOME: runtime.home },
+    { NEK_CODING_AGENT_DIR: agentDir, NEK_API_KEY: "not-inherited", NODE_OPTIONS: "blocked" },
+    { platform: "linux" },
+  );
+  assert.equal(patch.NEK_API_KEY, undefined);
+  assert.equal(patch.NODE_OPTIONS, undefined);
+  assert.equal(patch.NEK_CODING_AGENT_DIR, agentDir);
+  assert.equal(executor.agentDir(), agentDir);
+  await executor.writeFileAtomic(join(executor.agentDir(), "models.json"), "{}");
+  assert.deepEqual([...fake.files.keys()], [`${agentDir}/models.json`]);
   await executor.spawnNek(["--mode", "rpc", "--control"]);
   const command = fake.commands.at(-1) ?? "";
   const [shell, flag, script = ""] = posixWords(command);
   assert.deepEqual([shell, flag], ["sh", "-lc"]);
   assert.deepEqual(posixWords(script), [
     "exec",
+    "env",
+    `NEK_CODING_AGENT_DIR=${agentDir}`,
     NEK_INFO.node.path,
     ...NEK_INFO.launch.args,
     "--mode",
@@ -271,6 +288,17 @@ test("remote executor exposes remote command failures", async () => {
     () => detectRemoteConfigRuntime(fake.connection, NEK_INFO),
     /remote failure/u,
   );
+});
+
+test("remote runtime rejects a missing or ambiguous agentDir instead of writing to HOME", async () => {
+  const fake = fakeConnection();
+  for (const agentDir of ["", "./agent", "~/unexpanded", "/tmp/not\na/path", "/etc/back\\slash"]) {
+    await assert.rejects(
+      detectRemoteConfigRuntime(fake.connection, { ...NEK_INFO, agentDir }),
+      /agentDir/u,
+    );
+  }
+  assert.equal(fake.commands.length, 0);
 });
 
 test("remote runtime detection fails loudly when gui-info has no node path", async () => {
