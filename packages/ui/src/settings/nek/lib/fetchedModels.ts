@@ -44,18 +44,44 @@ function rowFromRemote(
   alreadyAdded: boolean,
 ): FetchedModelRow {
   const source: MetadataSource = hasApiMetadata(remote) ? "api" : catalog ? "catalog" : "default";
+  const name = remote.name?.trim();
+  const reasoning = remote.reasoning ?? catalog?.reasoning ?? false;
   return {
     id: remote.id,
-    name: remote.name ?? catalog?.name,
+    name: name && name.toLowerCase() !== remote.id.toLowerCase() ? name : catalog?.name,
     contextWindow: remote.contextWindow ?? catalog?.contextWindow ?? NEK_DEFAULT_CONTEXT_WINDOW,
     maxTokens: remote.maxTokens ?? catalog?.maxTokens ?? NEK_DEFAULT_MAX_TOKENS,
-    reasoning: remote.reasoning ?? catalog?.reasoning ?? false,
-    thinkingLevels: remote.thinkingLevels ?? catalog?.thinkingLevels ?? [],
-    ...(catalog?.thinkingLevelMap ? { thinkingLevelMap: catalog.thinkingLevelMap } : {}),
+    reasoning,
+    thinkingLevels: reasoning
+      ? (remote.thinkingLevels ?? (catalog?.reasoning ? catalog.thinkingLevels : []))
+      : [],
+    ...(reasoning && catalog?.thinkingLevelMap
+      ? { thinkingLevelMap: catalog.thinkingLevelMap }
+      : {}),
     input: remote.input ?? catalog?.input ?? ["text"],
     source,
     alreadyAdded,
   };
+}
+
+/** 同名模型优先本服务商，其次原厂。其他网关的窗口、别名和思考映射只适用于该网关。 */
+const NATIVE_PROVIDERS = new Set([
+  "anthropic",
+  "deepseek",
+  "google",
+  "minimax",
+  "mistral",
+  "moonshotai",
+  "openai",
+  "xai",
+  "xiaomi",
+  "zai",
+]);
+
+function catalogPriority(model: NekCatalogModel, provider?: ThinkingProvider): number {
+  if (model.provider === provider?.id) return 3;
+  if (NATIVE_PROVIDERS.has(model.provider)) return 2;
+  return model.api === provider?.api ? 1 : 0;
 }
 
 /** 合并接口结果与内置目录；按接口顺序，去重。 */
@@ -63,8 +89,17 @@ export function mergeFetchedModels(
   remote: readonly NekRemoteModel[],
   catalog: readonly NekCatalogModel[],
   existingIds: ReadonlySet<string>,
+  provider?: ThinkingProvider,
 ): FetchedModelRow[] {
-  const catalogById = new Map(catalog.map((model) => [model.id, model]));
+  const catalogById = new Map<string, NekCatalogModel>();
+  for (const candidate of catalog) {
+    const current = catalogById.get(candidate.id);
+    if (current) {
+      const delta = catalogPriority(candidate, provider) - catalogPriority(current, provider);
+      if (delta < 0 || (delta === 0 && candidate.provider >= current.provider)) continue;
+    }
+    catalogById.set(candidate.id, candidate);
+  }
   const seen = new Set<string>();
   const rows: FetchedModelRow[] = [];
   for (const model of remote) {
@@ -72,7 +107,11 @@ export function mergeFetchedModels(
       continue;
     }
     seen.add(model.id);
-    rows.push(rowFromRemote(model, catalogById.get(model.id), existingIds.has(model.id)));
+    const canonical = catalogById.get(model.id.toLowerCase());
+    const match =
+      catalogById.get(model.id) ??
+      (canonical && NATIVE_PROVIDERS.has(canonical.provider) ? canonical : undefined);
+    rows.push(rowFromRemote(model, match, existingIds.has(model.id)));
   }
   return rows;
 }

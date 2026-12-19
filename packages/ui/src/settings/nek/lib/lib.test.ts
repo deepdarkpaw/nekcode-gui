@@ -220,6 +220,69 @@ describe("fetchedModels", () => {
     expect(rows[2]).toMatchObject({ contextWindow: 128_000, maxTokens: 16_384 });
   });
 
+  it("uses the native catalog rather than another gateway's defaults in either order", () => {
+    const native: NekCatalogModel = {
+      ...catalog[0]!,
+      provider: "google",
+      api: "google-generative-ai",
+      id: "gemini-4-neon",
+      name: "Gemini 4 Neon",
+      contextWindow: 1_048_576,
+      maxTokens: 65_536,
+      input: ["text", "image"],
+      reasoning: true,
+      thinkingLevels: ["low", "medium", "high", "xhigh"],
+      thinkingLevelMap: { off: null, minimal: null, xhigh: "xhigh", max: null },
+    };
+    const gateway = { ...catalog[0]!, provider: "gateway", id: native.id, name: "Other alias" };
+    for (const entries of [
+      [native, gateway],
+      [gateway, native],
+    ]) {
+      const [row] = mergeFetchedModels(
+        [{ id: native.id, name: native.id, reasoning: true }],
+        entries,
+        new Set(),
+      );
+      expect(modelConfigFromRow(row!)).toMatchObject({
+        name: native.name,
+        contextWindow: native.contextWindow,
+        maxTokens: native.maxTokens,
+        thinkingLevelMap: native.thinkingLevelMap,
+        input: native.input,
+      });
+      const [specific] = mergeFetchedModels([{ id: native.id }], entries, new Set(), {
+        id: gateway.provider,
+        api: gateway.api,
+      });
+      expect(specific?.name).toBe(gateway.name);
+    }
+  });
+
+  it("preserves the gateway id, real display name, explicit limits and disabled reasoning", () => {
+    const [row] = mergeFetchedModels(
+      [{ id: "Kimi-K3", name: "Personal Kimi", maxTokens: 2048, reasoning: false }],
+      [
+        {
+          ...catalog[0]!,
+          provider: "moonshotai",
+          id: "kimi-k3",
+          name: "Kimi K3",
+          reasoning: true,
+          thinkingLevels: ["high"],
+        },
+      ],
+      new Set(),
+    );
+    expect(row).toMatchObject({
+      id: "Kimi-K3",
+      name: "Personal Kimi",
+      contextWindow: 1_000_000,
+      maxTokens: 2048,
+      thinkingLevels: [],
+    });
+  });
+
   it("converts rows to model configs with unsupported levels as null", () => {
     const [row] = mergeFetchedModels(
       [{ id: "r", reasoning: true, thinkingLevels: ["off", "high"] }],

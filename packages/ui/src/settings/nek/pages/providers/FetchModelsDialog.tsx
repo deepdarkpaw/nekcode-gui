@@ -74,14 +74,13 @@ function useFetchedModels(open: boolean, provider: NekProviderView, attempt: num
           }
           return;
         }
-        const catalog = await api.getModelCatalog(
-          target,
-          result.models.map((model) => model.id),
-        );
+        // Some gateways capitalize IDs (e.g. Kimi-K3). Only metadata lookup is case-folded.
+        const ids = new Set(result.models.flatMap(({ id }) => [id, id.toLowerCase()]));
+        const catalog = ids.size ? await api.getModelCatalog(target, [...ids]) : [];
         if (!cancelled) {
           setState({
             status: "ready",
-            rows: mergeFetchedModels(result.models, catalog, existing),
+            rows: mergeFetchedModels(result.models, catalog, existing, provider),
             endpoint: result.endpoint,
           });
         }
