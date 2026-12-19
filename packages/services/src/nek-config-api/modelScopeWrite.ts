@@ -1,6 +1,6 @@
 import type { NekConfigRevision, NekConfigTarget } from "@zcode/shared/nek-protocol";
 import { readCheckedDocument, writeTextDocument } from "./documents.js";
-import { asNekConfigError, conflict, ioError } from "./errors.js";
+import { asNekConfigError, conflict, ioError, NekConfigError } from "./errors.js";
 import { modelScopeReferenceEdit, type ModelScopeRename } from "./modelScopeReferences.js";
 import {
   modelScopePatterns,
@@ -75,11 +75,27 @@ export async function writeModelsAndScope(
     }
     // nek 只读 models.json；沿用原有写前 revision 校验，不覆盖 CLI/GUI 的并发文件修改。
     await readCheckedDocument(context.executor, snapshot.path, options.revision);
-    const revision = await writeTextDocument(context.executor, snapshot.path, candidate.text);
+    const revision = await writeTextDocument(
+      context.executor,
+      snapshot.path,
+      candidate.text,
+      options.revision,
+    );
     written.push({ path: snapshot.path, revision });
     return { revision, written };
   } catch (error) {
-    if (!written.length) throw error;
+    if (!written.length) {
+      if (!(error instanceof Error)) throw error;
+      const { code, syscall } = error as NodeJS.ErrnoException;
+      if (syscall === "rename" && (code === "EPERM" || code === "EBUSY" || code === "EACCES")) {
+        throw new NekConfigError(
+          "io",
+          `Cannot replace models.json (${code}). Check file locks and permissions, then retry.`,
+          { modelFileReplace: code },
+        );
+      }
+      throw error;
+    }
     await runtime.publishWrite(target, written);
     throw ioError(
       `Model settings were saved in ${written.map(({ path }) => path).join(", ")}, but the model save did not complete: ${asNekConfigError(error).message}. Reload the configuration and retry.`,

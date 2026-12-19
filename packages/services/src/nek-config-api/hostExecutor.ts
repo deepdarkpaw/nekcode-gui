@@ -58,8 +58,12 @@ export interface NekConfigHostExecutor {
   readonly id: string;
   /** 读文本；文件不存在返回 `null`（不把"缺失"当错误）。 */
   readFile: (path: string) => Promise<string | null>;
-  /** `.tmp` + rename 原子写；父目录按需创建。 */
-  writeFileAtomic: (path: string, content: string) => Promise<void>;
+  /** 同目录临时文件 + rename 原子写；Windows 遇到占用时，每次重试前重新校验版本。 */
+  writeFileAtomic: (
+    path: string,
+    content: string,
+    beforeRetry?: () => Promise<void>,
+  ) => Promise<void>;
   stat: (path: string) => Promise<NekHostStat | null>;
   resourceEntryKind: (path: string) => Promise<"directory" | "file" | "other" | null>;
   readResourceFile: (path: string, maxBytes: number) => Promise<string>;
@@ -173,9 +177,11 @@ async function updateAtomicMetadata(
     if (next === undefined) return;
     if (Buffer.byteLength(next) > maxBytes) throw new Error("Broadcast metadata size exceeded");
     await writeFile(temporary, next, { encoding: "utf8", flag: "wx", mode: 0o600 });
-    await replaceMetadata(temporary, path, () => {
+    const assertLocked = () => {
       if (compromised) throw compromised;
-    });
+    };
+    assertLocked();
+    await replaceAtomically(temporary, path, assertLocked);
   } finally {
     try {
       await unlink(temporary).catch((error: NodeJS.ErrnoException) => {
@@ -188,9 +194,12 @@ async function updateAtomicMetadata(
 }
 
 /** Windows cannot always atomically replace a destination still open in another owner. */
-async function replaceMetadata(from: string, to: string, assertLocked: () => void): Promise<void> {
+async function replaceAtomically(
+  from: string,
+  to: string,
+  beforeRetry?: () => void | Promise<void>,
+): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
-    assertLocked();
     try {
       await rename(from, to);
       return;
@@ -202,8 +211,9 @@ async function replaceMetadata(from: string, to: string, assertLocked: () => voi
         (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")
       )
         throw error;
-      // Retry the same atomic commit while still holding its writer lock, never unlink the destination.
+      // Retry only the rename, never truncate or unlink the destination.
       await delay(20 * (attempt + 1));
+      await beforeRetry?.();
     }
   }
 }
@@ -253,14 +263,21 @@ export function createLocalNekConfigHostExecutor(
         throw error;
       }
     },
-    writeFileAtomic: async (path, content) => {
-      const tmpPath = `${path}.tmp`;
+    writeFileAtomic: async (path, content, beforeRetry) => {
+      const tmpPath = `${path}.${randomUUID()}.tmp`;
       await mkdir(dirname(path), { recursive: true });
+      const file = await open(tmpPath, "wx", 0o600);
       try {
-        await writeFile(tmpPath, content, "utf-8");
-        await rename(tmpPath, path);
+        try {
+          await file.writeFile(content, "utf8");
+        } finally {
+          await file.close();
+        }
+        await replaceAtomically(tmpPath, path, beforeRetry);
       } catch (error) {
-        await unlink(tmpPath).catch(() => undefined);
+        await unlink(tmpPath).catch((cleanupError) =>
+          log?.warn("Config staging cleanup failed", cleanupError),
+        );
         throw error;
       }
     },

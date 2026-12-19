@@ -2773,6 +2773,8 @@ const enUS: Record<string, string> = {
   "settings.nek.load.loading": "Loading configuration…",
   "settings.nek.load.failed": "Failed to load configuration",
   "settings.nek.load.retry": "Retry",
+  "settings.nek.error.modelFileReplace":
+    "Could not replace models.json ({code}). Close programs using the file, check write permissions, and retry.",
   "settings.nek.error.conflict":
     "The configuration was changed externally; this change was not saved",
   "settings.nek.error.notConnected": "The target host is not connected",

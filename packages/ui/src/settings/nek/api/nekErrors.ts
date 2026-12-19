@@ -63,6 +63,16 @@ type Translate = (id: string, values?: Record<string, string | number>) => strin
 export function localizeNekError(error: unknown, t: Translate): NekConfigApiError {
   const normalized = toNekConfigApiError(error);
   switch (normalized.code) {
+    case "io": {
+      const code = normalized.fieldErrors?.modelFileReplace;
+      return code
+        ? new NekConfigApiError(
+            "io",
+            t("settings.nek.error.modelFileReplace", { code }),
+            normalized.fieldErrors,
+          )
+        : normalized;
+    }
     case "conflict":
       return new NekConfigApiError("conflict", t("settings.nek.error.conflict"));
     case "not_connected":

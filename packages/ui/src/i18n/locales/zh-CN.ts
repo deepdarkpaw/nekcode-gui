@@ -2611,6 +2611,8 @@ const zhCN: Record<string, string> = {
   "settings.nek.load.loading": "正在读取配置…",
   "settings.nek.load.failed": "读取配置失败",
   "settings.nek.load.retry": "重试",
+  "settings.nek.error.modelFileReplace":
+    "无法替换 models.json（{code}）。请关闭占用文件的程序，检查写入权限后重试。",
   "settings.nek.error.conflict": "配置已在外部修改，未保存这次更改",
   "settings.nek.error.notConnected": "目标主机未连接",
   "settings.nek.error.nekUnavailable": "目标主机上的 nek 不可用：{message}",

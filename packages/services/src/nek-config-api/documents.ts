@@ -45,8 +45,17 @@ export async function writeTextDocument(
   executor: NekConfigHostExecutor,
   path: string,
   content: string,
+  expectedRevision?: string,
 ): Promise<string> {
-  await executor.writeFileAtomic(path, content);
+  await executor.writeFileAtomic(
+    path,
+    content,
+    expectedRevision === undefined
+      ? undefined
+      : async () => {
+          await readCheckedDocument(executor, path, expectedRevision);
+        },
+  );
   const info = await executor.stat(path);
   return encodeRevision(
     { mtimeMs: info?.mtimeMs ?? 0, size: info?.size ?? Buffer.byteLength(content, "utf8") },

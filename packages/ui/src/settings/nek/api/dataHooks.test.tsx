@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   cleanup,
@@ -219,6 +219,28 @@ describe("models document", () => {
     expect(result.current.settings.data?.values.defaultProvider).toBe("ds");
     expect(result.current.settings.data?.values.enabledModels).toContain("ds/deepseek-chat");
   });
+});
+
+it("explains a blocked model save and lets the same batch be retried", async () => {
+  vi.spyOn(env.config, "addModels").mockRejectedValueOnce({
+    code: "io",
+    message: "rename failed",
+    fieldErrors: { modelFileReplace: "EPERM" },
+  });
+  const { result } = renderHook(() => useNekModelsDoc(), { wrapper: env.wrapper });
+  await waitFor(() => expect(result.current.status).toBe("ready"));
+  const save = () => result.current.addModels("local-ollama", [{ id: "retry-model" }]);
+  await act(async () => {
+    await expect(save()).rejects.toThrow(/models\.json.*EPERM.*重试/);
+  });
+  await act(save);
+  await waitFor(() =>
+    expect(
+      result.current.data?.providers
+        .find((p) => p.id === "local-ollama")
+        ?.models.filter((m) => m.id === "retry-model"),
+    ).toHaveLength(1),
+  );
 });
 
 describe("useNekQuery", () => {
