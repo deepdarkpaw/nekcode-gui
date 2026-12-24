@@ -14,7 +14,7 @@ import {
   type TouchEvent as ReactTouchEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
 import { ArrowDownIcon } from "lucide-react";
 import { TID_V4_TIMELINE, TID_V4_TIMELINE_BOTTOM } from "@zcode/shared";
 import type {
@@ -119,6 +119,47 @@ function scheduleMicrotask(callback: () => void): void {
     return;
   }
   void Promise.resolve().then(callback);
+}
+
+/**
+ * TanStack Virtual 的默认 debounce 在卸载时不会清掉 isScrolling reset timer。
+ * 对话窗口频繁切换时，迟到回调会在 happy-dom/窗口销毁后触碰 React DOM；这里保留
+ * 原有滚动语义，但把 timer 的所有权放回当前 timeline 的清理函数。
+ */
+function observeTimelineElementOffset<TScrollElement extends Element>(
+  instance: Virtualizer<TScrollElement, Element>,
+  callback: (offset: number, isScrolling: boolean) => void,
+): (() => void) | undefined {
+  const element = instance.scrollElement;
+  const targetWindow = instance.targetWindow;
+  if (!element || !targetWindow) return undefined;
+
+  let offset = 0;
+  let resetTimer: number | null = null;
+  const clearResetTimer = () => {
+    if (resetTimer === null) return;
+    targetWindow.clearTimeout(resetTimer);
+    resetTimer = null;
+  };
+  const scheduleReset = () => {
+    clearResetTimer();
+    resetTimer = targetWindow.setTimeout(() => {
+      resetTimer = null;
+      callback(offset, false);
+    }, instance.options.isScrollingResetDelay);
+  };
+  const onScroll = () => {
+    offset = instance.options.horizontal
+      ? element.scrollLeft * ((instance.options.isRtl && -1) || 1)
+      : element.scrollTop;
+    scheduleReset();
+    callback(offset, true);
+  };
+  element.addEventListener("scroll", onScroll, { passive: true });
+  return () => {
+    element.removeEventListener("scroll", onScroll);
+    clearResetTimer();
+  };
 }
 
 /** Expanded tool inspection owns its own scroll intent, never an implicit older-history request. */
@@ -700,6 +741,7 @@ function ConversationTimelineImpl({
   const virtualizer = useVirtualizer({
     count: virtualizedUnits.length,
     getScrollElement,
+    observeElementOffset: observeTimelineElementOffset,
     estimateSize,
     overscan: ROW_OVERSCAN,
     getItemKey,

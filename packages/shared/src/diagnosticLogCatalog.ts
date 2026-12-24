@@ -14,6 +14,7 @@ export const diagnosticMessages: readonly string[] = [
   "Bot remote runtime realtime lease failed:",
   "Claude Opus 4.1",
   "Claude Sonnet 4.5",
+  "Config staging cleanup failed",
   "DeepSeek R1",
   "DeepSeek V3",
   "Diagnostic export failed",
