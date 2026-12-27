@@ -1,15 +1,23 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { INekSettingsHostApi, NekRemoteHost } from "./hostApi.js";
 import { toNekConfigApiError } from "./nekErrors.js";
 
 /** Keep IPC reads serialized: rapid connection events only require the latest snapshot. */
-export function useSavedHosts(api: INekSettingsHostApi, enabled = true, watchWorkspaces = false) {
+export function useSavedHosts(
+  api: INekSettingsHostApi,
+  enabled = true,
+  /** Kept for callers from the pre-event-driven API; workspace status needs an explicit refresh. */
+  _watchWorkspaces = false,
+) {
   const [hosts, setHosts] = useState<NekRemoteHost[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [revision, setRevision] = useState(0);
-  const reload = useCallback(() => setRevision((value) => value + 1), []);
+  const readRef = useRef<(() => Promise<void>) | null>(null);
+
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      readRef.current = null;
+      return undefined;
+    }
     let active = true;
     let busy = false;
     let dirty = false;
@@ -33,15 +41,21 @@ export function useSavedHosts(api: INekSettingsHostApi, enabled = true, watchWor
       } while (active && dirty);
       busy = false;
     }
+    readRef.current = read;
     void read();
     const unsubscribe = api.onHostsChanged(read);
-    // Host events cover the settings SSH tunnel; desktop workspace routes have their own lifecycle.
-    const timer = watchWorkspaces ? setInterval(read, 5_000) : undefined;
     return () => {
       active = false;
+      if (readRef.current === read) readRef.current = null;
       unsubscribe();
-      clearInterval(timer);
     };
-  }, [api, enabled, watchWorkspaces, revision]);
-  return { hosts, error, reload };
+  }, [api, enabled]);
+
+  const reload = useCallback(() => {
+    void readRef.current?.();
+  }, []);
+  const refresh = useCallback(async () => {
+    await readRef.current?.();
+  }, []);
+  return { hosts, error, reload, refresh };
 }

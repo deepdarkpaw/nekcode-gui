@@ -1,6 +1,12 @@
 /* eslint-disable max-lines -- 远程连接向导的状态编排暂集中在同一组件，后续有独立拆分计划。 */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createUuid, type RemoteTarget, type RemoteWorkspaceSessionEntry } from "@zcode/shared";
+import {
+  createUuid,
+  matchSavedRemoteHost,
+  type RemoteTarget,
+  type RemoteWorkspaceSessionEntry,
+} from "@zcode/shared";
+import type { NekConfigTargetInfo } from "@zcode/shared/nek-protocol";
 import {
   TID_SSH_CONNECT_TRIGGER,
   TID_SSH_DIALOG,
@@ -44,6 +50,12 @@ import {
 type ConnectIntent =
   | { source: "existing"; choice: HostChoice }
   | { source: "new"; target: RemoteTarget };
+
+type RemoteNekIssue = {
+  connectionId: string;
+  hostLabel: string;
+  core: NekConfigTargetInfo["nek"];
+};
 
 import {
   RemoteConnectionConnectingStep,
@@ -118,9 +130,15 @@ export function RemoteConnectionDialog({
   const [connectedSessionId, setConnectedSessionId] = useState<string | null>(null);
   const [connectingRequestId, setConnectingRequestId] = useState<string | null>(null);
   const [intent, setIntent] = useState<ConnectIntent | null>(null);
+  const [remoteNekIssue, setRemoteNekIssue] = useState<RemoteNekIssue | null>(null);
+  const [remoteNekOperation, setRemoteNekOperation] = useState<"installing" | "probing" | null>(
+    null,
+  );
+  const [remoteNekError, setRemoteNekError] = useState<string | null>(null);
   const [selectingDirectory, setSelectingDirectory] = useState(false);
   const selectingDirectoryRef = useRef(false);
-  const { connectionLogs, resetConnectionLogs } = useRemoteConnectionLogs(connectingRequestId);
+  const { connectionLogs, resetConnectionLogs, appendConnectionLog } =
+    useRemoteConnectionLogs(connectingRequestId);
   const open = controlledOpen ?? uncontrolledOpen;
   const {
     kind,
@@ -223,6 +241,43 @@ export function RemoteConnectionDialog({
     [onCancelSession],
   );
 
+  const probeRemoteNek = useCallback(
+    async (connectionId: string, hostLabel: string, advanceToDirectory: boolean) => {
+      setRemoteNekOperation("probing");
+      setRemoteNekError(null);
+      try {
+        const result = await hostApi.testHost(connectionId);
+        if (result.ok && (!result.nekCore || result.nekCore.state === "ready")) {
+          setRemoteNekIssue(null);
+          if (advanceToDirectory) setCurrentStep("directory");
+          return true;
+        }
+        const core =
+          result.nekCore ??
+          ({
+            state: "failed",
+            message: result.ok
+              ? intl.formatMessage({ id: "remote.nek.runtime.probeNotReady" })
+              : result.message,
+          } satisfies NekConfigTargetInfo["nek"]);
+        setRemoteNekIssue({ connectionId, hostLabel, core });
+        return false;
+      } catch (cause) {
+        const message = getErrorMessage(cause);
+        setRemoteNekError(message);
+        setRemoteNekIssue({
+          connectionId,
+          hostLabel,
+          core: { state: "failed", message },
+        });
+        return false;
+      } finally {
+        setRemoteNekOperation(null);
+      }
+    },
+    [hostApi, intl],
+  );
+
   const closeDialog = useCallback(
     (options?: { preserveSession?: boolean }) => {
       activeRequest.current = null;
@@ -233,8 +288,14 @@ export function RemoteConnectionDialog({
         // 连接过程里 sessionId 尚未返回时，关闭弹窗会只重置 UI；这里补上显式取消，确保后台下载同步停止。
         void cancelPendingRemoteConnection(connectingRequestId ?? undefined);
       }
+      if (!options?.preserveSession && remoteNekOperation === "installing" && remoteNekIssue) {
+        void hostApi.cancelInstall(remoteNekIssue.connectionId);
+      }
       resetFeedback();
       setLoading(false);
+      setRemoteNekIssue(null);
+      setRemoteNekOperation(null);
+      setRemoteNekError(null);
       resetDirectorySelectionState();
       resetConnectionLogs();
       setCurrentStep("hosts");
@@ -249,7 +310,10 @@ export function RemoteConnectionDialog({
       connectingRequestId,
       currentStep,
       handleCancelSession,
+      hostApi,
       loading,
+      remoteNekIssue,
+      remoteNekOperation,
       resetDirectorySelectionState,
       updateConnectingRequestId,
     ],
@@ -288,6 +352,61 @@ export function RemoteConnectionDialog({
     closeDialog();
   }, [closeDialog, confirmRemoteFlowDiscard]);
 
+  const installRemoteNek = useCallback(async () => {
+    const issue = remoteNekIssue;
+    if (!issue || remoteNekOperation) return;
+    setRemoteNekOperation("installing");
+    setRemoteNekError(null);
+    appendConnectionLog(
+      "info",
+      `nek: ${intl.formatMessage({ id: "remote.nek.runtime.installStarted" })}`,
+    );
+    try {
+      const result = await hostApi.installNek(issue.connectionId, { channel: "stable" }, (line) =>
+        appendConnectionLog("info", `nek: ${line}`),
+      );
+      if (!result.ok) {
+        setRemoteNekError(result.message);
+        if (result.cancelled) {
+          appendConnectionLog(
+            "warn",
+            intl.formatMessage({ id: "remote.nek.runtime.installCancelled" }),
+          );
+        } else {
+          appendConnectionLog("error", result.message);
+        }
+        return;
+      }
+      appendConnectionLog(
+        "success",
+        intl.formatMessage(
+          { id: "remote.nek.runtime.installFinished" },
+          { version: result.version },
+        ),
+      );
+      await probeRemoteNek(issue.connectionId, issue.hostLabel, true);
+    } catch (cause) {
+      const message = getErrorMessage(cause);
+      setRemoteNekError(message);
+      appendConnectionLog("error", message);
+    } finally {
+      setRemoteNekOperation(null);
+    }
+  }, [appendConnectionLog, hostApi, intl, probeRemoteNek, remoteNekIssue, remoteNekOperation]);
+
+  const cancelRemoteNek = useCallback(async () => {
+    if (!remoteNekIssue) return;
+    try {
+      await hostApi.cancelInstall(remoteNekIssue.connectionId);
+      appendConnectionLog(
+        "warn",
+        intl.formatMessage({ id: "remote.nek.runtime.installCancelRequested" }),
+      );
+    } catch (cause) {
+      setRemoteNekError(getErrorMessage(cause));
+    }
+  }, [appendConnectionLog, hostApi, intl, remoteNekIssue]);
+
   const startRemoteConnection = async (input: ConnectIntent) => {
     if (activeRequest.current !== null) return;
     const requestId = createUuid();
@@ -297,16 +416,24 @@ export function RemoteConnectionDialog({
     updateConnectingRequestId(requestId);
     resetFeedback();
     resetConnectionLogs();
+    setRemoteNekIssue(null);
+    setRemoteNekOperation(null);
+    setRemoteNekError(null);
     setCurrentStep("connecting");
 
     try {
       let choice: HostChoice;
+      let savedHostId: string | undefined;
+      let savedHostLabel: string | undefined;
       if (input.source === "new") {
         const target = input.target;
         const alias =
           (target.kind === "ssh" && target.sshConfigAlias) ||
           formatRemoteWorkspaceTargetSubtitle(target);
-        choice = savedHostChoice(await hostApi.saveHost({ alias, target }));
+        const saved = await hostApi.saveHost({ alias, target });
+        choice = savedHostChoice(saved);
+        savedHostId = saved.connectionId;
+        savedHostLabel = saved.alias;
         if (activeRequest.current !== requestId) return;
         // Retries reuse the newly saved profile, not the password form or a second save.
         setIntent({ source: "existing", choice });
@@ -319,6 +446,24 @@ export function RemoteConnectionDialog({
             await readRemoteWorkspaceCredentials(choice.history, credentialService.load),
           )
         : choice.target;
+      if (!savedHostId && target.kind === "ssh" && target.savedHostId) {
+        savedHostId = target.savedHostId;
+        savedHostLabel = choice.label;
+      }
+      if (!savedHostId) {
+        // Recent workspace history may not carry a saved id. Match it against the explicit
+        // profiles when the host API can prove the destination; otherwise skip the optional probe.
+        try {
+          const savedHosts = await hostApi.listHosts();
+          const matched = matchSavedRemoteHost(target, savedHosts);
+          if (matched) {
+            savedHostId = matched.connectionId;
+            savedHostLabel = matched.alias;
+          }
+        } catch (cause) {
+          appendConnectionLog("warn", getErrorMessage(cause));
+        }
+      }
       if (activeRequest.current !== requestId) return;
       const sessionId = await onConnect(withDefaultRemoteResourcePackages(target), requestId);
       if (activeRequest.current !== requestId) {
@@ -327,8 +472,19 @@ export function RemoteConnectionDialog({
       }
       const completionState = getRemoteConnectionCompletionDialogState("success");
       setConnectedSessionId(sessionId);
-      setCurrentStep(completionState.step);
       applyOpenState(completionState.open);
+      if (savedHostId) {
+        const nekReady = await probeRemoteNek(savedHostId, savedHostLabel ?? choice.label, false);
+        if (activeRequest.current !== requestId) {
+          await handleCancelSession(sessionId);
+          return;
+        }
+        if (!nekReady) {
+          setCurrentStep("connecting");
+          return;
+        }
+      }
+      setCurrentStep(completionState.step);
     } catch (connectError) {
       if (activeRequest.current !== requestId) return;
       const completionState = getRemoteConnectionCompletionDialogState("error");
@@ -383,8 +539,15 @@ export function RemoteConnectionDialog({
 
     resetFeedback();
     try {
+      if (remoteNekOperation === "installing" && remoteNekIssue) {
+        await hostApi.cancelInstall(remoteNekIssue.connectionId);
+      }
       await onCancelSession(connectedSessionId);
+      setLoading(false);
       setConnectedSessionId(null);
+      setRemoteNekIssue(null);
+      setRemoteNekOperation(null);
+      setRemoteNekError(null);
       updateConnectingRequestId(null);
       resetConnectionLogs();
       setCurrentStep("hosts");
@@ -392,7 +555,14 @@ export function RemoteConnectionDialog({
     } catch (sessionError) {
       setError(getErrorMessage(sessionError));
     }
-  }, [connectedSessionId, onCancelSession, updateConnectingRequestId]);
+  }, [
+    connectedSessionId,
+    hostApi,
+    onCancelSession,
+    remoteNekIssue,
+    remoteNekOperation,
+    updateConnectingRequestId,
+  ]);
 
   const handleSelectDirectory = useCallback(
     async (path: string) => {
@@ -410,6 +580,9 @@ export function RemoteConnectionDialog({
         resetConnectionLogs();
         setCurrentStep("hosts");
         setConnectedSessionId(null);
+        setRemoteNekIssue(null);
+        setRemoteNekOperation(null);
+        setRemoteNekError(null);
         setIntent(null);
         updateConnectingRequestId(null);
         applyOpenState(false);
@@ -619,6 +792,21 @@ export function RemoteConnectionDialog({
                     logs={connectionLogs}
                     errorMessage={error}
                     loading={loading}
+                    remoteNek={remoteNekIssue?.core}
+                    remoteNekHost={remoteNekIssue?.hostLabel}
+                    remoteNekOperation={remoteNekOperation}
+                    remoteNekError={remoteNekError}
+                    onInstallRemoteNek={() => void installRemoteNek()}
+                    onCancelRemoteNek={() => void cancelRemoteNek()}
+                    onProbeRemoteNek={() => {
+                      if (remoteNekIssue) {
+                        void probeRemoteNek(
+                          remoteNekIssue.connectionId,
+                          remoteNekIssue.hostLabel,
+                          true,
+                        );
+                      }
+                    }}
                     onBack={() => {
                       void (async () => {
                         const confirmed = await confirmRemoteFlowDiscard();
@@ -626,19 +814,34 @@ export function RemoteConnectionDialog({
                           return;
                         }
 
+                        activeRequest.current = null;
+                        if (connectedSessionId) {
+                          await handleBackToConnection();
+                          return;
+                        }
                         if (loading) {
-                          activeRequest.current = null;
                           await cancelPendingRemoteConnection(connectingRequestId ?? undefined);
                           setLoading(false);
                         }
                         resetFeedback();
+                        setRemoteNekIssue(null);
+                        setRemoteNekOperation(null);
+                        setRemoteNekError(null);
                         updateConnectingRequestId(null);
                         setCurrentStep(intent?.source === "new" ? "settings" : "hosts");
                         setIntent(null);
                       })();
                     }}
                     onRetry={() => {
-                      if (intent) void startRemoteConnection(intent);
+                      if (remoteNekIssue) {
+                        void probeRemoteNek(
+                          remoteNekIssue.connectionId,
+                          remoteNekIssue.hostLabel,
+                          true,
+                        );
+                      } else if (intent) {
+                        void startRemoteConnection(intent);
+                      }
                     }}
                   />
                 ) : null}

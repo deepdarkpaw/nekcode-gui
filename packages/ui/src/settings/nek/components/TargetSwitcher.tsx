@@ -49,7 +49,12 @@ export function TargetSwitcher() {
   const [connecting, setConnecting] = useState<string | null>(null);
   const projectKey = projectTarget && targetKeyOf(projectTarget);
   const workspaceKey = workspaceInfo && targetKeyOf(workspaceInfo.target);
-  const choices = workspaceInfo ? [workspaceInfo, ...targets.list] : targets.list;
+  const choices = [
+    ...(workspaceInfo ? [{ info: workspaceInfo, kind: "workspace" as const }] : []),
+    ...targets.list
+      .filter((info) => targetKeyOf(info.target) !== workspaceKey)
+      .map((info) => ({ info, kind: "saved" as const })),
+  ];
 
   const targetLabel = (info: NekConfigTargetInfo) =>
     info.target.kind === "local"
@@ -134,7 +139,7 @@ export function TargetSwitcher() {
           {intl.formatMessage({ id: "settings.nek.target.menuTitle" })}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        {choices.map((entry) => {
+        {choices.map(({ info: entry, kind }) => {
           const key = targetKeyOf(entry.target);
           const info = key === targetKey ? (targetInfo ?? entry) : entry;
           const disconnected = !info.connected && key !== workspaceKey;
@@ -154,9 +159,19 @@ export function TargetSwitcher() {
               <TargetIcon info={info} className="size-4" />
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate">{targetLabel(info)}</span>
+                {kind === "workspace" ? (
+                  <span className="text-ui-xs text-foreground-subtle">
+                    {intl.formatMessage({ id: "settings.nek.target.activeWorkspace" })}
+                  </span>
+                ) : null}
                 {key === projectKey ? (
                   <span className="text-ui-xs text-foreground-subtle">
                     {intl.formatMessage({ id: "settings.nek.hostProjects.currentHost" })}
+                  </span>
+                ) : null}
+                {kind === "saved" && key !== projectKey ? (
+                  <span className="text-ui-xs text-foreground-subtle">
+                    {intl.formatMessage({ id: "settings.nek.target.savedHost" })}
                   </span>
                 ) : null}
                 <span className="truncate font-mono text-ui-xs text-foreground-subtlest">

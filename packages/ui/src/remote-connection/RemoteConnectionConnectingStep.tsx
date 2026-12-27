@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef } from "react";
 import { AlertTriangleIcon, LoaderIcon } from "lucide-react";
 import { TID_SSH_ERROR } from "@zcode/shared";
 import { cn } from "@/components/lib/utils.js";
+import { AsyncButton } from "@/components/ui/async-button.js";
 import { Button } from "@/components/ui/button.js";
+import type { NekConfigTargetInfo } from "@zcode/shared/nek-protocol";
 import type { RemoteConnectionLogEntry } from "@/hooks/useRemoteConnectionLogs.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import {
@@ -16,12 +18,26 @@ export function RemoteConnectionConnectingStep({
   loading,
   onBack,
   onRetry,
+  remoteNek,
+  remoteNekHost,
+  remoteNekOperation,
+  remoteNekError,
+  onInstallRemoteNek,
+  onCancelRemoteNek,
+  onProbeRemoteNek,
 }: {
   logs: RemoteConnectionLogEntry[];
   errorMessage: string;
   loading: boolean;
   onBack: () => void;
   onRetry: () => void;
+  remoteNek?: NekConfigTargetInfo["nek"] | null;
+  remoteNekHost?: string;
+  remoteNekOperation?: "installing" | "probing" | null;
+  remoteNekError?: string | null;
+  onInstallRemoteNek?: () => void;
+  onCancelRemoteNek?: () => void;
+  onProbeRemoteNek?: () => void;
 }) {
   const { intl } = useZCodeIntl();
   const logContainerRef = useRef<HTMLDivElement | null>(null);
@@ -109,6 +125,70 @@ export function RemoteConnectionConnectingStep({
           >
             <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" />
             <span className="min-w-0 flex-1">{errorMessage}</span>
+          </div>
+        ) : null}
+        {remoteNek && remoteNek.state !== "ready" ? (
+          <div
+            role="status"
+            className="flex min-w-0 flex-col gap-2 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3"
+          >
+            <p className="text-ui-base font-medium text-foreground">
+              {intl.formatMessage(
+                {
+                  id:
+                    remoteNek.state === "not_installed"
+                      ? "remote.nek.runtime.notInstalledTitle"
+                      : remoteNek.state === "incompatible"
+                        ? "remote.nek.runtime.incompatibleTitle"
+                        : "remote.nek.runtime.unavailableTitle",
+                },
+                {
+                  host: remoteNekHost ?? intl.formatMessage({ id: "settings.nek.resources.local" }),
+                  version: "version" in remoteNek ? remoteNek.version : "",
+                },
+              )}
+            </p>
+            <p className="text-ui-sm text-foreground-subtle">
+              {intl.formatMessage({ id: "remote.nek.runtime.installHint" })}
+            </p>
+            {remoteNek.state === "incompatible" ? (
+              <p className="text-ui-sm text-warning">{remoteNek.message}</p>
+            ) : null}
+            {remoteNekError ? (
+              <p role="alert" className="text-ui-sm text-destructive">
+                {remoteNekError}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              {remoteNekOperation === "installing" ? (
+                <AsyncButton
+                  type="button"
+                  variant="secondary"
+                  successFeedback="none"
+                  onClick={() => onCancelRemoteNek?.()}
+                >
+                  {intl.formatMessage({ id: "remote.nek.runtime.cancelInstall" })}
+                </AsyncButton>
+              ) : remoteNekOperation === "probing" ? (
+                <span className="text-ui-sm text-foreground-subtle">
+                  {intl.formatMessage({ id: "remote.nek.runtime.detecting" })}
+                </span>
+              ) : (
+                <Button type="button" onClick={onInstallRemoteNek}>
+                  {intl.formatMessage({
+                    id:
+                      remoteNek.state === "incompatible"
+                        ? "remote.nek.runtime.update"
+                        : "remote.nek.runtime.install",
+                  })}
+                </Button>
+              )}
+              {remoteNekOperation !== "installing" && remoteNekOperation !== "probing" ? (
+                <Button type="button" variant="outline" onClick={onProbeRemoteNek}>
+                  {intl.formatMessage({ id: "remote.nek.runtime.retryDetect" })}
+                </Button>
+              ) : null}
+            </div>
           </div>
         ) : null}
       </div>
