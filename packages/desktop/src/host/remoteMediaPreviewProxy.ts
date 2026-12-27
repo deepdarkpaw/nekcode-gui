@@ -1,7 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { IFileService, IMediaPreviewService, MediaPreviewPreparation } from "@zcode/services";
-import { getMediaPreviewFormat, type WindowHostAttachmentScope } from "@zcode/shared";
+import {
+  createMediaPreviewTooLargeError,
+  getMediaPreviewFormat,
+  type WindowHostAttachmentScope,
+} from "@zcode/shared";
 import {
   isPathWithinWorkspace,
   listen,
@@ -63,7 +67,13 @@ export function createRemoteMediaPreviewProxy(options: {
   };
   writeChunk?: (response: ServerResponse, chunk: Buffer) => boolean;
 }): RemoteMediaPreviewProxy {
-  const maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
+  const requestedMaxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
+  const maxFileBytes = Math.min(
+    DEFAULT_MAX_FILE_BYTES,
+    Number.isFinite(requestedMaxFileBytes)
+      ? Math.max(1, Math.trunc(requestedMaxFileBytes))
+      : DEFAULT_MAX_FILE_BYTES,
+  );
   const maxConcurrentRequests = options.maxConcurrentRequests ?? DEFAULT_MAX_CONCURRENT_REQUESTS;
   const chunkBytes = Math.min(options.chunkBytes ?? DEFAULT_CHUNK_BYTES, DEFAULT_CHUNK_BYTES);
   const idleTtlMs = options.idleTtlMs ?? DEFAULT_IDLE_TTL_MS;
@@ -165,7 +175,10 @@ export function createRemoteMediaPreviewProxy(options: {
       throw new Error(`Path is not a media file: ${path}`);
     }
     if (fileStat.size > maxFileBytes) {
-      throw new Error(`Media file is too large for remote preview: ${path}`);
+      throw createMediaPreviewTooLargeError({
+        totalBytes: fileStat.size,
+        maxBytes: maxFileBytes,
+      });
     }
     return { path: resolvedPath, mediaType: format.mediaType, size: fileStat.size };
   }

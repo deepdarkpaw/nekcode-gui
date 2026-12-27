@@ -837,10 +837,13 @@ const enUS: Record<string, string> = {
   "codeViewer.loadingFile": "Loading file...",
   "codeViewer.loadingImage": "Loading image preview...",
   "codeViewer.fileMissing": "The file does not exist, or this environment cannot access that path.",
-  "codeViewer.binary": "This file looks like binary data and cannot be previewed as code yet.",
+  "codeViewer.fileUnavailable": "This file preview is currently unavailable.",
+  "codeViewer.binary": "This file contains binary data and cannot be previewed as code.",
   "codeViewer.imageUnavailable": "This image preview is currently unavailable.",
+  "codeViewer.imageTooLarge": "This image exceeds the {limit} inline preview limit.",
   "codeViewer.loadingMedia": "Loading media preview...",
   "codeViewer.mediaUnavailable": "This media preview is currently unavailable.",
+  "codeViewer.mediaTooLarge": "This media file exceeds the {limit} inline preview limit.",
   "codeViewer.mediaUnsupported": "This environment cannot play this media format.",
   "codeViewer.mediaLoadFailed":
     "Media failed to load. Try again later or open it in an external application.",
@@ -856,7 +859,7 @@ const enUS: Record<string, string> = {
   "codeViewer.pdf.zoomOut": "Zoom out",
   "codeViewer.empty": "File is empty",
   "codeViewer.fileTooLarge":
-    "This file exceeds the 256 KB preview limit. Open it in another editor to view the full contents.",
+    "This file exceeds the {limit} code preview limit. Open it in another editor to view the full contents.",
   "codeViewer.viewCode": "View code",
   "codeViewer.viewDiff": "View diff",
   "codeViewer.openSourcePreview": "Source preview",

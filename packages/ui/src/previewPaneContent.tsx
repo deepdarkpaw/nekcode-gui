@@ -2,8 +2,8 @@ import type { MarkdownSelectionTarget } from "@/lib/conversationSelectionReferen
 /* eslint-disable max-lines -- PreviewPane 内容路由同时承载文本、图片、媒体、PDF 和 markdown/code 渲染。 */
 import type { BundledTheme } from "shiki";
 import { useMemo, type Ref, type SyntheticEvent, type UIEventHandler } from "react";
-import type { FileMediaPreview, FileTextSlice } from "@zcode/shared";
-import { inferCodeLanguage } from "@/lib/codeViewer.js";
+import type { FileMediaPreview, FileTextSlice, MediaPreviewTooLargeDetails } from "@zcode/shared";
+import { FILE_VIEWER_MAX_TEXT_BYTES, inferCodeLanguage } from "@/lib/codeViewer.js";
 import type { CodeViewerSource } from "@/lib/codeViewer.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { CodePreviewSettings } from "@/store/index.js";
@@ -20,11 +20,15 @@ import type { CodeCommentPreview, CodeCommentRange } from "@/lib/codeCommentCont
 import type { Theme } from "@/useTheme.js";
 import type { MediaCodeViewerSource } from "@/lib/codeViewer.js";
 import { resolveCodeReviewContentProjection } from "@/previewPaneCodeReview.js";
+import { PreviewPaneLimitCard } from "@/PreviewPaneLimitCard.js";
+import { formatBytes } from "@/lib/displayFormat.js";
+import { getPathLeaf } from "@/lib/path.js";
 
 interface PreviewPaneContentProps {
   source: CodeViewerSource;
   filePreview: FileTextSlice | null;
   fileTooLarge: boolean;
+  previewLimit: MediaPreviewTooLargeDetails | null;
   loadingInitial: boolean;
   loadingImagePreview: boolean;
   imagePreview: FileMediaPreview | null;
@@ -37,6 +41,9 @@ interface PreviewPaneContentProps {
   pdfViewerSource: PdfViewerSource | null;
   pdfViewerLabels: PdfViewerLabels;
   error: string | null;
+  onCopyPath?: () => void;
+  onOpenExternal?: () => void;
+  openExternalLabel?: string;
   codePreviewSettings: CodePreviewSettings;
   codeTheme: BundledTheme;
   resolvedTheme: "light" | "dark";
@@ -77,6 +84,7 @@ export function PreviewPaneContent({
   source,
   filePreview,
   fileTooLarge,
+  previewLimit,
   loadingInitial,
   loadingImagePreview,
   imagePreview,
@@ -89,6 +97,9 @@ export function PreviewPaneContent({
   pdfViewerSource,
   pdfViewerLabels,
   error,
+  onCopyPath,
+  onOpenExternal,
+  openExternalLabel,
   codePreviewSettings,
   codeTheme,
   resolvedTheme,
@@ -115,6 +126,18 @@ export function PreviewPaneContent({
     unavailable: intl.formatMessage({ id: "codeViewer.mediaUnavailable" }),
     unsupported: intl.formatMessage({ id: "codeViewer.mediaUnsupported" }),
   };
+  const previewFileName = source.path ? getPathLeaf(source.path) : source.title;
+  const renderLimitCard = (totalBytes: number, reason: string) => (
+    <PreviewPaneLimitCard
+      fileName={previewFileName}
+      totalBytes={totalBytes}
+      reason={reason}
+      copyPathLabel={intl.formatMessage({ id: "fileActions.copyAbsolutePath" })}
+      openExternalLabel={openExternalLabel}
+      onCopyPath={onCopyPath}
+      onOpenExternal={onOpenExternal}
+    />
+  );
   const multiFileDiffFiles = useMemo(() => {
     if (source.type !== "multi-file-diff") {
       return null;
@@ -216,11 +239,21 @@ export function PreviewPaneContent({
   }
 
   if (source.type === "image") {
-    if (loadingImagePreview || (!error && !imagePreview)) {
+    if (loadingImagePreview || (!error && !imagePreview && !previewLimit)) {
       return (
         <div className="p-3 text-ui-base text-foreground-subtle">
           {intl.formatMessage({ id: "codeViewer.loadingImage" })}
         </div>
+      );
+    }
+
+    if (previewLimit) {
+      return renderLimitCard(
+        previewLimit.totalBytes,
+        intl.formatMessage(
+          { id: "codeViewer.imageTooLarge" },
+          { limit: formatBytes(previewLimit.maxBytes) },
+        ),
       );
     }
 
@@ -247,6 +280,16 @@ export function PreviewPaneContent({
   }
 
   if (source.type === "media" && mediaSource) {
+    if (previewLimit) {
+      return renderLimitCard(
+        previewLimit.totalBytes,
+        intl.formatMessage(
+          { id: "codeViewer.mediaTooLarge" },
+          { limit: formatBytes(previewLimit.maxBytes) },
+        ),
+      );
+    }
+
     return (
       <PreviewPaneMediaContent
         error={error}
@@ -304,10 +347,12 @@ export function PreviewPaneContent({
   }
 
   if (fileTooLarge) {
-    return (
-      <div className="p-3 text-ui-base text-foreground-subtle">
-        {intl.formatMessage({ id: "codeViewer.fileTooLarge" })}
-      </div>
+    return renderLimitCard(
+      filePreview?.totalBytes ?? 0,
+      intl.formatMessage(
+        { id: "codeViewer.fileTooLarge" },
+        { limit: formatBytes(FILE_VIEWER_MAX_TEXT_BYTES) },
+      ),
     );
   }
 
@@ -316,11 +361,7 @@ export function PreviewPaneContent({
   }
 
   if (filePreview.isBinary) {
-    return (
-      <div className="p-3 text-ui-base text-foreground-subtle">
-        {intl.formatMessage({ id: "codeViewer.binary" })}
-      </div>
-    );
+    return renderLimitCard(filePreview.totalBytes, intl.formatMessage({ id: "codeViewer.binary" }));
   }
 
   if (filePreview.content.length === 0) {

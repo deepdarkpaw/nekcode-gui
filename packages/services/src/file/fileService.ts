@@ -1,10 +1,14 @@
 /* eslint-disable max-lines */
 import type { Dirent } from "node:fs";
-import { mkdir, open, readFile, readdir, realpath, stat } from "node:fs/promises";
+import { mkdir, open, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, join, relative, sep } from "node:path";
 import type { FileEntry, FileMediaPreview, FileTextSlice, WorkspaceFileEntry } from "@zcode/shared";
-import { getMediaPreviewFormat } from "@zcode/shared";
+import {
+  createMediaPreviewTooLargeError,
+  getMediaPreviewFormat,
+  MEDIA_PREVIEW_HARD_MAX_BYTES,
+} from "@zcode/shared";
 import { packWorkspaceFileEntries } from "@zcode/shared/workspaceFileEntriesCodec";
 import type { IFileService, WorkspaceFileSearchParams } from "./file.js";
 import { WORKSPACE_FILE_SEARCH_DISPLAY_CAP } from "@zcode/shared/workspaceFileSearch";
@@ -27,7 +31,7 @@ import { getConversationWorkspaceDir } from "../paths.js";
 const DEFAULT_TEXT_READ_BYTES = 128 * 1024;
 const MAX_TEXT_READ_BYTES = 256 * 1024;
 const DEFAULT_MEDIA_PREVIEW_BYTES = 4 * 1024 * 1024;
-const MAX_MEDIA_PREVIEW_BYTES = 8 * 1024 * 1024;
+const MAX_MEDIA_PREVIEW_BYTES = MEDIA_PREVIEW_HARD_MAX_BYTES;
 const DEFAULT_BINARY_READ_BYTES = 256 * 1024;
 const MAX_BINARY_READ_BYTES = 1024 * 1024;
 const FILE_EXISTENCE_CACHE_TTL_MS = 60_000;
@@ -551,16 +555,40 @@ export function createFileService(options: CreateFileServiceOptions = {}): IFile
       }
       const maxBytes = clampMediaPreviewBytes(params.maxBytes);
       if (fileStat.size > maxBytes) {
-        throw new Error(`File is too large to preview: ${params.path}`);
+        throw createMediaPreviewTooLargeError({
+          totalBytes: fileStat.size,
+          maxBytes,
+        });
       }
-      // 媒体预览继续通过 service 抽象兼容 desktop / web / remote，而不是在 UI 层直接碰文件系统。
-      const content = await readFile(params.path);
-      return {
-        path: params.path,
-        mediaType: inferMediaTypeFromPath(params.path),
-        dataBase64: content.toString("base64"),
-        totalBytes: fileStat.size,
-      };
+
+      // 先 stat 再 readFile 不能形成硬上限：文件可能在两次调用之间增长。
+      // 通过 FileHandle 重新确认大小，并按确认后的长度分配/读取，避免任何竞态把
+      // 未受控的完整文件读进 utility process。即使文件在最后一次 stat 后继续增长，
+      // 这次调用的内存和 RPC 载荷仍最多是 MAX_MEDIA_PREVIEW_BYTES。
+      const handle = await open(params.path, "r");
+      try {
+        const currentStat = await handle.stat();
+        if (!currentStat.isFile()) {
+          throw new Error(`Path is not a file: ${params.path}`);
+        }
+        if (currentStat.size > maxBytes) {
+          throw createMediaPreviewTooLargeError({
+            totalBytes: currentStat.size,
+            maxBytes,
+          });
+        }
+        const readLength = Math.min(currentStat.size, maxBytes);
+        const buffer = Buffer.allocUnsafe(readLength);
+        const { bytesRead } = await handle.read(buffer, 0, readLength, 0);
+        return {
+          path: params.path,
+          mediaType: inferMediaTypeFromPath(params.path),
+          dataBase64: buffer.subarray(0, bytesRead).toString("base64"),
+          totalBytes: currentStat.size,
+        };
+      } finally {
+        await handle.close();
+      }
     },
     async searchWorkspaceFiles(params: WorkspaceFileSearchParams): Promise<WorkspaceFileEntry[]> {
       const requestedLimit = params.limit ?? WORKSPACE_FILE_SEARCH_DISPLAY_CAP;

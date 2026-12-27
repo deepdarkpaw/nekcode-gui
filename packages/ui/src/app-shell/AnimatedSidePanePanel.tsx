@@ -826,6 +826,7 @@ export function AnimatedSidePanePanel({
                       <div
                         ref={tabsScrollViewportRef}
                         data-side-pane-tabs-viewport=""
+                        data-side-pane-tabs-overflowing={isTabsOverflowing ? "true" : undefined}
                         className={cn(
                           "min-w-0 flex-1 overflow-x-auto !scrollbar-hide h-12 items-center",
                           tabsScrollMaskEdges.left &&
@@ -840,7 +841,8 @@ export function AnimatedSidePanePanel({
                         )}
                       >
                         {/* tab strip 固定占满滚动 viewport：每个 tab 先从 156px 等宽收缩到
-                            60px，只有最小宽度之和仍超出 viewport 时才产生横向滚动。 */}
+                            112px，只有最小宽度之和仍超出 viewport 时才产生横向滚动；
+                            溢出后右侧 add/menu 区接管入口，左侧 tab overview 仍可列表选择。 */}
                         <div
                           ref={tabsScrollContentRef}
                           data-side-pane-tabs-content=""

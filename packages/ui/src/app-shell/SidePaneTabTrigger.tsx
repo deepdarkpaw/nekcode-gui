@@ -25,9 +25,30 @@ import type { WorkspaceSidePaneTab } from "@/lib/workspaceSidePane.js";
 import { Button } from "@/components/ui/button.js";
 import { SidePaneTabTitleTooltip } from "@/app-shell/SidePaneTabTitleTooltip.js";
 
-// tab 默认按 156px 等宽排列；空间不足时以相同 grow/shrink 参数平均收缩到 60px，
-// 之后由外层滚动容器承接溢出，避免标题长度改变每个 tab 的宽度。
-// 标题没有独立上限时，长网页标题会持续撑宽 tab；主 tab 与拖拽浮层都只钳制标题本体，避免挤占图标、徽标和关闭按钮。
+// tab 默认按 156px 等宽排列；空间不足时平均收缩到约 112px，
+// 再由外层滚动容器承接溢出，避免标题长度改变每个 tab 的宽度。
+// 标题本体必须允许真实 ellipsis；文件扩展名与末尾编号单独保留，不能被关闭按钮盖住。
+export interface SidePaneTabTitleSegments {
+  prefix: string;
+  suffix: string;
+}
+
+/**
+ * Split a compact tab title into a shrinkable prefix and a stable tail.
+ * The tail keeps the filename extension and any trailing ordinal visible while
+ * the prefix receives the browser's actual ellipsis rendering.
+ */
+export function splitSidePaneTabTitle(title: string): SidePaneTabTitleSegments {
+  const extensionMatch = title.match(/(\.[^./\\]+)$/);
+  const extension = extensionMatch?.[1] ?? "";
+  const stem = extension ? title.slice(0, -extension.length) : title;
+  const ordinalMatch = stem.match(/(\d+)$/);
+  const ordinal = ordinalMatch?.[1] ?? "";
+  const suffix = `${ordinal}${extension}`;
+  const prefix = suffix ? (ordinal ? stem.slice(0, -ordinal.length) : stem) : title;
+  return { prefix, suffix };
+}
+
 export function SortableSidePaneTabTrigger({
   tab,
   title,
@@ -128,7 +149,7 @@ export function SortableSidePaneTabTrigger({
         }}
         className={cn(
           "group relative inline-flex items-center gap-1",
-          "flex-[1_1_9.75rem] !h-7 min-w-15 max-w-39 justify-start overflow-hidden rounded-md border px-1.5 pr-2 text-ui-base font-medium whitespace-nowrap transition-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring",
+          "flex-[1_1_9.75rem] !h-7 min-w-28 max-w-39 justify-start overflow-hidden rounded-md border px-1.5 pr-1 text-ui-base font-medium whitespace-nowrap transition-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring",
           "!border-transparent !bg-transparent text-foreground-subtle !rounded-lg",
           "hover:text-foreground",
           !isActive && "hover:!bg-hover",
@@ -139,34 +160,31 @@ export function SortableSidePaneTabTrigger({
           isDragging && "cursor-grabbing shadow-md",
         )}
       >
-        <SidePaneTabItemContent
-          tab={tab}
-          title={title}
-          diffBadgeLabel={diffBadgeLabel}
-          closeVisible={isActive}
-          revealCloseOnHover
-        />
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label={closeTabLabel}
-          className={cn(
-            "absolute right-1 top-1/2 -translate-y-1/2 rounded-md",
-            !isActive &&
-              "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
-          )}
-          onPointerDown={(event) => {
-            event.stopPropagation();
-          }}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            onCloseTab(tab.id);
-          }}
-        >
-          <XIcon className="size-3" />
-        </Button>
+        <SidePaneTabItemContent tab={tab} title={title} diffBadgeLabel={diffBadgeLabel} />
+        {/* 独立占位：关闭按钮始终占据尾部宽度，标题省略不会被按钮覆盖。 */}
+        <span className="flex size-5 shrink-0 items-center justify-center">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={closeTabLabel}
+            className={cn(
+              "size-5 rounded-md p-0",
+              !isActive &&
+                "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
+            )}
+            onPointerDown={(event) => {
+              event.stopPropagation();
+            }}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onCloseTab(tab.id);
+            }}
+          >
+            <XIcon className="size-3" />
+          </Button>
+        </span>
       </div>
     </TabsTrigger>
   );
@@ -199,7 +217,7 @@ export function SidePaneTabDragOverlay({
   return (
     <div
       className={cn(
-        "inline-flex !h-7 w-39 min-w-15 max-w-39 items-center justify-start gap-1.5 whitespace-nowrap rounded-lg border border-transparent bg-selected px-1.5 pr-1 text-ui-base font-medium text-foreground shadow-md",
+        "inline-flex !h-7 w-39 min-w-28 max-w-39 items-center justify-start gap-1.5 whitespace-nowrap rounded-lg border border-transparent bg-selected px-1.5 pr-1 text-ui-base font-medium text-foreground shadow-md",
         "cursor-grabbing",
       )}
     >
@@ -212,30 +230,31 @@ function SidePaneTabItemContent({
   tab,
   title,
   diffBadgeLabel,
-  closeVisible = false,
-  revealCloseOnHover = false,
 }: {
   tab: WorkspaceSidePaneTab;
   title: string;
   diffBadgeLabel: string;
-  closeVisible?: boolean;
-  revealCloseOnHover?: boolean;
 }) {
+  const titleSegments = splitSidePaneTabTitle(title);
   return (
     <span
       data-side-pane-tab-content=""
-      className={cn(
-        "flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap [mask-image:linear-gradient(to_right,black_calc(100%-var(--tab-fade-offset)-0.5rem),transparent_calc(100%-var(--tab-fade-offset)))]",
-        closeVisible ? "[--tab-fade-offset:1.25rem]" : "[--tab-fade-offset:0px]",
-        revealCloseOnHover &&
-          "group-hover:[--tab-fade-offset:1.25rem] group-focus-within:[--tab-fade-offset:1.25rem]",
-      )}
+      className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap"
     >
       <span className="flex size-4 shrink-0 items-center justify-center">
         <SidePaneTabIcon tab={tab} />
       </span>
-      <span data-side-pane-tab-title="" className="shrink-0 whitespace-nowrap">
-        {title}
+      <span
+        data-side-pane-tab-title=""
+        className="flex min-w-0 flex-1 items-center whitespace-nowrap"
+        title={title}
+      >
+        <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
+          {titleSegments.prefix}
+        </span>
+        {titleSegments.suffix ? (
+          <span className="shrink-0 whitespace-nowrap">{titleSegments.suffix}</span>
+        ) : null}
       </span>
       {isDiffPreviewTab(tab) ? (
         <span className="ml-0.5 shrink-0 rounded-full border border-border bg-surface px-1 py-0 text-ui-xs leading-3 text-foreground-subtle">

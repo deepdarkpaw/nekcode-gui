@@ -1,4 +1,10 @@
-import { getMediaPreviewFormat, ServiceChannels, type MediaPreviewKind } from "@zcode/shared";
+import {
+  createMediaPreviewTooLargeError,
+  getMediaPreviewFormat,
+  MEDIA_PREVIEW_HARD_MAX_BYTES,
+  ServiceChannels,
+  type MediaPreviewKind,
+} from "@zcode/shared";
 import type { IFileService } from "../file/file.js";
 import { createServiceDescriptor } from "../descriptors.js";
 
@@ -49,7 +55,10 @@ export function createMediaPreviewService(options: {
   createLocalMediaPreviewUrl?: (path: string) => string;
   inlineMaxBytes?: number;
 }): IMediaPreviewService {
-  const inlineMaxBytes = options.inlineMaxBytes ?? 8 * 1024 * 1024;
+  const requestedInlineMaxBytes = options.inlineMaxBytes ?? MEDIA_PREVIEW_HARD_MAX_BYTES;
+  const inlineMaxBytes = Number.isFinite(requestedInlineMaxBytes)
+    ? Math.min(MEDIA_PREVIEW_HARD_MAX_BYTES, Math.max(1, Math.trunc(requestedInlineMaxBytes)))
+    : MEDIA_PREVIEW_HARD_MAX_BYTES;
 
   return {
     async prepare({ path, expectedKind }) {
@@ -75,7 +84,10 @@ export function createMediaPreviewService(options: {
       }
 
       if (fileStat.size > inlineMaxBytes) {
-        throw new Error(`Media file is too large for inline preview: ${path}`);
+        throw createMediaPreviewTooLargeError({
+          totalBytes: fileStat.size,
+          maxBytes: inlineMaxBytes,
+        });
       }
 
       const preview = await options.fileService.readMediaPreview({

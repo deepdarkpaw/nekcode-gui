@@ -357,7 +357,10 @@ export function resolveEditorDefAppPath(def: EditorDef): string | null {
   return candidatePaths.find((candidate) => existsSync(candidate)) ?? null;
 }
 
-let cachedEditors: EditorInfo[] | null = null;
+const INSTALLED_EDITORS_CACHE_TTL_MS = 5 * 60 * 1000;
+const INSTALLED_EDITORS_CACHE_MAX_ENTRIES = 32;
+let cachedEditors: { value: EditorInfo[]; expiresAt: number } | null = null;
+let installedEditorsInFlight: Promise<EditorInfo[]> | null = null;
 let cachedIcnsModule: typeof import("@fiahfy/icns") | null | undefined;
 
 function getIcnsModule(): typeof import("@fiahfy/icns") | null {
@@ -632,30 +635,50 @@ export function getAppIconDataUrl(editorId: string, appPath: string): Promise<st
 
 /**
  * 检测系统中已安装的编辑器/终端，返回带图标的列表。
- * 结果会被缓存（应用生命周期内不变）。
+ * 结果会被短期缓存，并合并同一时刻的并发检测；过期后允许重新发现安装/卸载的应用。
  */
 export async function getInstalledEditors(): Promise<EditorInfo[]> {
-  if (cachedEditors) {
-    return cachedEditors;
+  const now = Date.now();
+  if (cachedEditors && cachedEditors.expiresAt > now) {
+    return cachedEditors.value;
+  }
+  if (installedEditorsInFlight) {
+    return installedEditorsInFlight;
   }
 
-  const installed = getEditorDefsForCurrentPlatform()
-    .map((def) => {
-      const appPath = resolveEditorDefAppPath(def);
-      return appPath ? { def, appPath } : null;
-    })
-    .filter((entry): entry is { def: EditorDef; appPath: string } => entry !== null);
+  const pending = (async () => {
+    const installed = getEditorDefsForCurrentPlatform()
+      .map((def) => {
+        const appPath = resolveEditorDefAppPath(def);
+        return appPath ? { def, appPath } : null;
+      })
+      .filter((entry): entry is { def: EditorDef; appPath: string } => entry !== null);
 
-  const results = await Promise.all(
-    installed.map(async ({ def, appPath }) => {
-      const iconDataUrl = await getAppIconDataUrl(def.id, appPath);
-      if (!iconDataUrl) {
-        return null;
-      }
-      return { id: def.id, name: def.name, iconDataUrl };
-    }),
-  );
+    const results = await Promise.all(
+      installed.map(async ({ def, appPath }) => {
+        const iconDataUrl = await getAppIconDataUrl(def.id, appPath);
+        if (!iconDataUrl) {
+          return null;
+        }
+        return { id: def.id, name: def.name, iconDataUrl };
+      }),
+    );
 
-  cachedEditors = results.filter((r): r is EditorInfo => r !== null);
-  return cachedEditors;
+    const value = results
+      .filter((result): result is EditorInfo => result !== null)
+      .slice(0, INSTALLED_EDITORS_CACHE_MAX_ENTRIES);
+    cachedEditors = {
+      value,
+      expiresAt: Date.now() + INSTALLED_EDITORS_CACHE_TTL_MS,
+    };
+    return value;
+  })();
+  installedEditorsInFlight = pending;
+  try {
+    return await pending;
+  } finally {
+    if (installedEditorsInFlight === pending) {
+      installedEditorsInFlight = null;
+    }
+  }
 }

@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import type { EditorInfo } from "@zcode/shared";
+import { isMediaPreviewTooLargeError, type MediaPreviewTooLargeDetails } from "@zcode/shared";
 import {
   ChevronRightIcon,
   Ellipsis,
@@ -151,7 +152,8 @@ function resolvePreviewPaneTextFileResult(result: FileTextSlice): {
 
   return result.truncated
     ? {
-        filePreview: null,
+        // 丢弃截断正文，但保留结构化大小信息供中性限制卡展示。
+        filePreview: result,
         fileTooLarge: true,
       }
     : {
@@ -435,6 +437,7 @@ export function PreviewPane({
   const [loadingPdfPreview, setLoadingPdfPreview] = useState(false);
   const [pdfViewerSource, setPdfViewerSource] = useState<PdfViewerSource | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [previewLimit, setPreviewLimit] = useState<MediaPreviewTooLargeDetails | null>(null);
   const [installedEditors, setInstalledEditors] = useState<EditorInfo[]>([]);
   const [preferredEditorId] = useState<string | null>(() => readLastSelectedEditorId());
   const [markdownViewMode, setMarkdownViewMode] = useState<"preview" | "code">("preview");
@@ -753,6 +756,7 @@ export function PreviewPane({
     setFilePreview(null);
     setFileTooLarge(false);
     setError(null);
+    setPreviewLimit(null);
     setLoadingInitial(Boolean(fileSource));
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
@@ -791,9 +795,7 @@ export function PreviewPane({
         setError(
           isPreviewPaneMissingFileError(readError)
             ? intl.formatMessage({ id: "codeViewer.fileMissing" })
-            : readError instanceof Error
-              ? readError.message
-              : String(readError),
+            : intl.formatMessage({ id: "codeViewer.fileUnavailable" }),
         );
       })
       .finally(() => {
@@ -821,6 +823,7 @@ export function PreviewPane({
     setLoadingImagePreview(true);
     setImagePreview(null);
     setError(null);
+    setPreviewLimit(null);
 
     void fileService
       .readMediaPreview({ path: imageSource.path })
@@ -837,12 +840,15 @@ export function PreviewPane({
         }
 
         logger.error(`[PreviewPane] 读取图片预览失败 path=${imageSource.path}:`, previewError);
+        if (isMediaPreviewTooLargeError(previewError)) {
+          setPreviewLimit(previewError.details);
+          setError(null);
+          return;
+        }
         setError(
           isPreviewPaneMissingFileError(previewError)
             ? intl.formatMessage({ id: "codeViewer.fileMissing" })
-            : previewError instanceof Error
-              ? previewError.message
-              : String(previewError),
+            : intl.formatMessage({ id: "codeViewer.imageUnavailable" }),
         );
       })
       .finally(() => {
@@ -879,6 +885,7 @@ export function PreviewPane({
     setMediaPreviewUrl(null);
     setMediaPreviewId(null);
     setError(null);
+    setPreviewLimit(null);
     mediaRefreshAttemptedRef.current = false;
     mediaRefreshInFlightRef.current = false;
     if (mediaRefreshTimerRef.current) clearTimeout(mediaRefreshTimerRef.current);
@@ -924,12 +931,15 @@ export function PreviewPane({
           path: mediaSource.path,
           error: previewError instanceof Error ? previewError.message : String(previewError),
         });
+        if (isMediaPreviewTooLargeError(previewError)) {
+          setPreviewLimit(previewError.details);
+          setError(null);
+          return;
+        }
         setError(
           isPreviewPaneMissingFileError(previewError)
             ? intl.formatMessage({ id: "codeViewer.fileMissing" })
-            : previewError instanceof Error
-              ? previewError.message
-              : String(previewError),
+            : intl.formatMessage({ id: "codeViewer.mediaUnavailable" }),
         );
       })
       .finally(() => {
@@ -1025,6 +1035,7 @@ export function PreviewPane({
     setLoadingPdfPreview(true);
     setPdfViewerSource(null);
     setError(null);
+    setPreviewLimit(null);
 
     const path = pdfSource.path;
     const readWholeFile = async (totalBytes: number): Promise<Uint8Array | null> => {
@@ -1095,9 +1106,7 @@ export function PreviewPane({
         setError(
           isPreviewPaneMissingFileError(previewError)
             ? intl.formatMessage({ id: "codeViewer.fileMissing" })
-            : previewError instanceof Error
-              ? previewError.message
-              : String(previewError),
+            : intl.formatMessage({ id: "codeViewer.pdfUnavailable" }),
         );
       })
       .finally(() => {
@@ -1199,6 +1208,14 @@ export function PreviewPane({
     onOpenCodeViewer?.(diffFilePreviewSource);
   };
 
+  const copyPreviewPath = source?.path
+    ? () => {
+        void fileActions.copyAbsolutePath({ path: source.path! });
+      }
+    : undefined;
+  const openExternalLabel = selectedEditor
+    ? intl.formatMessage({ id: "appHeader.openInEditor" }, { editor: selectedEditor.name })
+    : undefined;
   const deferredBodyStyle: CSSProperties | undefined =
     !renderHeavyContent && preservedScrollMetricsRef.current.scrollHeight > 0
       ? {
@@ -1416,6 +1433,7 @@ export function PreviewPane({
             source={imageSource ?? pdfSource ?? mediaSource ?? source}
             filePreview={filePreview}
             fileTooLarge={fileTooLarge}
+            previewLimit={previewLimit}
             loadingInitial={loadingInitial}
             loadingImagePreview={loadingImagePreview}
             imagePreview={imagePreview}
@@ -1428,6 +1446,9 @@ export function PreviewPane({
             pdfViewerSource={pdfViewerSource}
             pdfViewerLabels={pdfViewerLabels}
             error={error}
+            onCopyPath={copyPreviewPath}
+            onOpenExternal={canOpenInEditor ? handleOpenInEditor : undefined}
+            openExternalLabel={openExternalLabel}
             codePreviewSettings={codePreviewSettings}
             codeTheme={codeTheme}
             resolvedTheme={resolvedTheme}

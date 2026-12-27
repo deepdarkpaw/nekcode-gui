@@ -1920,6 +1920,7 @@ export const diagnosticModules: readonly string[] = [
   "packages/ui/src/NewTaskButtonGroup.tsx",
   "packages/ui/src/OpenSplitButton.tsx",
   "packages/ui/src/PreviewPane.tsx",
+  "packages/ui/src/PreviewPaneLimitCard.tsx",
   "packages/ui/src/RemoteConnectionDialogContent.tsx",
   "packages/ui/src/RemoteConnectionFields.tsx",
   "packages/ui/src/RemoteConnectionWizardChrome.tsx",
