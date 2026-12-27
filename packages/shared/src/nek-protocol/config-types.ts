@@ -12,6 +12,8 @@ import type {
 } from "./gui-rpc.js";
 import type { RemoteTarget } from "../remoteTarget.js";
 import type { NekMcpServerConfig, NekMcpServerOverride } from "./gui-extension-api.js";
+import type { NekHostFingerprint, NekHostRuntime } from "./host-runtime-types.js";
+export type { NekHostFingerprint, NekHostRuntime } from "./host-runtime-types.js";
 
 // ============================================================================
 // 目标与通用
@@ -25,7 +27,7 @@ export interface NekConfigTargetInfo {
   hostname: string;
   /** 匹配远端工作区所属机器；无可证明的匹配时只编辑该目标的全局模型范围。 */
   remoteEnvironmentKey?: string;
-  /** 显示名：本机为 "本机"/"This computer"，远程为主机别名。 */
+  /** 本机默认主机名（界面可按 kind 本地化），远程为主机别名。 */
   label: string;
   /** `user@host:port` 等。 */
   detail?: string;
@@ -35,6 +37,7 @@ export interface NekConfigTargetInfo {
     | { state: "ready"; version: string; agentDir: string }
     | { state: "not_installed" }
     | { state: "incompatible"; version: string; message: string }
+    | { state: "failed"; message: string }
     | { state: "unknown"; message?: string };
 }
 
@@ -457,14 +460,6 @@ export interface NekSessionReloadOutcome {
   failures: Array<{ sessionKey: string; message: string }>;
 }
 
-export interface NekHostFingerprint {
-  /** `SHA256:...` */
-  fingerprint: string;
-  keyType: string;
-  /** epoch ms */
-  addedAt: number;
-}
-
 export interface NekRemoteHost {
   /** 与 `NekConfigTarget.connectionId` 一致。 */
   connectionId: string;
@@ -476,13 +471,15 @@ export interface NekRemoteHost {
   state: "connected" | "connecting" | "disconnected" | "failed";
   /** Open logical workspace connections across desktop windows, separate from settings SSH. */
   workspaceConnections?: number;
+  /** 详细状态；外层 state 仍只表示设置读写连接，workspaceConnections 仍为可用数量。 */
+  runtime?: NekHostRuntime;
   error?: string;
   nek: NekConfigTargetInfo["nek"];
 }
 
 export type NekHostTestResult =
-  | { ok: true; latencyMs: number; fingerprint: string }
-  | { ok: false; message: string };
+  | { ok: true; latencyMs: number; fingerprint?: string; nekCore?: NekConfigTargetInfo["nek"] }
+  | { ok: false; message: string; fingerprint?: string; nekCore?: NekConfigTargetInfo["nek"] };
 
 export interface NekInstallOptions {
   channel?: "stable" | "dev";
@@ -516,6 +513,8 @@ export interface NekUpdateCheck {
   current: string;
   latest: string;
   updateAvailable: boolean;
+  /** 检查成功但没有可比较版本时的可见说明（例如 stable 通道尚无发布标签）。 */
+  message?: string;
 }
 
 export interface NekAppInfo {
@@ -563,6 +562,6 @@ export interface INekSettingsHostApi {
     target: NekConfigTarget,
     onLog: (line: string) => void,
   ): Promise<{ version: string }>;
-  exportDiagnostics(): Promise<{ path: string; sizeBytes: number }>;
-  openLogsDirectory(): Promise<void>;
+  exportDiagnostics(target: NekConfigTarget): Promise<{ path: string; sizeBytes: number }>;
+  openLogsDirectory(target: NekConfigTarget): Promise<void>;
 }

@@ -3606,6 +3606,7 @@ const enUS: Record<string, string> = {
   "settings.nek.hosts.nek.ready": "nek {version}",
   "settings.nek.hosts.nek.not_installed": "nek not installed",
   "settings.nek.hosts.nek.incompatible": "nek {version} is incompatible",
+  "settings.nek.hosts.nek.failed": "nek detection failed",
   "settings.nek.hosts.nek.unknown": "nek status unknown",
   "settings.nek.hosts.connect": "Connect",
   "settings.nek.hosts.disconnect": "Disconnect",

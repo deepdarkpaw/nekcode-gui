@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, vi } from "vitest";
 import type { NekRemoteHost } from "@zcode/shared/nek-protocol";
+import { SSHHostKeyStore } from "@zcode/server/remote";
 import type { IRemoteBackend, RemoteNekCheckResult } from "@zcode/server/remote";
+import type { NekLocator } from "../../../services/src/nek-agent/nekLocator.js";
 
 const openedExternal = vi.hoisted(() => [] as string[]);
 
@@ -190,6 +192,201 @@ test("login links open in the browser only when they are HTTP(S)", async () => {
       /non-HTTP\(S\) link/u,
     );
     assert.deepEqual(openedExternal, ["https://auth.example.com/authorize?state=1"]);
+  } finally {
+    service.dispose();
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("host fingerprints come from SSHHostKeyStore for list, test and remove", async () => {
+  const directory = await fs.mkdtemp(join(tmpdir(), "nek-host-fingerprint-"));
+  const target = { kind: "ssh" as const, host: "fingerprint.test", username: "alice" };
+  const knownHosts = new SSHHostKeyStore({ filePath: join(directory, "known-hosts.json") });
+  const fingerprint = "SHA256:fixture-fingerprint";
+  await knownHosts.verify(target, fingerprint, { keyType: "ssh-ed25519" });
+  const backend: IRemoteBackend = {
+    dispose: () => undefined,
+    detect: async () => ({ platform: "linux", arch: "x64" }),
+    upload: async () => undefined,
+    exec: async () => {
+      throw new Error("exec is not expected in this test");
+    },
+    exists: async () => false,
+    readFile: async () => "",
+  };
+  const service = new NekSettingsHostService({
+    credentialStore: createRemoteCredentialSafeStorage({
+      directory,
+      safeStorage: fakeSafeStorage(),
+    }),
+    knownHosts,
+    hostsPath: join(directory, "hosts.json"),
+    createRemoteBackend: async () => backend,
+    detectRemoteNek: async () => readyNek(),
+  });
+  try {
+    const saved = await service.saveHost({ alias: "fingerprint", target });
+    const listed = await service.listHosts();
+    assert.deepEqual(listed[0]?.fingerprints, [
+      { fingerprint, keyType: "ssh-ed25519", addedAt: listed[0]!.fingerprints[0]!.addedAt },
+    ]);
+    const result = await service.testHost(saved.connectionId);
+    assert.equal(result.ok, true);
+    if (result.ok) assert.equal(result.fingerprint, fingerprint);
+    await service.removeFingerprint(saved.connectionId, fingerprint);
+    assert.deepEqual((await service.listHosts())[0]?.fingerprints, []);
+  } finally {
+    service.dispose();
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("remote install returns the version from post-install detection", async () => {
+  const directory = await fs.mkdtemp(join(tmpdir(), "nek-host-install-version-"));
+  const backend: IRemoteBackend = {
+    dispose: () => undefined,
+    detect: async () => ({ platform: "linux", arch: "x64" }),
+    upload: async () => undefined,
+    exec: async () => {
+      throw new Error("exec is not expected in this test");
+    },
+    exists: async () => false,
+    readFile: async () => "",
+  };
+  const service = new NekSettingsHostService({
+    credentialStore: createRemoteCredentialSafeStorage({
+      directory,
+      safeStorage: fakeSafeStorage(),
+    }),
+    knownHosts: new SSHHostKeyStore({ filePath: join(directory, "known-hosts.json") }),
+    hostsPath: join(directory, "hosts.json"),
+    createRemoteBackend: async () => backend,
+    installRemoteNek: async () => ({
+      ok: true,
+      cancelled: false,
+      exitCode: 0,
+      stderrSummary: "",
+    }),
+    detectRemoteNek: async () => ({
+      ...readyNek(),
+      info: { ...readyNek().info!, nekVersion: "0.6.2" },
+    }),
+  });
+  try {
+    const host = await service.saveHost({
+      alias: "versioned",
+      target: { kind: "ssh", host: "versioned.test", username: "alice" },
+    });
+    assert.deepEqual(await service.installNek(host.connectionId, {}, () => undefined), {
+      ok: true,
+      version: "0.6.2",
+    });
+  } finally {
+    service.dispose();
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("cancelInstall aborts only the selected remote install", async () => {
+  const directory = await fs.mkdtemp(join(tmpdir(), "nek-host-cancel-"));
+  const signals = new Map<string, AbortSignal>();
+  const backends = new Map<string, IRemoteBackend>();
+  const createBackend = async (target: NekRemoteHost["target"]): Promise<IRemoteBackend> => {
+    const backend = {
+      dispose: () => undefined,
+      detect: async () => ({ platform: "linux", arch: "x64" }),
+      upload: async () => undefined,
+      exec: async () => {
+        throw new Error("exec is not expected in this test");
+      },
+      exists: async () => false,
+      readFile: async () => "",
+    } satisfies IRemoteBackend;
+    backends.set(target.kind === "ssh" ? target.host : target.kind, backend);
+    return backend;
+  };
+  const service = new NekSettingsHostService({
+    credentialStore: createRemoteCredentialSafeStorage({
+      directory,
+      safeStorage: fakeSafeStorage(),
+    }),
+    knownHosts: new SSHHostKeyStore({ filePath: join(directory, "known-hosts.json") }),
+    hostsPath: join(directory, "hosts.json"),
+    createRemoteBackend: createBackend,
+    installRemoteNek: async (backend, options) => {
+      const key = [...backends.entries()].find(([, candidate]) => candidate === backend)?.[0] ?? "";
+      signals.set(key, options.signal!);
+      return await new Promise((resolve) => {
+        options.signal?.addEventListener(
+          "abort",
+          () => resolve({ ok: false, cancelled: true, exitCode: null, stderrSummary: "cancelled" }),
+          { once: true },
+        );
+      });
+    },
+  });
+  try {
+    const first = await service.saveHost({
+      alias: "first",
+      target: { kind: "ssh", host: "first.test", username: "alice" },
+    });
+    const second = await service.saveHost({
+      alias: "second",
+      target: { kind: "ssh", host: "second.test", username: "alice" },
+    });
+    const runningFirst = service.installNek(first.connectionId, {}, () => undefined);
+    const runningSecond = service.installNek(second.connectionId, {}, () => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await service.cancelInstall(first.connectionId);
+    assert.equal(signals.get("first.test")?.aborted, true);
+    assert.equal(signals.get("second.test")?.aborted, false);
+    await service.cancelInstall(second.connectionId);
+    const [firstResult, secondResult] = await Promise.all([runningFirst, runningSecond]);
+    assert.equal(firstResult.ok, false);
+    assert.equal(secondResult.ok, false);
+    if (!firstResult.ok && !secondResult.ok) {
+      assert.equal(firstResult.cancelled, true);
+      assert.equal(secondResult.cancelled, true);
+    }
+  } finally {
+    service.dispose();
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("local nek update check executes the located launcher and parses exit code 2", async () => {
+  const directory = await fs.mkdtemp(join(tmpdir(), "nek-host-update-"));
+  const locator = {
+    locate: async () => ({
+      launcherPath: "/opt/nek/nek",
+      info: { ...readyNek().info!, nekVersion: "0.6.0" },
+      cached: false,
+    }),
+    invalidate: vi.fn(),
+  } as unknown as NekLocator;
+  const calls: Array<{ file: string; args: string[] }> = [];
+  const service = new NekSettingsHostService({
+    locator,
+    knownHosts: new SSHHostKeyStore({
+      filePath: join(directory, "known-hosts.json"),
+    }),
+    hostsPath: join(directory, "hosts.json"),
+    runLocalCommand: async (file, args) => {
+      calls.push({ file, args });
+      return {
+        code: 2,
+        cancelled: false,
+        output: "Current: nek-v0.6.0\nTarget (stable): nek-v0.6.1\nUpdate available.\n",
+      };
+    },
+  });
+  try {
+    assert.deepEqual(await service.checkNekUpdate({ kind: "local" }), {
+      current: "nek-v0.6.0",
+      latest: "nek-v0.6.1",
+      updateAvailable: true,
+    });
+    assert.deepEqual(calls, [{ file: "/opt/nek/nek", args: ["update", "--check"] }]);
   } finally {
     service.dispose();
     await fs.rm(directory, { recursive: true, force: true });

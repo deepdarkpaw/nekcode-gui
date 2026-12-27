@@ -51,6 +51,11 @@ export function TargetSwitcher() {
   const workspaceKey = workspaceInfo && targetKeyOf(workspaceInfo.target);
   const choices = workspaceInfo ? [workspaceInfo, ...targets.list] : targets.list;
 
+  const targetLabel = (info: NekConfigTargetInfo) =>
+    info.target.kind === "local"
+      ? intl.formatMessage({ id: "settings.nek.resources.local" })
+      : info.label;
+
   const choose = async (info: NekConfigTargetInfo) => {
     if (connecting) return;
     if (
@@ -70,7 +75,7 @@ export function TargetSwitcher() {
       toast(
         intl.formatMessage(
           { id: "settings.nek.target.connectFailed" },
-          { host: info.label, reason: getErrorMessage(error) },
+          { host: targetLabel(info), reason: getErrorMessage(error) },
         ),
         { variant: "warning" },
       );
@@ -79,7 +84,9 @@ export function TargetSwitcher() {
     }
   };
 
-  const label = targetInfo?.label ?? intl.formatMessage({ id: "settings.nek.target.loading" });
+  const label = targetInfo
+    ? targetLabel(targetInfo)
+    : intl.formatMessage({ id: "settings.nek.target.loading" });
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -146,7 +153,7 @@ export function TargetSwitcher() {
             >
               <TargetIcon info={info} className="size-4" />
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate">{info.label}</span>
+                <span className="truncate">{targetLabel(info)}</span>
                 {key === projectKey ? (
                   <span className="text-ui-xs text-foreground-subtle">
                     {intl.formatMessage({ id: "settings.nek.hostProjects.currentHost" })}

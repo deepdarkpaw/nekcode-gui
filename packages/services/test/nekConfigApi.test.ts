@@ -1593,5 +1593,6 @@ test("the local target reports the machine host name", async () => {
   });
   const [local] = await host.listTargets();
   assert.equal(local?.hostname, os.hostname());
+  assert.equal(local?.label, os.hostname());
   assert.equal(local?.nek.state, "not_installed");
 });

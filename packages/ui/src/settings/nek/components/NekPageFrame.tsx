@@ -33,6 +33,10 @@ export function NekPageFrame({
 }) {
   const { intl } = useZCodeIntl();
   const { isMock, targetInfo, fixedTarget, projectTarget } = useNekSettingsContext();
+  const targetLabel =
+    targetInfo?.target.kind === "local"
+      ? intl.formatMessage({ id: "settings.nek.resources.local" })
+      : targetInfo?.label;
   return (
     <div data-slot="nek-settings-page" className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -42,7 +46,7 @@ export function NekPageFrame({
             <p className="text-ui-sm text-foreground-subtle">
               {intl.formatMessage(
                 { id: "settings.nek.target.editing" },
-                { host: targetInfo.label },
+                { host: targetLabel ?? "" },
               )}
             </p>
           ) : null}

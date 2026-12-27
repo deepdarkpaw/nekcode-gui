@@ -63,7 +63,8 @@ export function RemoteHostCard({
   const settingsConnected = host.state === "connected";
   const connecting = host.state === "connecting";
   const workspaceConnections = host.workspaceConnections ?? 0;
-  const state = workspaceConnections > 0 ? "connected" : host.state;
+  // 设置 SSH 与 workspace SSH 是两个生命周期；workspace 在线不能把设置连接伪装成 connected。
+  const state = host.state;
   const nekText =
     host.nek.state === "ready"
       ? `nek ${host.nek.version}`
@@ -187,7 +188,7 @@ export function RemoteHostCard({
             setTestResult(
               t("settings.nek.hosts.testOk", {
                 ms: result.latencyMs,
-                fingerprint: result.fingerprint,
+                fingerprint: result.fingerprint ?? "",
               }),
             );
           }}

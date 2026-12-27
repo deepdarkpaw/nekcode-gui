@@ -761,16 +761,48 @@ export function createRemoteWorkspaceSessionManager(options: {
   }
 
   function addWorkspaceConnectionStatus(hosts: NekRemoteHost[]): NekRemoteHost[] {
-    const counts = new Map<string, number>();
+    const connections = new Map<
+      string,
+      NonNullable<NekRemoteHost["runtime"]>["workspaceConnections"]
+    >();
     for (const route of routesBySessionId.values()) {
-      if (route.attachmentState !== "attachable") continue;
       const host = matchSavedRemoteHost(route.descriptor.target, hosts);
-      if (host) counts.set(host.connectionId, (counts.get(host.connectionId) ?? 0) + 1);
+      if (!host) continue;
+      const items = connections.get(host.connectionId) ?? [];
+      items.push({
+        sessionId: route.descriptor.remoteSessionId,
+        ...(route.descriptor.workspacePath
+          ? { workspacePath: route.descriptor.workspacePath }
+          : {}),
+        state: route.attachmentState === "attachable" ? "connected" : "disconnected",
+      });
+      connections.set(host.connectionId, items);
     }
-    return hosts.map((host) => ({
-      ...host,
-      workspaceConnections: counts.get(host.connectionId) ?? 0,
-    }));
+    return hosts.map((host) => {
+      const workspaceConnections = connections.get(host.connectionId) ?? [];
+      const runtime = host.runtime ?? {
+        configConnection: { state: host.state },
+        workspaceConnections: [],
+        guiServer: { state: "disconnected" as const },
+        nekCore: host.nek,
+      };
+      return {
+        ...host,
+        // 兼容旧 UI：该数量只统计当前可 attach 的 workspace，不覆盖设置 SSH state。
+        workspaceConnections: workspaceConnections.filter((item) => item.state === "connected")
+          .length,
+        runtime: {
+          ...runtime,
+          workspaceConnections,
+          guiServer: {
+            state: workspaceConnections.some((item) => item.state === "connected")
+              ? "connected"
+              : "disconnected",
+            ...(runtime.guiServer.version ? { version: runtime.guiServer.version } : {}),
+          },
+        },
+      };
+    });
   }
 
   return {

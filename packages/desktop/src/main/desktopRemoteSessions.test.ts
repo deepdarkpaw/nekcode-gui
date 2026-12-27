@@ -8,6 +8,7 @@ import {
   stripRemoteTargetSecrets,
 } from "@zcode/shared";
 import { desktopRemoteInteraction } from "./desktopRemoteReconnect.js";
+import type { NekRemoteHost } from "@zcode/shared/nek-protocol";
 import { createRemoteWorkspaceSessionManager } from "./desktopRemoteSessions.js";
 
 const windows = vi.hoisted(() => [] as BrowserWindow[]);
@@ -58,6 +59,22 @@ it("reconnects a password/alias workspace on its real SSH route and only exposes
     confirm();
     expect(await connected).toBe(sessionId);
     expect(webContents.postMessage.mock.lastCall![1].target).not.toHaveProperty("password");
+    const projected = manager.addWorkspaceConnectionStatus([
+      {
+        connectionId: "saved-build",
+        alias: "build",
+        target: sanitized,
+        authMethod: "password",
+        fingerprints: [],
+        state: "disconnected",
+        nek: { state: "unknown" },
+      } satisfies NekRemoteHost,
+    ]);
+    expect(projected[0]?.state).toBe("disconnected");
+    expect(projected[0]?.workspaceConnections).toBe(1);
+    expect(projected[0]?.runtime?.workspaceConnections).toEqual([
+      expect.objectContaining({ sessionId, state: "connected", workspacePath: "/repo" }),
+    ]);
     status("disconnected");
     expect(manager.hasAttachableRemoteSession({ remoteSessionId: sessionId })).toBe(false);
     expect(host.postMessage).toHaveBeenCalledWith(

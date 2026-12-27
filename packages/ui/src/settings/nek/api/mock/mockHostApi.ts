@@ -309,12 +309,12 @@ export class MockNekSettingsHostApi implements INekSettingsHostApi {
     return { version: "0.4.1" };
   }
 
-  async exportDiagnostics() {
+  async exportDiagnostics(_target: NekConfigTarget) {
     await delay(Math.max(this.latencyMs, 300));
     return { path: "~/.nek/gui/diagnostics-2026-10-25.zip", sizeBytes: 482_133 };
   }
 
-  async openLogsDirectory() {
+  async openLogsDirectory(_target: NekConfigTarget) {
     await delay(this.latencyMs);
   }
 }

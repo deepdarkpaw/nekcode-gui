@@ -55,6 +55,10 @@ export class NekRemoteInteractionHostService implements IRemoteInteractionHostAp
   }
 
   attachBroker(connectionId: string, broker: RemotePromptBroker): () => void {
+    const existing = this.brokers.get(connectionId);
+    if (existing && existing !== broker) {
+      throw new Error(`remote prompt broker already attached: ${connectionId}`);
+    }
     this.brokers.set(connectionId, broker);
     broker.rendererDidConnect();
     return () => {

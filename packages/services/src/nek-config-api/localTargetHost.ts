@@ -31,7 +31,7 @@ export interface CreateLocalTargetHostOptions {
   executor?: NekConfigHostExecutor;
   locator?: NekLocator;
   remotes?: NekConfigRemoteHosts;
-  /** 本机显示名；缺省 "This computer"（与契约里的示例一致，具体文案由 host 决定）。 */
+  /** 本机显示名；缺省使用真实主机名，界面可按 target.kind 做本地化。 */
   label?: string;
 }
 
@@ -49,9 +49,9 @@ export async function localNekState(
       if (error.code === "incompatible") {
         return { state: "incompatible", version: "unknown", message: error.message };
       }
-      return { state: "unknown", message: error.message };
+      return { state: "failed", message: error.message };
     }
-    return { state: "unknown", message: error instanceof Error ? error.message : String(error) };
+    return { state: "failed", message: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -72,7 +72,7 @@ export function createLocalNekConfigTargetHost(
       const info: NekConfigTargetInfo = {
         target: { kind: "local" },
         hostname: os.hostname(),
-        label: options.label ?? "This computer",
+        label: options.label ?? os.hostname(),
         connected: true,
         nek: await localNekState(executor, locator),
       };

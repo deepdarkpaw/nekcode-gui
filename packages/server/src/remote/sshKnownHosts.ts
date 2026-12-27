@@ -25,6 +25,8 @@ const HOST_KEY_DIGEST_ALGORITHM = "sha256";
 export interface KnownHostRecord {
   algorithm: typeof HOST_KEY_DIGEST_ALGORITHM;
   fingerprint: string;
+  /** ssh2 host-key algorithm；旧记录没有该字段时按 unknown 展示。 */
+  keyType?: string;
   firstSeenAt: string;
   lastSeenAt: string;
 }
@@ -102,6 +104,7 @@ function readKnownHostsFile(value: unknown): KnownHostsFile | null {
     hosts[hostKey] = {
       algorithm: candidateRecord.algorithm,
       fingerprint: candidateRecord.fingerprint,
+      ...(typeof candidateRecord.keyType === "string" ? { keyType: candidateRecord.keyType } : {}),
       firstSeenAt: candidateRecord.firstSeenAt,
       lastSeenAt: candidateRecord.lastSeenAt,
     };
@@ -138,6 +141,8 @@ export interface KnownHostEntry extends KnownHostRecord {
 export interface VerifyHostKeyOptions {
   /** 首次见到密钥时只判定，不落盘；由确认回调决定是否调用 remember。 */
   recordFirstUse?: boolean;
+  /** 首次记录时一并保存 ssh2 报告的 host-key 算法。 */
+  keyType?: string;
 }
 
 /**
@@ -228,6 +233,7 @@ export class SSHHostKeyStore {
       const record: KnownHostRecord = {
         algorithm: HOST_KEY_DIGEST_ALGORITHM,
         fingerprint,
+        ...(options.keyType ? { keyType: options.keyType } : {}),
         firstSeenAt: nowIso,
         lastSeenAt: nowIso,
       };
@@ -270,8 +276,12 @@ export class SSHHostKeyStore {
   }
 
   /** 在用户确认后记录一个首次出现的指纹；密钥已经变更时仍然拒绝覆盖。 */
-  async remember(target: SSHConnectOptions, fingerprint: string): Promise<KnownHostRecord> {
-    const verdict = await this.verify(target, fingerprint);
+  async remember(
+    target: SSHConnectOptions,
+    fingerprint: string,
+    options: Pick<VerifyHostKeyOptions, "keyType"> = {},
+  ): Promise<KnownHostRecord> {
+    const verdict = await this.verify(target, fingerprint, options);
     if (verdict.outcome === "reject") {
       throw new Error(
         verdict.reason === "changed" ? "SSH 主机密钥已变更，不能覆盖已有记录" : verdict.detail,
@@ -378,8 +388,10 @@ export function createSSHHostVerifier(params: {
   return (key, verify) => {
     void (async () => {
       const fingerprint = computeHostKeyFingerprint(key);
+      const keyType = readHostKeyType(key);
       const verdict = await store.verify(target, fingerprint, {
-        recordFirstUse: !requireConfirmation || !params.confirmHostKey,
+        recordFirstUse: !requireConfirmation,
+        keyType,
       });
       if (verdict.outcome === "reject") {
         const detail =
@@ -396,11 +408,21 @@ export function createSSHHostVerifier(params: {
         verify(false);
         return;
       }
-      if (verdict.outcome === "first-use" && requireConfirmation && params.confirmHostKey) {
+      if (verdict.outcome === "first-use" && requireConfirmation) {
+        if (!params.confirmHostKey) {
+          onRejection({
+            hostKey,
+            reason: "user-declined",
+            detail: "主机密钥确认回调未接线，拒绝首次连接",
+            receivedFingerprint: fingerprint,
+          });
+          verify(false);
+          return;
+        }
         const accepted = await params.confirmHostKey({
           host: target.host,
           port: target.port ?? 22,
-          keyType: readHostKeyType(key),
+          keyType,
           fingerprint,
         });
         if (!accepted) {
@@ -413,7 +435,7 @@ export function createSSHHostVerifier(params: {
           verify(false);
           return;
         }
-        await store.remember(target, fingerprint);
+        await store.remember(target, fingerprint, { keyType });
       }
       verify(true);
     })().catch((error: unknown) => {

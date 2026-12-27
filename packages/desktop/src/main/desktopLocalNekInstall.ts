@@ -11,15 +11,19 @@ export type LogListener = (line: string) => void;
 
 const MAX_LOG_BYTES = 64 * 1024;
 
-export function mapInstallResult(result: {
-  ok: boolean;
-  cancelled: boolean;
-  stderrSummary: string;
-  exitCode: number | null;
-  manualCommand?: string;
-}): NekInstallResult {
+export function mapInstallResult(
+  result: {
+    ok: boolean;
+    cancelled: boolean;
+    stderrSummary: string;
+    exitCode: number | null;
+    manualCommand?: string;
+  },
+  verifiedVersion?: string,
+): NekInstallResult {
   if (result.ok) {
-    return { ok: true, version: "unknown" };
+    if (!verifiedVersion) throw new Error("nek installer completed without a verified version");
+    return { ok: true, version: verifiedVersion };
   }
   return {
     ok: false,
@@ -29,10 +33,17 @@ export function mapInstallResult(result: {
   };
 }
 
-function appendLines(buffer: { value: string }, chunk: Buffer | string, onLog: LogListener): void {
-  buffer.value = `${buffer.value}${chunk.toString()}`.slice(-MAX_LOG_BYTES);
-  const lines = buffer.value.split(/\r?\n/u);
-  buffer.value = lines.pop() ?? "";
+function appendLines(
+  output: { value: string },
+  lineBuffer: { value: string },
+  chunk: Buffer | string,
+  onLog: LogListener,
+): void {
+  const text = chunk.toString();
+  output.value = `${output.value}${text}`.slice(-MAX_LOG_BYTES);
+  lineBuffer.value = `${lineBuffer.value}${text}`.slice(-MAX_LOG_BYTES);
+  const lines = lineBuffer.value.split(/\r?\n/u);
+  lineBuffer.value = lines.pop() ?? "";
   for (const line of lines) {
     if (line.trim()) onLog(line);
   }
@@ -70,15 +81,21 @@ export async function runLocalCommand(
     windowsVerbatimArguments: options.windowsVerbatimArguments ?? false,
   });
   const output = { value: "" };
+  const lineBuffer = { value: "" };
   const abort = () => child.kill("SIGINT");
   signal.addEventListener("abort", abort, { once: true });
-  child.stdout.on("data", (chunk: Buffer | string) => appendLines(output, chunk, onLog));
-  child.stderr.on("data", (chunk: Buffer | string) => appendLines(output, chunk, onLog));
+  if (signal.aborted) abort();
+  child.stdout.on("data", (chunk: Buffer | string) =>
+    appendLines(output, lineBuffer, chunk, onLog),
+  );
+  child.stderr.on("data", (chunk: Buffer | string) =>
+    appendLines(output, lineBuffer, chunk, onLog),
+  );
   const code = await new Promise<number | null>((resolve, reject) => {
     child.once("error", reject);
     child.once("close", resolve);
   });
   signal.removeEventListener("abort", abort);
-  if (output.value.trim()) onLog(output.value);
+  if (lineBuffer.value.trim()) onLog(lineBuffer.value);
   return { code, cancelled: signal.aborted, output: output.value };
 }

@@ -80,14 +80,16 @@ function UpdateSection() {
       <SettingRow
         label={t("settings.nek.about.update")}
         description={
-          check
-            ? t(
-                check.updateAvailable
-                  ? "settings.nek.about.updateAvailable"
-                  : "settings.nek.about.upToDate",
-                { current: check.current, latest: check.latest },
-              )
-            : t("settings.nek.about.updateHint")
+          check?.message
+            ? check.message
+            : check
+              ? t(
+                  check.updateAvailable
+                    ? "settings.nek.about.updateAvailable"
+                    : "settings.nek.about.upToDate",
+                  { current: check.current, latest: check.latest },
+                )
+              : t("settings.nek.about.updateHint")
         }
       >
         <div className="flex items-center gap-2">
@@ -135,6 +137,7 @@ function DiagnosticsSection() {
   const t = (id: string, values?: Record<string, string | number>) =>
     intl.formatMessage({ id }, values);
   const host = useNekHostApi();
+  const { target } = useNekTarget();
   const [exported, setExported] = useState<{ path: string; sizeBytes: number } | null>(null);
   return (
     <SettingSection title={t("settings.nek.about.diagnostics")}>
@@ -154,7 +157,7 @@ function DiagnosticsSection() {
         <AsyncButton
           variant="outline"
           icon={<FileArchiveIcon />}
-          onClick={async () => setExported(await host.exportDiagnostics())}
+          onClick={async () => setExported(await host.exportDiagnostics(target))}
         >
           {t("settings.nek.about.exportRun")}
         </AsyncButton>
@@ -164,7 +167,7 @@ function DiagnosticsSection() {
           variant="ghost"
           icon={<FolderOpenIcon />}
           successFeedback="none"
-          onClick={() => host.openLogsDirectory()}
+          onClick={() => host.openLogsDirectory(target)}
         >
           {t("settings.nek.about.openLogs")}
         </AsyncButton>

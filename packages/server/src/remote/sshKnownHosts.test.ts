@@ -155,6 +155,24 @@ describe("createSSHHostVerifier", () => {
     expect(rejections[0]?.detail).toContain("新指纹=SHA256:");
   });
 
+  it("确认回调未接线时首次主机密钥 fail-closed", async () => {
+    const rejections: SSHHostKeyRejection[] = [];
+    const verifier = createSSHHostVerifier({
+      store: new SSHHostKeyStore({ filePath: storePath() }),
+      target,
+      requireHostKeyConfirmation: true,
+      onRejection: (rejection) => {
+        rejections.push(rejection);
+      },
+    });
+    const accepted = await new Promise<boolean>((resolve) =>
+      verifier(Buffer.from("unknown-without-owner"), resolve),
+    );
+    expect(accepted).toBe(false);
+    expect(rejections[0]?.reason).toBe("user-declined");
+    expect(await new SSHHostKeyStore({ filePath: storePath() }).listKnownHosts()).toHaveLength(0);
+  });
+
   it("未知主机密钥由注入回调决定是否记录", async () => {
     const store = new SSHHostKeyStore({ filePath: storePath() });
     const denied = createSSHHostVerifier({

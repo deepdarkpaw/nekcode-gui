@@ -3372,6 +3372,7 @@ const zhCN: Record<string, string> = {
   "settings.nek.hosts.nek.ready": "nek {version}",
   "settings.nek.hosts.nek.not_installed": "未安装 nek",
   "settings.nek.hosts.nek.incompatible": "nek {version} 版本不兼容",
+  "settings.nek.hosts.nek.failed": "检测 nek 失败",
   "settings.nek.hosts.nek.unknown": "nek 状态未知",
   "settings.nek.hosts.connect": "连接",
   "settings.nek.hosts.disconnect": "断开",

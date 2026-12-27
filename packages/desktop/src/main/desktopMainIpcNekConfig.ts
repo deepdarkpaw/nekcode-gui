@@ -4,7 +4,7 @@ import {
   type IRemoteBackend,
   type LocalPortForwardHandle,
 } from "@zcode/server/remote";
-import type { NekRemoteHost, NekConfigTarget } from "@zcode/shared/nek-protocol";
+import type { NekGuiInfo, NekRemoteHost, NekConfigTarget } from "@zcode/shared/nek-protocol";
 import type { NekConfigHostExecutor } from "../../../services/src/nek-config-api/hostExecutor.js";
 import {
   createRemoteNekConfigHostExecutor,
@@ -12,9 +12,20 @@ import {
 } from "../../../services/src/nek-config-api/remoteHostExecutor.js";
 import type { NekLoginPortForward } from "../../../services/src/nek-config-api/runtime.js";
 
+const MAX_REMOTE_COMMAND_OUTPUT_BYTES = 64 * 1024;
+
+type RemoteCommandLog = (line: string) => void;
+
+export interface RemoteCommandResult {
+  code: number | null;
+  cancelled: boolean;
+  output: string;
+}
+
 interface ConnectedRemote {
   backend: IRemoteBackend;
   executor: NekConfigHostExecutor;
+  guiInfo: NekGuiInfo;
   /** `nek gui-info` 报出的版本，用于主机列表展示。 */
   nekVersion: string;
 }
@@ -23,6 +34,25 @@ interface RemoteConfigConnectionRegistryOptions {
   createBackend?: typeof createRemoteBackend;
   detectNek?: typeof detectRemoteNek;
   detectConfigRuntime?: typeof detectRemoteConfigRuntime;
+}
+
+/** POSIX 单引号转义，与远端配置执行器保持一致。 */
+function quotePosixShellArg(value: string): string {
+  return "'" + value.split("'").join("'\"'\"'") + "'";
+}
+
+function appendRemoteOutput(
+  output: { value: string },
+  lineBuffer: { value: string },
+  chunk: Buffer | string,
+  onLog: RemoteCommandLog,
+): void {
+  const text = chunk.toString();
+  output.value = `${output.value}${text}`.slice(-MAX_REMOTE_COMMAND_OUTPUT_BYTES);
+  lineBuffer.value = `${lineBuffer.value}${text}`.slice(-MAX_REMOTE_COMMAND_OUTPUT_BYTES);
+  const lines = lineBuffer.value.split(/\r?\n/u);
+  lineBuffer.value = lines.pop() ?? "";
+  for (const line of lines) if (line.trim()) onLog(line);
 }
 
 /**
@@ -85,10 +115,11 @@ export class NekRemoteConfigConnectionRegistry {
       this.connections.set(connectionId, {
         backend,
         executor,
+        guiInfo: detected.info,
         nekVersion: detected.info.nekVersion,
       });
     } catch (error) {
-      // 连接失败必须回到"未连接"状态，否则界面会以为远端配置可读。
+      // 连接失败必须回到“未连接”状态，否则界面会以为远端配置可读。
       await backend.dispose();
       throw error;
     }
@@ -108,6 +139,67 @@ export class NekRemoteConfigConnectionRegistry {
 
   executor(connectionId: string): NekConfigHostExecutor | undefined {
     return this.connections.get(connectionId)?.executor;
+  }
+
+  backend(connectionId: string): IRemoteBackend | undefined {
+    return this.connections.get(connectionId)?.backend;
+  }
+
+  /** 重检同一条设置 SSH 连接上的 nek，不新建第二条连接。 */
+  async refresh(connectionId: string) {
+    const connection = this.connections.get(connectionId);
+    if (!connection) throw new Error(`remote host is not connected: ${connectionId}`);
+    const detected = await this.detectNek(connection.backend);
+    if (detected.info) {
+      connection.guiInfo = detected.info;
+      connection.nekVersion = detected.info.nekVersion;
+    }
+    return detected;
+  }
+
+  /**
+   * 在与配置执行器相同的远端 Node / agentDir 环境中执行 nek CLI 子命令。
+   * 这不是新的 SSH 连接，也不经过远端 PATH 猜测。
+   */
+  async runNekCommand(
+    connectionId: string,
+    args: readonly string[],
+    signal: AbortSignal,
+    onLog: RemoteCommandLog,
+  ): Promise<RemoteCommandResult> {
+    const connection = this.connections.get(connectionId);
+    if (!connection) throw new Error(`remote host is not connected: ${connectionId}`);
+    if (signal.aborted) return { code: null, cancelled: true, output: "" };
+
+    const command = [
+      quotePosixShellArg(`NEK_CODING_AGENT_DIR=${connection.executor.agentDir()}`),
+      quotePosixShellArg(connection.guiInfo.node.path),
+      ...connection.guiInfo.launch.args.map(quotePosixShellArg),
+      ...args.map(quotePosixShellArg),
+    ].join(" ");
+    const stream = await connection.backend.exec(
+      `sh -lc ${quotePosixShellArg(`exec env ${command}`)}`,
+    );
+    const output = { value: "" };
+    const lineBuffer = { value: "" };
+    let cancelled = signal.aborted;
+    const abort = () => {
+      cancelled = true;
+      stream.signal?.("INT");
+      stream.stdin.end();
+    };
+    stream.stdout.on("data", (chunk: Buffer | string) =>
+      appendRemoteOutput(output, lineBuffer, chunk, onLog),
+    );
+    stream.stderr.on("data", (chunk: Buffer | string) =>
+      appendRemoteOutput(output, lineBuffer, chunk, onLog),
+    );
+    signal.addEventListener("abort", abort, { once: true });
+    if (cancelled) abort();
+    const code = await new Promise<number | null>((resolve) => stream.onClose(resolve));
+    signal.removeEventListener("abort", abort);
+    if (lineBuffer.value.trim()) onLog(lineBuffer.value);
+    return { code, cancelled: cancelled || signal.aborted, output: output.value };
   }
 
   async forwardLoginPorts(target: NekConfigTarget, ports: number[]): Promise<NekLoginPortForward> {
