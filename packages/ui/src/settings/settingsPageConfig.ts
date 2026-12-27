@@ -6,7 +6,7 @@ import {
   type NekSettingsGroupId,
 } from "./nek/sections.js";
 
-type SettingsSectionGroupId = "basics" | NekSettingsGroupId;
+type SettingsSectionGroupId = NekSettingsGroupId;
 
 interface SettingsSectionDefinition {
   id: SettingsSectionId;
@@ -15,12 +15,13 @@ interface SettingsSectionDefinition {
   contentTitleId?: string;
   titleBadgeId?: string;
   groupId: SettingsSectionGroupId;
+  visibleInNavigation?: boolean;
 }
 
 const BASE_SETTINGS_SECTION_GROUPS: Array<{
   id: SettingsSectionGroupId;
   titleId: string;
-}> = [...NEK_SETTINGS_GROUPS, { id: "basics", titleId: "settings.sidebar.group.basics" }];
+}> = [...NEK_SETTINGS_GROUPS];
 
 const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
   ...NEK_SETTINGS_SECTIONS,
@@ -28,18 +29,18 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     id: "general",
     icon: Settings2,
     titleId: "settings.systemTitle",
-    groupId: "basics",
+    groupId: "workbench",
   },
-  // 工作区搜索范围（.nekignore）：面向所有用户的基础工作区行为配置，收在基础设置末尾。
+  // 工作区搜索范围（.nekignore）：面向所有用户的工作台行为配置，保持隐藏但保留旧路由。
   {
     id: "workspaceFileSearch",
     icon: FileSearch,
     titleId: "settings.workspaceFileSearch.title",
-    groupId: "basics",
+    groupId: "workbench",
   },
 ];
 
-export const SETTINGS_SECTIONS = BASE_SETTINGS_SECTIONS.filter((section) =>
+const SETTINGS_SECTIONS = BASE_SETTINGS_SECTIONS.filter((section) =>
   isSettingsSectionEnabled(section.id),
 );
 
@@ -47,7 +48,9 @@ export function createSettingsPageConfig() {
   const settingsSections = SETTINGS_SECTIONS;
   const settingsSectionGroups = BASE_SETTINGS_SECTION_GROUPS.map((group) => ({
     ...group,
-    sections: settingsSections.filter((section) => section.groupId === group.id),
+    sections: settingsSections.filter(
+      (section) => section.groupId === group.id && section.visibleInNavigation !== false,
+    ),
   })).filter((group) => group.sections.length > 0);
 
   return { settingsSectionGroups, settingsSections };

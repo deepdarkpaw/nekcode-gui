@@ -2779,6 +2779,10 @@ const enUS: Record<string, string> = {
   // ---- 设置中心（nek）----
   "settings.nek.group.config": "nek configuration",
   "settings.nek.group.app": "Application",
+  "settings.nek.group.hostRuntime": "Host & runtime",
+  "settings.nek.group.modelServices": "Models & services",
+  "settings.nek.group.agentContext": "Agents & context",
+  "settings.nek.group.workbench": "Workbench preferences",
   "settings.nek.section.accounts": "Accounts",
   "settings.nek.section.providers": "Providers & models",
   "settings.nek.section.defaultModel": "Default model",

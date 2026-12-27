@@ -28,7 +28,7 @@ export {
   type NekSettingsSectionId,
 } from "./sectionIds.js";
 
-export type NekSettingsGroupId = "nekConfig" | "nekApp";
+export type NekSettingsGroupId = "hostRuntime" | "modelServices" | "agentContext" | "workbench";
 
 export interface NekSettingsSectionDefinition {
   id: NekSettingsSectionId;
@@ -36,11 +36,15 @@ export interface NekSettingsSectionDefinition {
   titleId: string;
   groupId: NekSettingsGroupId;
   usesTarget: boolean;
+  /** Keep a legacy/deep-link section routable without adding a duplicate sidebar entry. */
+  visibleInNavigation?: boolean;
 }
 
 export const NEK_SETTINGS_GROUPS: ReadonlyArray<{ id: NekSettingsGroupId; titleId: string }> = [
-  { id: "nekConfig", titleId: "settings.nek.group.config" },
-  { id: "nekApp", titleId: "settings.nek.group.app" },
+  { id: "hostRuntime", titleId: "settings.nek.group.hostRuntime" },
+  { id: "modelServices", titleId: "settings.nek.group.modelServices" },
+  { id: "agentContext", titleId: "settings.nek.group.agentContext" },
+  { id: "workbench", titleId: "settings.nek.group.workbench" },
 ];
 
 export const NEK_SETTINGS_SECTIONS: readonly NekSettingsSectionDefinition[] = [
@@ -48,105 +52,106 @@ export const NEK_SETTINGS_SECTIONS: readonly NekSettingsSectionDefinition[] = [
     id: "nekAccounts",
     icon: CircleUserRoundIcon,
     titleId: "settings.nek.section.accounts",
-    groupId: "nekConfig",
+    groupId: "modelServices",
     usesTarget: true,
   },
   {
     id: "nekProviders",
     icon: BoxesIcon,
     titleId: "settings.nek.section.providers",
-    groupId: "nekConfig",
+    groupId: "modelServices",
     usesTarget: true,
   },
   {
     id: "nekDefaultModel",
     icon: SparklesIcon,
     titleId: "settings.nek.section.defaultModel",
-    groupId: "nekConfig",
-    usesTarget: true,
-  },
-  {
-    id: "nekCompaction",
-    icon: ShrinkIcon,
-    titleId: "settings.nek.section.compaction",
-    groupId: "nekConfig",
+    groupId: "modelServices",
     usesTarget: true,
   },
   {
     id: "nekTools",
     icon: WrenchIcon,
     titleId: "settings.nek.section.tools",
-    groupId: "nekConfig",
+    groupId: "modelServices",
     usesTarget: true,
   },
   {
     id: "nekMcp",
     icon: CableIcon,
     titleId: "settings.nek.section.mcp",
-    groupId: "nekConfig",
+    groupId: "modelServices",
+    usesTarget: true,
+  },
+  {
+    id: "nekCompaction",
+    icon: ShrinkIcon,
+    titleId: "settings.nek.section.compaction",
+    groupId: "agentContext",
     usesTarget: true,
   },
   {
     id: "nekAgent",
     icon: BotIcon,
     titleId: "settings.nek.section.agent",
-    groupId: "nekConfig",
+    groupId: "agentContext",
     usesTarget: true,
   },
   {
     id: "nekProject",
     icon: FolderGit2Icon,
     titleId: "settings.nek.section.project",
-    groupId: "nekConfig",
+    groupId: "agentContext",
     usesTarget: true,
   },
   {
     id: "nekSkills",
     icon: BookOpenIcon,
     titleId: "settings.nek.section.skills",
-    groupId: "nekConfig",
+    groupId: "agentContext",
     usesTarget: true,
   },
   {
     id: "nekPrompts",
     icon: FileTextIcon,
     titleId: "settings.nek.section.prompts",
-    groupId: "nekConfig",
-    usesTarget: true,
-  },
-  {
-    id: "nekAdvanced",
-    icon: SlidersHorizontalIcon,
-    titleId: "settings.nek.section.advanced",
-    groupId: "nekConfig",
+    groupId: "agentContext",
     usesTarget: true,
   },
   {
     id: "nekRemoteHosts",
     icon: ServerIcon,
     titleId: "settings.nek.section.remoteHosts",
-    groupId: "nekApp",
+    groupId: "hostRuntime",
     usesTarget: false,
+  },
+  {
+    id: "nekAdvanced",
+    icon: SlidersHorizontalIcon,
+    titleId: "settings.nek.section.advanced",
+    groupId: "hostRuntime",
+    usesTarget: true,
   },
   {
     id: "nekAppearance",
     icon: PaletteIcon,
     titleId: "settings.nek.section.appearance",
-    groupId: "nekApp",
+    groupId: "workbench",
     usesTarget: false,
+    visibleInNavigation: false,
   },
   {
     id: "nekShortcuts",
     icon: KeyboardIcon,
     titleId: "settings.nek.section.shortcuts",
-    groupId: "nekApp",
+    groupId: "workbench",
     usesTarget: false,
   },
   {
     id: "nekAbout",
     icon: InfoIcon,
     titleId: "settings.nek.section.about",
-    groupId: "nekApp",
+    groupId: "workbench",
     usesTarget: true,
   },
 ];

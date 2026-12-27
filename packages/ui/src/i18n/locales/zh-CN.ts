@@ -2619,6 +2619,10 @@ const zhCN: Record<string, string> = {
   // ---- 设置中心（nek）----
   "settings.nek.group.config": "nek 配置",
   "settings.nek.group.app": "应用",
+  "settings.nek.group.hostRuntime": "主机与运行时",
+  "settings.nek.group.modelServices": "模型与服务",
+  "settings.nek.group.agentContext": "代理与上下文",
+  "settings.nek.group.workbench": "工作台偏好",
   "settings.nek.section.accounts": "账号登录",
   "settings.nek.section.providers": "服务商与模型",
   "settings.nek.section.defaultModel": "默认模型",
