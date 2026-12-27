@@ -1980,6 +1980,18 @@ function ConversationTimelineImpl({
     };
   }, []);
 
+  const turnNavigatorDirectory = useMemo(
+    () =>
+      historyControls
+        ? {
+            ...historyControls.directory,
+            onNavigate: (entryId: string, turnId: string) => {
+              void navigateHistory({ entryId, turnId });
+            },
+          }
+        : undefined,
+    [historyControls?.directory, navigateHistory],
+  );
   // raw projection row 与按 turn 合并后的 render unit 不是同一计量单位；
   // 分开暴露才能让恢复/分页验证不再把可见 unit 误当成持久 row。
   return (
@@ -2008,16 +2020,7 @@ function ConversationTimelineImpl({
             sessionKey={sessionKey}
             renderUnits={renderUnits}
             isHydratingDirectory={historyControls?.directory.loading ?? false}
-            directory={
-              historyControls
-                ? {
-                    ...historyControls.directory,
-                    onNavigate: (entryId, turnId) => {
-                      void navigateHistory({ entryId, turnId });
-                    },
-                  }
-                : undefined
-            }
+            directory={turnNavigatorDirectory}
             scrollOffsetPx={virtualizer.scrollOffset ?? turnNavigatorViewport.scrollOffsetPx}
             viewportHeightPx={
               virtualizer.scrollRect?.height ?? turnNavigatorViewport.viewportHeightPx

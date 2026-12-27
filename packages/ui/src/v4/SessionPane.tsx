@@ -200,8 +200,11 @@ import { useV4Conversation } from "@/v4/V4ConversationContext.js";
 import { useNekSubagentFeed } from "@/nek/feed/useNekSubagentFeed.js";
 import { useNekStatusStore } from "@/nek/status/store.js";
 import {
+  areConversationPaneProjectionsEqual,
   currentPaneLease,
+  selectConversationPaneProjection,
   useConversationProjection,
+  useConversationProjectionRef,
   type PaneSessionBinding,
 } from "@/v4/useConversationProjection.js";
 import { usePendingCommandRecovery } from "@/v4/usePendingCommandRecovery.js";
@@ -509,8 +512,13 @@ export function SessionPane({
 
   const [binding, setBinding] = useState<PaneSessionBinding | null>(null);
   const lease = currentPaneLease(binding, layer, sessionId);
-  const state = useConversationProjection(lease);
-  const snapshot = state.snapshot;
+  const projection = useConversationProjection(
+    lease,
+    selectConversationPaneProjection,
+    areConversationPaneProjectionsEqual,
+  );
+  const projectionStateRef = useConversationProjectionRef(lease);
+  const snapshot = projectionStateRef.current.snapshot;
   const sessionLocked = snapshot?.sessionId === sessionId && !!snapshot.control.readOnly;
   // nek 原生交互队列是等待用户的权威事实。只取队首：后续请求仍在 nek
   // 队列中，不能提前让工作态变成“等待回复”。
@@ -903,12 +911,12 @@ export function SessionPane({
   useSessionOpenDiagnostics({
     sessionId,
     snapshot,
-    openTiming: sessionLeaseReady ? state.openTiming : undefined,
-    rendererTiming: sessionLeaseReady ? state.rendererTiming : undefined,
+    openTiming: sessionLeaseReady ? projection.openTiming : undefined,
+    rendererTiming: sessionLeaseReady ? projection.rendererTiming : undefined,
     openKind: sessionLeaseReady ? lease?.openKind : undefined,
     startedAt: sessionLeaseReady ? lease?.startedAt : undefined,
-    status: state.status,
-    lastError: state.lastError,
+    status: projection.status,
+    lastError: projection.lastError,
     enabled: sessionLeaseReady && newlyCreatedSessionIdRef.current !== sessionId,
     readOnly,
   });
@@ -916,12 +924,12 @@ export function SessionPane({
     if (newlyCreatedSessionIdRef.current !== sessionId) newlyCreatedSessionIdRef.current = null;
   }, [sessionId]);
   useEffect(() => {
-    if (state.status !== "error" || !state.lastError) return;
+    if (projection.status !== "error" || !projection.lastError) return;
     recordChatError({
-      error: { code: "SESSION_SUBSCRIPTION_ERROR", message: state.lastError },
-      displayMessage: state.lastError,
+      error: { code: "SESSION_SUBSCRIPTION_ERROR", message: projection.lastError },
+      displayMessage: projection.lastError,
     });
-  }, [state.status, state.lastError]);
+  }, [projection.status, projection.lastError]);
 
   const mobilePlanInteractionReconcileTimersRef = useRef(
     new Map<string, ReturnType<typeof setTimeout>>(),
@@ -976,6 +984,49 @@ export function SessionPane({
   // 稳定回调读取的最新值经 ref 透传，避免回调依赖高频变化的 snapshot/文本。
   const snapshotRef = useRef<ConversationSnapshot | null>(snapshot);
   snapshotRef.current = snapshot;
+  const composerSnapshotRowsKey = useMemo(() => {
+    if (!snapshot) return "none";
+    const latestUser = snapshot.rows.window.findLast(
+      (row) => row.kind === "userInput" && row.origin === "realUser" && !row.guided,
+    );
+    const hasRealUser = snapshot.rows.window.some(
+      (row) => row.kind === "userInput" && row.origin === "realUser",
+    );
+    const hasLatestHeader = latestUser
+      ? snapshot.rows.window.some(
+          (row) => row.kind === "turnHeader" && row.turnId === latestUser.turnId,
+        )
+      : false;
+    return [
+      snapshot.rows.totalCount,
+      hasRealUser,
+      latestUser?.rowId ?? "",
+      latestUser?.turnId ?? "",
+      latestUser?.kind === "userInput" ? (latestUser.guided ?? "") : "",
+      hasLatestHeader,
+    ].join("\\0");
+  }, [snapshot?.rows]);
+  // Streamed assistant text replaces rows but does not change the composer's visible state. Keep
+  // the last relevant snapshot wrapper so ConversationComposer.memo can skip those token frames;
+  // its command callbacks read the full latest projection through snapshotRef.
+  const composerSnapshot = useMemo(
+    () => snapshot,
+    [
+      composerSnapshotRowsKey,
+      snapshot?.backgroundWorks,
+      snapshot?.config.followupMode,
+      snapshot?.control.canStop,
+      snapshot?.control.lastError,
+      snapshot?.control.phase,
+      snapshot?.control.readOnly,
+      snapshot?.inputRouting.mode,
+      snapshot?.inputRouting.reasonCode,
+      snapshot?.logEpoch,
+      snapshot?.sessionId,
+      snapshot?.sharedContextImport,
+      snapshot?.usage,
+    ],
+  );
   const composerDraftStateRef = useRef({ hasContent: false, busy: false });
   const paneRootRef = useRef<HTMLDivElement>(null);
   const [queueEditOperation, setQueueEditOperation] = useState<{
@@ -1872,6 +1923,28 @@ export function SessionPane({
     dispatch: dispatchCommand,
     onOpenSession: onSessionCreated,
   });
+  const handleOpenBackgroundBashForPane = useCallback(
+    (work: { workId: string; title: string }) => {
+      if (!onOpenBackgroundBash || !sessionId) return;
+      onOpenBackgroundBash({
+        workspacePath,
+        workspaceIdentity: workspaceIdentity ?? undefined,
+        remoteSessionId: remoteSessionId ?? undefined,
+        rootSessionId: rootSessionId ?? sessionId,
+        sessionId,
+        workId: work.workId,
+        title: work.title,
+      });
+    },
+    [
+      onOpenBackgroundBash,
+      remoteSessionId,
+      rootSessionId,
+      sessionId,
+      workspaceIdentity,
+      workspacePath,
+    ],
+  );
   const onOpenCodeViewer = useMemo(() => {
     if (!openCodeViewer) return undefined;
     const scope = {
@@ -2050,8 +2123,8 @@ export function SessionPane({
     layer,
     sessionId: effectiveSessionId,
     snapshot,
-    status: state.status,
-    subscriptionId: state.subscriptionId,
+    status: projection.status,
+    subscriptionId: projection.subscriptionId,
     workspacePath,
     workspaceIdentity,
   });
@@ -2077,30 +2150,30 @@ export function SessionPane({
   useEffect(() => {
     if (!sessionId || !lease || snapshot?.sessionId !== sessionId) return;
     void lease.store.refreshPlans();
-  }, [lease, sessionId, snapshot?.sessionId, state.planDirectoryRevision]);
+  }, [lease, sessionId, snapshot?.sessionId, projection.planDirectoryRevision]);
 
   // 预热会话订阅失败（CLI 重启内存会话消失等）→ 丢弃回落无预热路径，不进错误 UI。
   useEffect(() => {
-    if (sessionId === null && prewarmBinding && state.status === "error") {
+    if (sessionId === null && prewarmBinding && projection.status === "error") {
       logger.warn("[v4-draft-prewarm] 预热会话订阅失败，丢弃回落", {
         prewarmSessionId: prewarmBinding.sessionId,
-        lastError: state.lastError ?? null,
+        lastError: projection.lastError ?? null,
       });
       prewarmBinding.discard();
     }
-  }, [prewarmBinding, sessionId, state.lastError, state.status]);
+  }, [prewarmBinding, sessionId, projection.lastError, projection.status]);
 
   useEffect(() => {
     if (
       !selectionSideChat ||
-      state.status !== "error" ||
-      !state.lastError?.includes("sessionNotFound")
+      projection.status !== "error" ||
+      !projection.lastError?.includes("sessionNotFound")
     ) {
       return;
     }
     // 副屏是临时 UI 绑定；持久 child 丢失后清 tab，下一次框选按父会话重建。
     onSelectionSideChatUnavailable?.();
-  }, [onSelectionSideChatUnavailable, selectionSideChat, state.lastError, state.status]);
+  }, [onSelectionSideChatUnavailable, selectionSideChat, projection.lastError, projection.status]);
 
   const settleCurrentQueueInputs = useCallback((targetSessionId: string) => {
     const current = snapshotRef.current;
@@ -2900,7 +2973,7 @@ export function SessionPane({
   // focused pane 独占 nek 动作：stop / 折叠 / 跳转都作用于明确的 pane。
   // 每个 handler 返回「本次是否真的执行了目标」，没执行时派发器不吞按键。
   const queueHasItems = (snapshot?.queue.items.length ?? 0) > 0;
-  const timelineRendered = !(sessionId !== null && state.status === "error");
+  const timelineRendered = !(sessionId !== null && projection.status === "error");
   const modelCycle = useNekModelCycleShortcut({
     sessionId: effectiveSessionId,
     sendCommand,
@@ -3008,10 +3081,10 @@ export function SessionPane({
 
   // subscribe ACK 会先把 store 置 live，initial snapshot 稍后才到；只看
   // status 会在无投影窗口提前启用编辑器。正式 session 必须等首个 snapshot 才可输入。
-  const connecting = sessionId !== null && (state.status === "connecting" || snapshot === null);
+  const connecting = sessionId !== null && (projection.status === "connecting" || snapshot === null);
   const queueEditActiveForCurrentComposer =
     queueEditOperation?.sessionId === sessionId && queueEditOperation.workspaceKey === workspaceKey;
-  const errored = sessionId !== null && state.status === "error";
+  const errored = sessionId !== null && projection.status === "error";
 
   // retry 的产品裁决属于行级权威投影。这里仅提供命令能力，入口是否展示
   // 完全读取 row.actions.canRetry，禁止再用 pane phase 形成第二套 guard。
@@ -3160,7 +3233,7 @@ export function SessionPane({
         gitSummary,
         gitDirtyFileCount,
         gitWorktreeChangeSummary,
-        sessionPlans: state.sessionPlans,
+        sessionPlans: projection.sessionPlans,
         backgroundWorks: snapshot?.backgroundWorks ?? [],
       }),
     [
@@ -3169,7 +3242,7 @@ export function SessionPane({
       gitSummary,
       gitWorktreeChangeSummary,
       snapshot?.backgroundWorks,
-      state.sessionPlans,
+      projection.sessionPlans,
       workspacePath,
     ],
   );
@@ -3561,11 +3634,14 @@ export function SessionPane({
 
   // subagent 右侧 child tab 是观察视图；复用普通 SessionPane 时
   // 若仍创建 composer，会让用户误以为可以直接向 child session 继续输入。
-  const composerNode = readOnly ? null : (
-    <ConversationComposer
+  const composerNode = useMemo(
+    () =>
+      readOnly ? null : (
+        <ConversationComposer
       key="conversation-composer"
       // Snapshot 仍服务用量、路由与运行态；工具栏的 mode/model 只读下方 Composer Draft。
-      snapshot={snapshot}
+      snapshot={composerSnapshot}
+      snapshotRef={snapshotRef}
       sessionId={sessionId}
       // 草稿 taskId 仍为 null，但 prewarm 已经拥有独立 AgentRuntime。
       // 只给 Skill catalog 下发 effective id，避免 UI 扫到 prewarm runtime 尚未加载的新 Skill。
@@ -3574,8 +3650,8 @@ export function SessionPane({
       draftConfig={draftConfig}
       composerDraft={composerDraft}
       replaceComposerDraft={replaceComposerDraft}
-      inputActivityRevision={state.inputActivityRevision}
-      runControlRevision={state.runControlRevision}
+      inputActivityRevision={projection.inputActivityRevision}
+      runControlRevision={projection.runControlRevision}
       promotedDraftSession={sessionId !== null && newlyCreatedSessionIdRef.current === sessionId}
       submissionReady={composerSubmissionReady && !showLiveHistoryNotice && !modelCycle.pending}
       updateComposerContent={updateComposerContent}
@@ -3621,11 +3697,73 @@ export function SessionPane({
       onOpenModelSettings={handleOpenModelSettings}
       appSlashCommands={appSlashCommands}
       slashPickerRef={slashPickerRef}
-      onDropTargetControllerChange={handleDropTargetControllerChange}
-    />
+          onDropTargetControllerChange={handleDropTargetControllerChange}
+        />
+      ),
+    [
+      appSlashCommands,
+      attachmentPut,
+      blockingInteractionId,
+      composerDraft,
+      composerError,
+      composerErrorRetry,
+      composerRestoreRequest,
+      composerSnapshot,
+      composerSubmissionReady,
+      connecting,
+      createSubmissionFromComposer,
+      draftConfig,
+      draftComposerHeader,
+      draftRuntimeRebuilding,
+      effectiveSessionId,
+      focused,
+      handleComposerDraftStateChange,
+      handleDismissComposerError,
+      handleDropTargetControllerChange,
+      handleExternalTextInsertApplied,
+      handleOpenModelSettings,
+      handleOpenRunningBackgroundWorks,
+      handleRecoverCustomModelSelection,
+      handleSelectFastMode,
+      handleSelectModel,
+      handleSelectThought,
+      handleSendText,
+      handleStopFromButton,
+      handleSwitchMode,
+      isDraft,
+      modelCycle.pending,
+      modelSelectionRead.reload,
+      modelSelectionRead.state,
+      modelSelectionView,
+      onRuntimeLifecycle,
+      onRuntimeRestart,
+      provider,
+      projection.inputActivityRevision,
+      projection.runControlRevision,
+      queueEditActiveForCurrentComposer,
+      runningTerminalCount,
+      readOnly,
+      remoteSessionId,
+      replaceComposerDraft,
+      sessionId,
+      sessionLocked,
+      showLiveHistoryNotice,
+      snapshotRef,
+      updateComposerContent,
+      workspaceIdentity,
+      workspacePath,
+    ],
   );
-  const pendingGuideProjection = snapshot ? projectPendingGuideQueue(snapshot.queue) : null;
-  const conversationBottomDockContent = readOnly ? null : shareActive && sessionId ? (
+  const pendingGuideProjection = useMemo(
+    () => (snapshot ? projectPendingGuideQueue(snapshot.queue) : null),
+    [snapshot?.queue],
+  );
+  const interactionSnapshot = useMemo(
+    () => snapshot,
+    [snapshot?.control.projectTrusted, snapshot?.pendingInteractions, snapshot?.sessionId],
+  );
+  const conversationBottomDockContent = useMemo(
+    () => (readOnly ? null : shareActive && sessionId ? (
     shareInSelectionStage ? (
       <ConversationShareSelectionDock
         selectedCount={selectedShareRowIds.size}
@@ -3723,7 +3861,7 @@ export function SessionPane({
           workspacePath={workspacePath}
           workspaceIdentity={workspaceIdentity}
           remoteSessionId={remoteSessionId ?? undefined}
-          snapshot={snapshot}
+          snapshot={interactionSnapshot}
           onOpenPlanFile={handleOpenNekPlan}
           focusComposer={focusComposerAtEnd}
         />
@@ -3736,26 +3874,207 @@ export function SessionPane({
       ) : null}
       {composerNode}
     </>
+      )),
+    [
+      composerNode,
+      connecting,
+      eligibleShareItems.length,
+      eligibleShareProductTurnIds.length,
+      exportedFile,
+      focusComposerAtEnd,
+      handleDismissPendingRecovery,
+      handleDismissShareError,
+      handleDismissShareWarnings,
+      handleDeselectShareTurn,
+      handleEditQueueItem,
+      handleExportConversation,
+      handleOpenNekPlan,
+      handleResendPendingCommand,
+      handleResumeQueue,
+      handleRetrySubscribe,
+      handleShareBack,
+      handleShareCancel,
+      handleShareConfirm,
+      handleShareDeselectAll,
+      handleShareNext,
+      handleShareSelectAll,
+      handleShareSelectionToggle,
+      handleShareTitleChange,
+      handleSendQueuedNow,
+      handleReorderQueueItem,
+      intl,
+      interactionSnapshot,
+      nekStatusCallbacksForPane,
+      pendingGuideProjection,
+      queueEditOperation?.queueItemId,
+      queueEditActiveForCurrentComposer,
+      readOnly,
+      recoverableCommand,
+      remoteSessionId,
+      renameFromSlash,
+      retrySharePreflight,
+      sessionId,
+      sessionLocked,
+      shareActive,
+      shareCompletedArtifacts,
+      shareError,
+      shareInSelectionStage,
+      sharePreflight,
+      shareProgress,
+      sharePublishing,
+      shareTitle,
+      shareTotalArtifacts,
+      shareWarnings,
+      selectedShareProductTurnIds.length,
+      selectedShareRowIds.size,
+      shareInSelectionStage,
+      shareDraft?.view,
+      shareDraft?.stage,
+      shareSelectionPanelVisible,
+      shareWarnings,
+      slashDialog,
+      slashScope,
+      snapshot?.control.readOnly,
+      snapshot?.meta.title,
+      snapshot?.queue,
+      snapshot?.sessionId,
+      workspaceIdentity,
+      workspacePath,
+    ],
   );
   // 进入/退出分享时 chat dock 与分享 dock 高度不同；共享同一个 grid 单元做上下位移淡入淡出，
   // 避免父高度突变导致的硬跳。prefers-reduced-motion 由 transition 组件内部降级为立即切换。
-  const conversationBottomDock = (showLiveHistoryNotice || conversationBottomDockContent) ? (
-    <>
-      {showLiveHistoryNotice && resyncHistory ? (
-        <ConversationLiveHistoryNotice
-          key={timelineScrollMemoryKey}
-          preview={liveHistoryPreview}
-          error={liveHistoryFault}
-          reload={resyncHistory}
+  const backgroundScrollLocked = useMemo(
+    () =>
+      resolveConversationShareBackgroundScrollLocked({
+        partialShareActive: shareActive,
+        stage: shareDraft?.stage ?? "selection",
+        view: shareDraft?.view,
+      }),
+    [shareActive, shareDraft?.stage, shareDraft?.view],
+  );
+  const handleReopenShareSelection = useCallback(() => {
+    if (sessionId) showShareSelectionPanel(sessionId);
+  }, [sessionId, showShareSelectionPanel]);
+  const conversationBottomDock = useMemo(
+    () =>
+      showLiveHistoryNotice || conversationBottomDockContent ? (
+        <>
+          {showLiveHistoryNotice && resyncHistory ? (
+            <ConversationLiveHistoryNotice
+              key={timelineScrollMemoryKey}
+              preview={liveHistoryPreview}
+              error={liveHistoryFault}
+              reload={resyncHistory}
+            />
+          ) : null}
+          {conversationBottomDockContent ? (
+            <ConversationBottomDockTransition mode={shareActive && sessionId ? "confirmation" : "chat"}>
+              {conversationBottomDockContent}
+            </ConversationBottomDockTransition>
+          ) : null}
+        </>
+      ) : null,
+    [
+      conversationBottomDockContent,
+      liveHistoryFault,
+      liveHistoryPreview,
+      resyncHistory,
+      sessionId,
+      shareActive,
+      showLiveHistoryNotice,
+      timelineScrollMemoryKey,
+    ],
+  );
+  const timelineHeaderSlot = useMemo(
+    () =>
+      importedShare && (importedShare.rows.length > 0 || importedShare.unsupportedRowCount > 0) ? (
+        <ConversationShareImportNotice
+          rows={importedShare.rows}
+          unsupportedRowCount={importedShare.unsupportedRowCount}
+          artifactNames={importedShareArtifactNames}
+          artifactWorkspaceRelativePaths={importedShareArtifactWorkspaceRelativePaths}
+          workspacePath={workspacePath}
+          {...(workspaceIdentity ? { workspaceIdentity } : {})}
+          {...(remoteSessionId ? { workspaceRemoteSessionId: remoteSessionId } : {})}
+          locale={locale}
+          theme={theme}
+          codePreviewSettings={codePreviewSettings}
+          onOpenFileLink={onOpenFileLink}
+          onOpenCodeViewer={onOpenCodeViewer}
         />
-      ) : null}
-      {conversationBottomDockContent ? (
-        <ConversationBottomDockTransition mode={shareActive && sessionId ? "confirmation" : "chat"}>
-          {conversationBottomDockContent}
-        </ConversationBottomDockTransition>
-      ) : null}
-    </>
-  ) : null;
+      ) : null,
+    [
+      codePreviewSettings,
+      importedShare,
+      importedShareArtifactNames,
+      importedShareArtifactWorkspaceRelativePaths,
+      locale,
+      onOpenCodeViewer,
+      onOpenFileLink,
+      remoteSessionId,
+      theme,
+      workspaceIdentity,
+      workspacePath,
+    ],
+  );
+  const timelineHasSnapshot = timelineSnapshot !== null;
+  const timelineEmptyState = useMemo(
+    () =>
+      isDraft ? (
+        <div data-testid={TID_CHAT_EMPTY} className="w-full">
+          <ConversationDraftEmptyState />
+        </div>
+      ) : connecting && !timelineHasSnapshot ? (
+        <SessionHistoryLoading label={intl.formatMessage({ id: "chat.history.opening" })} />
+      ) : null,
+    [connecting, intl, isDraft, timelineHasSnapshot],
+  );
+  const timelineShareSelection = useMemo(
+    () =>
+      shareActive && shareInSelectionStage && shareDraft?.view === "timeline" && sessionId
+        ? {
+            eligibleRowIds: eligibleShareRowIds,
+            selectedRowIds: selectedShareRowIds,
+            onToggle: handleShareSelectionToggle,
+          }
+        : undefined,
+    [
+      eligibleShareRowIds,
+      handleShareSelectionToggle,
+      selectedShareRowIds,
+      sessionId,
+      shareActive,
+      shareDraft?.view,
+      shareInSelectionStage,
+    ],
+  );
+  const timelineSelectionActions = useMemo(
+    () =>
+      !isDraft && sessionId && !readOnly && !selectionSideChat
+        ? {
+            enabled: resolveConversationSelectionTooltipEnabled({
+              selectionActionsEnabled: focused && !blockingInteractionId,
+              partialShareActive: shareActive,
+            }),
+            sideActionDisabled: selectionSideActionBlocked,
+            onAddToCurrentTask: handleAddSelectionToCurrentTask,
+            onAskInSideChat: handleOpenSelectionSideConversation,
+          }
+        : undefined,
+    [
+      blockingInteractionId,
+      focused,
+      handleAddSelectionToCurrentTask,
+      handleOpenSelectionSideConversation,
+      isDraft,
+      readOnly,
+      selectionSideActionBlocked,
+      selectionSideChat,
+      sessionId,
+      shareActive,
+    ],
+  );
 
   return (
       <div
@@ -3816,7 +4135,7 @@ export function SessionPane({
           onInspect={handleShareSelectionInspect}
         />
         {shareActive && shareInSelectionStage && shareDraft?.view === "timeline" && sessionId ? (
-          <ConversationShareSelectionReopenTab onOpen={() => showShareSelectionPanel(sessionId)} />
+          <ConversationShareSelectionReopenTab onOpen={handleReopenShareSelection} />
         ) : null}
         {!isDraft ? (
           <ConversationStatusPanel
@@ -3827,7 +4146,7 @@ export function SessionPane({
             gitWorktreeReviewSourceId={gitWorktreeReviewSourceId}
             gitWorktreeChangeSummary={gitWorktreeChangeSummary}
             activeTaskChangeSummary={activeTaskChangeSummary}
-            sessionPlans={state.sessionPlans}
+            sessionPlans={projection.sessionPlans}
             backgroundWorks={snapshot?.backgroundWorks ?? []}
             parentSessionId={sessionId ?? undefined}
             layoutMode={statusPanelLayout}
@@ -3838,20 +4157,7 @@ export function SessionPane({
             onRefreshGit={onRefreshGit}
             onOpenGitReview={onOpenGitReview}
             onOpenPlanDetail={onOpenPlanDetail ? handleOpenPlanDetail : undefined}
-            onOpenBackgroundBash={
-              onOpenBackgroundBash && sessionId
-                ? (work) =>
-                    onOpenBackgroundBash({
-                      workspacePath,
-                      workspaceIdentity: workspaceIdentity ?? undefined,
-                      remoteSessionId: remoteSessionId ?? undefined,
-                      rootSessionId: rootSessionId ?? sessionId,
-                      sessionId,
-                      workId: work.workId,
-                      title: work.title,
-                    })
-                : undefined
-            }
+            onOpenBackgroundBash={onOpenBackgroundBash && sessionId ? handleOpenBackgroundBashForPane : undefined}
             onCancelBackgroundWork={readOnly ? undefined : handleCancelBackgroundWork}
           />
         ) : null}
@@ -3860,7 +4166,7 @@ export function SessionPane({
           <div
             role="alert"
             data-testid="v4-subagent-readonly-error"
-            className="mx-4 mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-hover)] px-3 py-2 text-ui-base text-[var(--color-danger)]"
+            className="mx-4 mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-hover)] px-3 py-2 text-ui-base text-destructive"
           >
             {controlLastError.message}
           </div>
@@ -3869,7 +4175,7 @@ export function SessionPane({
         {errored ? (
           <SessionSubscriptionErrorPanel
             key={timelineScrollMemoryKey}
-            detail={state.lastError ?? null}
+            detail={projection.lastError ?? null}
             onReconnect={handleRetrySubscribe}
           />
         ) : (
@@ -3890,46 +4196,14 @@ export function SessionPane({
               onRetry={retryActionsEnabled ? handleRetry : undefined}
               onEdit={editActionsEnabled ? handleEdit : undefined}
               canLoadOlder={timelineSnapshot ? hasOlderRows(timelineSnapshot) : false}
-              loadingOlder={timelineSnapshot ? state.loadingOlder : false}
+              loadingOlder={timelineSnapshot ? projection.loadingOlder : false}
               onLoadOlder={historyControls?.loadOlder ?? handleLoadOlder}
               historyControls={historyControls}
               bottomDock={conversationBottomDock}
               hideTurnNavigator={shareActive && shareInSelectionStage}
-              backgroundScrollLocked={resolveConversationShareBackgroundScrollLocked({
-                partialShareActive: shareActive,
-                stage: shareDraft?.stage ?? "selection",
-                view: shareDraft?.view,
-              })}
-              headerSlot={
-                // unsupportedRowCount 也要开这个门：整份副本的行都被本 build 跳过时
-                // rows 为空，但只读块必须留下来显示「需要更新 ZCode」，不能整块消失。
-                importedShare &&
-                (importedShare.rows.length > 0 || importedShare.unsupportedRowCount > 0) ? (
-                  <ConversationShareImportNotice
-                    rows={importedShare.rows}
-                    unsupportedRowCount={importedShare.unsupportedRowCount}
-                    artifactNames={importedShareArtifactNames}
-                    artifactWorkspaceRelativePaths={importedShareArtifactWorkspaceRelativePaths}
-                    workspacePath={workspacePath}
-                    {...(workspaceIdentity ? { workspaceIdentity } : {})}
-                    {...(remoteSessionId ? { workspaceRemoteSessionId: remoteSessionId } : {})}
-                    locale={locale}
-                    theme={theme}
-                    codePreviewSettings={codePreviewSettings}
-                    onOpenFileLink={onOpenFileLink}
-                    onOpenCodeViewer={onOpenCodeViewer}
-                  />
-                ) : null
-              }
-              emptyState={
-                isDraft ? (
-                  <div data-testid={TID_CHAT_EMPTY} className="w-full">
-                    <ConversationDraftEmptyState />
-                  </div>
-                ) : connecting && !timelineSnapshot ? (
-                  <SessionHistoryLoading label={intl.formatMessage({ id: "chat.history.opening" })} />
-                ) : null
-              }
+              backgroundScrollLocked={backgroundScrollLocked}
+              headerSlot={timelineHeaderSlot}
+              emptyState={timelineEmptyState}
               centerEmptyStateWithDock={isDraft}
               summaryPanelLayout={statusPanelLayout}
               conversationFindQuery={!isDraft && focused ? conversationFindQuery : ""}
@@ -3943,28 +4217,8 @@ export function SessionPane({
               searchResultHighlightRequest={isDraft ? null : searchResultHighlightRequest}
               onSearchResultHighlightDone={onSearchResultHighlightDone}
               sessionPhase={isDraft ? undefined : snapshot?.control.phase}
-              shareSelection={
-                shareActive && shareInSelectionStage && shareDraft?.view === "timeline" && sessionId
-                  ? {
-                      eligibleRowIds: eligibleShareRowIds,
-                      selectedRowIds: selectedShareRowIds,
-                      onToggle: handleShareSelectionToggle,
-                    }
-                  : undefined
-              }
-              selectionActions={
-                !isDraft && sessionId && !readOnly && !selectionSideChat
-                  ? {
-                      enabled: resolveConversationSelectionTooltipEnabled({
-                        selectionActionsEnabled: focused && !blockingInteractionId,
-                        partialShareActive: shareActive,
-                      }),
-                      sideActionDisabled: selectionSideActionBlocked,
-                      onAddToCurrentTask: handleAddSelectionToCurrentTask,
-                      onAskInSideChat: handleOpenSelectionSideConversation,
-                    }
-                  : undefined
-              }
+              shareSelection={timelineShareSelection}
+              selectionActions={timelineSelectionActions}
             />
         )}
       </div>

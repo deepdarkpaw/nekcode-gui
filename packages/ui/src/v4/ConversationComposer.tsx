@@ -30,6 +30,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
 import { cn } from "@/components/lib/utils.js";
 import {
@@ -53,6 +54,8 @@ import type {
   ConversationSnapshot,
   SessionConfigState,
 } from "@zcode/shared/zcode-protocol-v4";
+import { areConversationComposerSnapshotsEquivalent } from "./conversationComposerPerformance.js";
+export { areConversationComposerSnapshotsEquivalent } from "./conversationComposerPerformance.js";
 import {
   ArrowUpIcon,
   ClipboardPenLineIcon,
@@ -339,6 +342,8 @@ function arePromptHistoryEntriesEqual(left: readonly string[], right: readonly s
 
 interface ConversationComposerProps {
   snapshot: ConversationSnapshot | null;
+  /** Latest full projection for command callbacks when streamed assistant rows are memo-skipped. */
+  snapshotRef?: RefObject<ConversationSnapshot | null>;
   inputActivityRevision?: number;
   runControlRevision?: number;
   promotedDraftSession?: boolean;
@@ -464,6 +469,7 @@ function formatAttachmentLineCount(attachment: ChatComposerAttachment, locale: s
 
 function ConversationComposerImpl({
   snapshot,
+  snapshotRef: externalSnapshotRef,
   inputActivityRevision = 0,
   runControlRevision = 0,
   promotedDraftSession = false,
@@ -633,8 +639,9 @@ function ConversationComposerImpl({
   const textRef = useRef("");
   const contentRevisionRef = useRef(0);
   const pendingRef = useRef(false);
-  const snapshotRef = useRef(snapshot);
-  snapshotRef.current = snapshot;
+  const localSnapshotRef = useRef(snapshot);
+  localSnapshotRef.current = snapshot;
+  const latestSnapshotRef = externalSnapshotRef ?? localSnapshotRef;
   // 这条线断过一次：composer 原本读一个平行的 sharedContextImport prop，而 SessionPane 从没
   // 传过它（全仓 `sharedContextImport=` 零命中），于是首条消息永远不带 sharedContextRefs。
   // 现在从必然拿到的 snapshot 推导，理由与边界见 resolveAttachableShareContext。
@@ -1209,7 +1216,7 @@ function ConversationComposerImpl({
       const trimmed = expandedText.trim();
       const isBuiltinCommand = parseNekBuiltinSlashCommand(trimmed) !== null;
       const submittedQueueItemIds =
-        snapshotRef.current?.queue.items.map((item) => item.queueItemId) ?? [];
+        latestSnapshotRef.current?.queue.items.map((item) => item.queueItemId) ?? [];
       const hasPendingAttachments = attachmentsApi.attachments.length > 0;
       const currentCodeCommentContexts = getCodeCommentContexts();
       const hasPendingCodeCommentContexts = currentCodeCommentContexts.length > 0;
@@ -1230,7 +1237,7 @@ function ConversationComposerImpl({
           !hasPendingConversationSelections &&
           !submittedShareContext) ||
         pendingRef.current ||
-        snapshotRef.current?.control.readOnly ||
+        latestSnapshotRef.current?.control.readOnly ||
         (!isBuiltinCommand &&
           (!submissionReady ||
             (createSubmissionFromComposer !== undefined && submission === null))) ||
@@ -1241,7 +1248,7 @@ function ConversationComposerImpl({
 
       pendingRef.current = true;
       const submittedScope = pasteScopeKeyRef.current;
-      const current = snapshotRef.current;
+      const current = latestSnapshotRef.current;
       // This is feedback on the click, not a transcript row or a claim that nek accepted it.
       const directInput = Boolean(
         (draftMode ||
@@ -1275,7 +1282,8 @@ function ConversationComposerImpl({
         (!workspaceIdentity?.trim()
           ? getLocalTtftObserver()?.start(
               workspacePath,
-              snapshotRef.current?.inputRouting.mode !== "startNow" && snapshotRef.current !== null,
+              latestSnapshotRef.current?.inputRouting.mode !== "startNow" &&
+                latestSnapshotRef.current !== null,
               trimmed.startsWith("/"),
             )
           : undefined);
@@ -1416,7 +1424,7 @@ function ConversationComposerImpl({
           rollbackPromptHistory();
           restoreSubmittedDraft();
           const latestQueueItemIds =
-            snapshotRef.current?.queue.items.map((item) => item.queueItemId) ?? [];
+            latestSnapshotRef.current?.queue.items.map((item) => item.queueItemId) ?? [];
           // 首次提交冻结当前队列；跨端 stale 后用最新投影替换，要求用户重新确认。
           setHeldQueueConfirmation({
             localTtft,
@@ -1514,7 +1522,7 @@ function ConversationComposerImpl({
       textRef.current = value;
       const reverseDelivery = reversePointerDeliveryRef.current;
       reversePointerDeliveryRef.current = false;
-      const followupMode = snapshotRef.current?.config.followupMode;
+      const followupMode = latestSnapshotRef.current?.config.followupMode;
       void submit(
         undefined,
         undefined,
@@ -1528,7 +1536,7 @@ function ConversationComposerImpl({
 
   const handleModifiedEditorSubmit = useCallback(
     (value: string) => {
-      const followupMode = snapshotRef.current?.config.followupMode;
+      const followupMode = latestSnapshotRef.current?.config.followupMode;
       textRef.current = value;
       // inputRouting 在 turn 启动初期可能仍为 startNow，不能用它
       // 推断空闲。组合键始终表达单次反向 delivery；空闲时 CLI 自然 startNow。
@@ -1549,7 +1557,7 @@ function ConversationComposerImpl({
     {
       "app.message.followUp": {
         run: () => {
-          const followupMode = snapshotRef.current?.config.followupMode;
+          const followupMode = latestSnapshotRef.current?.config.followupMode;
           textRef.current = inputApiRef.current?.getMarkdown() ?? textRef.current;
           void submit(
             undefined,
@@ -2356,4 +2364,19 @@ function ConversationComposerImpl({
   );
 }
 
-export const ConversationComposer = memo(ConversationComposerImpl);
+function areConversationComposerPropsEqual(
+  previous: ConversationComposerProps,
+  next: ConversationComposerProps,
+): boolean {
+  if (!areConversationComposerSnapshotsEquivalent(previous.snapshot, next.snapshot)) return false;
+  for (const key of Object.keys(previous) as Array<keyof ConversationComposerProps>) {
+    if (key === "snapshot") continue;
+    if (!Object.is(previous[key], next[key])) return false;
+  }
+  return true;
+}
+
+export const ConversationComposer = memo(
+  ConversationComposerImpl,
+  areConversationComposerPropsEqual,
+);

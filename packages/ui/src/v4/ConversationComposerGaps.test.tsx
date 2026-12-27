@@ -412,6 +412,52 @@ it.each([false, true])(
   },
 );
 
+it("keeps the edited input across an assistant streaming snapshot replacement", async () => {
+  const assistantRow = {
+    kind: "assistantText" as const,
+    rowId: 1,
+    entityId: "assistant:1",
+    turnId: "turn:1",
+    createdAt: 1,
+    createdAtSeq: 1,
+    text: "partial",
+    state: "streaming" as const,
+  };
+  const initial: ConversationSnapshot = {
+    ...snapshot,
+    rows: { window: [assistantRow], totalCount: 1, firstRowId: 1 },
+  };
+  const streamed: ConversationSnapshot = {
+    ...initial,
+    seq: 2,
+    revision: 2,
+    rows: {
+      ...initial.rows,
+      window: [{ ...assistantRow, text: "partial response" }],
+    },
+  };
+  const props = {
+    snapshot: initial,
+    sessionId: "child",
+    workspacePath: "/streaming-input",
+    composerDraft: { text: "", updatedAt: 1 },
+    updateComposerContent: vi.fn(),
+    replaceComposerDraft: vi.fn(),
+    onSendText: vi.fn(async () => "sent" as const),
+    onStop: vi.fn(),
+    onSelectModel: vi.fn(),
+    onSelectThought: vi.fn(),
+    onSwitchMode: vi.fn(),
+    attachmentPut: vi.fn(),
+    autoFocusEnabled: false,
+  };
+  const view = render(<ConversationComposer {...props} />, { wrapper });
+  const editor = await waitFor(() => screen.getByRole<HTMLTextAreaElement>("textbox"));
+  fireEvent.change(editor, { target: { value: "keep this draft" } });
+  view.rerender(<ConversationComposer {...props} snapshot={streamed} />);
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("keep this draft");
+});
+
 it("shows the first draft message before the session has even been created", async () => {
   const gate = Promise.withResolvers<ConversationComposerSendResult>();
   const send = vi.fn(() => gate.promise);

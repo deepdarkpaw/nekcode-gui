@@ -8,7 +8,10 @@ import type { PlanDetailSidePaneTab } from "@/lib/workspaceSidePane.js";
 import { useZCodeStoreWithDefault } from "@/store/StoreProvider.js";
 import type { SessionLease } from "@/v4/sessionDataLayer.js";
 import { toolCallRowToLegacyNode } from "@/v4/toolCallRowAdapter.js";
-import { useConversationProjection } from "@/v4/useConversationProjection.js";
+import {
+  selectConversationRows,
+  useConversationProjection,
+} from "@/v4/useConversationProjection.js";
 import { useV4Conversation, V4PaneConversationProvider } from "@/v4/V4ConversationContext.js";
 import type { PaneWorkspaceScope } from "@/v4/paneLayoutStore.js";
 
@@ -43,16 +46,16 @@ const PlanDetailContent = memo(function PlanDetailContent({
     setLease(nextLease);
     return () => nextLease.release();
   }, [focused, layer, tab.parentSessionId]);
-  const state = useConversationProjection(lease);
+  const rows = useConversationProjection(lease, selectConversationRows);
 
   const liveMarkdown = useMemo(() => {
-    const row = state.snapshot?.rows.window.find(
+    const row = rows?.window.find(
       (candidate) => candidate.kind === "toolCall" && candidate.toolCallId === tab.toolCallId,
     );
     if (!row || row.kind !== "toolCall") return undefined;
     const node = toolCallRowToLegacyNode(row);
     return extractPlanToolCallContent(node.toolCall, tab.workspacePath).markdown;
-  }, [state.snapshot, tab.toolCallId, tab.workspacePath]);
+  }, [rows, tab.toolCallId, tab.workspacePath]);
 
   useEffect(() => {
     if (liveMarkdown) setLastMarkdown(liveMarkdown);

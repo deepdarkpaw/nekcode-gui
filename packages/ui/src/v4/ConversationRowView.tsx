@@ -37,7 +37,6 @@ import type {
   ReasoningRow,
   TimelineMarkerRow,
   ToolCallRow,
-  TurnHeaderRow,
   UserInputRow,
   V4ConversationFileRewindPreviewResult,
 } from "@zcode/shared/zcode-protocol-v4";
@@ -1414,17 +1413,6 @@ const ReasoningRowView = memo(function ReasoningRowView({
   );
 });
 
-const TurnHeaderRowView = memo(function TurnHeaderRowView({ row }: { row: TurnHeaderRow }) {
-  return (
-    <RowShell
-      rowId={row.rowId}
-      className="border-b border-[var(--color-border)] py-1 text-ui-sm text-[var(--color-foreground-subtle)]"
-    >
-      turn · {row.origin} · {row.state}
-    </RowShell>
-  );
-});
-
 /** 分隔线图标（对齐旧版 synthetic-timeline dividers：size-3.5 subtle）。 */
 const MARKER_ARCHIVE_ICON = (
   <ArchiveIcon
@@ -1802,8 +1790,6 @@ function ConversationRowViewImpl({
           contentVariant={reasoningContentVariant}
         />
       ) : null;
-    case "turnHeader":
-      return <TurnHeaderRowView row={row} />;
     case "timelineMarker":
       return row.marker.type === "extensionError" ? (
         <RowShell rowId={row.rowId}>
