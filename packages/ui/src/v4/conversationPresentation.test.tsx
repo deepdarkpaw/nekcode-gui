@@ -20,6 +20,7 @@ import { ConversationTurnGroup } from "./ConversationTurnGroup.js";
 import { buildFileChangeGroup } from "@/ToolCallBlocks/fileChangeGroup.js";
 import { toolCallRowToLegacyNode } from "./toolCallRowAdapter.js";
 import { ConversationShareReadonlyTimeline } from "./ConversationShareReadonlyTimeline.js";
+import { useFoldStore } from "@/lib/foldState.js";
 
 const visibility = { messageStreamShowReasoning: true };
 const context = {
@@ -66,7 +67,10 @@ function view(rows: Parameters<typeof buildConversationTurnRenderUnits>[0]) {
   const unit = buildConversationTurnRenderUnits(rows, { sessionPhase: "completedSuccess" })[0]!;
   return <ConversationTurnGroup unit={unit} context={context} />;
 }
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useFoldStore.getState().reset();
+});
 
 function edit(
   rowId: number,
@@ -389,6 +393,39 @@ it("CLI-R5: completed main turn hides blank blocks while keeping the real reply"
   expect(screen.getAllByText("PRD.md")).toHaveLength(1);
   expect(screen.getByLabelText("+2")).toBeTruthy();
   expect(tailUi.container.querySelector('[data-row-id="22011"]')).toBeNull();
+});
+
+it("W2A-PURE-QA: pure question and answer has no empty work divider", () => {
+  const rows = mainTurnRows(22_400, [{ ...assistantTextRow(22_402), text: "Just an answer" }]);
+  const unit = buildConversationTurnRenderUnits(rows, { sessionPhase: "completedSuccess" })[0]!;
+  expect(unit.workStatus?.state).toBe("completed");
+  const ui = render(<ConversationTurnGroup unit={unit} context={context} />, { wrapper });
+  expect(ui.container.textContent).toContain("Just an answer");
+  expect(ui.container.querySelector("[data-conversation-work-divider]")).toBeNull();
+});
+
+it("W2A-DOM-1: completion keeps the streaming assistant row container", () => {
+  const runningRows = mainTurnRows(
+    22_500,
+    [{ ...assistantTextRow(22_502), state: "streaming", text: "partial" }],
+    true,
+  );
+  const running = buildConversationTurnRenderUnits(runningRows, { sessionPhase: "running" })[0]!;
+  const ui = render(<ConversationTurnGroup unit={running} context={context} />, { wrapper });
+  const before = ui.container.querySelector('[data-row-id="22502"]');
+  expect(before).toBeTruthy();
+
+  const completedRows = mainTurnRows(
+    22_500,
+    [{ ...assistantTextRow(22_502), state: "complete", text: "partial done" }],
+    false,
+  );
+  const completed = buildConversationTurnRenderUnits(completedRows, {
+    sessionPhase: "completedSuccess",
+  })[0]!;
+  ui.rerender(<ConversationTurnGroup unit={completed} context={context} />);
+  expect(ui.container.querySelector('[data-row-id="22502"]')).toBe(before);
+  expect(ui.container.textContent).toContain("partial done");
 });
 
 it("CLI-R6: inputText-only reads keep offset/limit and merge streamed partial arguments", () => {
@@ -951,17 +988,25 @@ it("reopens the same live clock after switching sessions; other sessions and gap
   try {
     vi.setSystemTime(20_000);
     const live = { ...reasoning(1), state: "streaming" as const, createdAt: 10_000 };
-    const open = () => fireEvent.click(screen.getByTestId("chat-reasoning-trigger"));
+    const open = () => {
+      const trigger = screen.getByTestId("chat-reasoning-trigger");
+      if (trigger.getAttribute("aria-expanded") !== "true") fireEvent.click(trigger);
+    };
+    const close = () => {
+      const trigger = screen.getByTestId("chat-reasoning-trigger");
+      if (trigger.getAttribute("aria-expanded") === "true") fireEvent.click(trigger);
+    };
     let ui = render(view([live]), { wrapper });
     open();
     expect(screen.getByText("持续了 10 秒")).toBeTruthy();
     act(() => vi.advanceTimersByTime(2_000));
     expect(screen.getByText("持续了 12 秒")).toBeTruthy();
-    open();
+    close();
     ui.unmount();
     ui = render(view([{ ...live, createdAt: 21_000 }]), { wrapper }); // same rowId in another pane
     open();
     expect(screen.getByText("持续了 1 秒")).toBeTruthy();
+    close();
     ui.unmount();
     act(() => vi.advanceTimersByTime(8_000));
     ui = render(view([live]), { wrapper });
@@ -978,6 +1023,12 @@ it("reopens the same live clock after switching sessions; other sessions and gap
     cleanup();
     vi.useRealTimers();
   }
+});
+
+it("W2A-REASON-1: reasoning under one second uses the readable <1s token", () => {
+  const ui = render(view([reasoning(1, 500)]), { wrapper });
+  fireEvent.click(screen.getByTestId("chat-reasoning-trigger"));
+  expect(ui.container.textContent).toContain("<1s");
 });
 
 it("unknown thinking durations stay unknown and no longer claim a few seconds", () => {
@@ -1009,6 +1060,17 @@ it("thinking merge stops at tools, interruption and turn boundaries; hidden reas
       (item) => item.kind,
     ),
   ).toEqual(["row"]);
+  const hiddenBoundary = buildAssistantWorkRenderItems(
+    [
+      edit(7_001),
+      edit(7_002),
+      { ...reasoning(7_003), text: "hidden boundary" },
+      edit(7_004),
+      edit(7_005),
+    ],
+    { messageStreamShowReasoning: false },
+  );
+  expect(hiddenBoundary.map((item) => item.kind)).toEqual(["changesGroup", "changesGroup"]);
   const stream = buildAssistantWorkRenderItems(
     [reasoning(1), { ...reasoning(2), state: "streaming" }],
     visibility,

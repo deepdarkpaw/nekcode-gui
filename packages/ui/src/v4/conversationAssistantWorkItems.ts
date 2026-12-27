@@ -373,7 +373,9 @@ export function buildAssistantWorkRenderItems(
       row.kind === "reasoning" &&
       !isConversationReasoningRowVisible(row.rowId, reasoningVisibility)
     ) {
-      return false;
+      // 隐藏 thinking 仍是工具分组的硬边界；仅丢弃空占位，避免关闭
+      // thinking 后把两段本来分开的工具错误合并成一组。
+      return row.text.trim().length > 0;
     }
     if (row.kind === "timelineMarker" && NON_RENDERING_TIMELINE_MARKER_TYPES.has(row.marker.type))
       return false;
@@ -403,6 +405,15 @@ export function buildAssistantWorkRenderItems(
 
     // 已配对进 Agent 块的 subagent 行：不再单独渲染。
     if (row.kind === "subagent" && claimedSubagentRowIds.has(row.rowId)) {
+      index += 1;
+      continue;
+    }
+
+    // 关闭 thinking 只隐藏这一行，不移除它对前后工具的阶段边界。
+    if (
+      row.kind === "reasoning" &&
+      !isConversationReasoningRowVisible(row.rowId, reasoningVisibility)
+    ) {
       index += 1;
       continue;
     }

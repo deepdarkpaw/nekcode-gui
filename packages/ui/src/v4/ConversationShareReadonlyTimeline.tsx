@@ -279,8 +279,11 @@ const ReasoningPresentation = memo(function ReasoningPresentation({ row }: { row
     <div data-conversation-share-row-kind="reasoning">
       <Reasoning
         className="w-full"
+        foldId={`reasoning:share:${row.rowId}`}
+        foldGroup="thinking"
         isStreaming={false}
         autoCollapseKey={row.state}
+        {...(row.durationMs === undefined ? {} : { durationMs: row.durationMs })}
         {...(durationSeconds === undefined ? {} : { duration: durationSeconds })}
       >
         <ReasoningTrigger streamingText={row.text} />
@@ -757,11 +760,13 @@ function ReadonlyHistoryStatus({
   const label =
     segment.workStatus?.state === "interrupted"
       ? intl.formatMessage({ id: "chat.history.stopped" })
-      : segment.workStatus?.state === "running"
-        ? intl.formatMessage({ id: "chat.history.workingFor" }, { duration: duration ?? "" })
-        : duration
-          ? intl.formatMessage({ id: "chat.history.workedFor" }, { duration })
-          : labels.history;
+      : segment.workStatus?.state === "waiting"
+        ? intl.formatMessage({ id: "chat.history.waitingForReply" }, { duration: duration ?? "" })
+        : segment.workStatus?.state === "running"
+          ? intl.formatMessage({ id: "chat.history.workingFor" }, { duration: duration ?? "" })
+          : duration
+            ? intl.formatMessage({ id: "chat.history.workedFor" }, { duration })
+            : labels.history;
   return (
     <div className="flex w-full border-b border-border/50 pb-2">
       <CollapsibleTrigger asChild>

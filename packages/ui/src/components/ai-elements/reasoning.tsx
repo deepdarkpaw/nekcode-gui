@@ -6,9 +6,15 @@
  */
 "use client";
 
-import { useControllableState } from "@radix-ui/react-use-controllable-state";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.js";
 import { cn } from "../lib/utils.js";
+import {
+  Fold,
+  FoldContent,
+  FoldTrigger,
+  useFoldState,
+  useFoldStore,
+  type FoldGroup,
+} from "../ui/fold.js";
 import { TID_CHAT_REASONING_CONTENT, TID_CHAT_REASONING_TRIGGER } from "@zcode/shared";
 import { BrainIcon, ChevronRightIcon } from "lucide-react";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -28,8 +34,8 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
-  useReducer,
   useRef,
   useState,
 } from "react";
@@ -40,6 +46,7 @@ interface ReasoningContextValue {
   shouldRenderContent: boolean;
   setIsOpen: (open: boolean) => void;
   duration: number | undefined;
+  durationMs: number | undefined;
 }
 
 const ReasoningContext = createContext<ReasoningContextValue | null>(null);
@@ -52,13 +59,17 @@ export const useReasoning = () => {
   return context;
 };
 
-export type ReasoningProps = ComponentProps<typeof Collapsible> & {
+export type ReasoningProps = ComponentProps<typeof Fold> & {
   isStreaming?: boolean;
   autoCollapseKey?: string | number | null;
+  /** Stable row identity for the shared thinking fold store. */
+  foldId?: string;
+  foldGroup?: FoldGroup | null;
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   duration?: number;
+  durationMs?: number;
   /** Elapsed time from the observed reasoning events, independent of this view's lifetime. */
   getLiveDurationMs?: (now: number) => number | undefined;
 };
@@ -96,38 +107,52 @@ export const Reasoning = memo(
     className,
     isStreaming = false,
     autoCollapseKey = null,
+    foldId,
+    foldGroup = "thinking",
     open,
     defaultOpen = false,
     onOpenChange,
     duration: durationProp,
+    durationMs: durationMsProp,
     getLiveDurationMs,
     children,
     ...props
   }: ReasoningProps) => {
+    const [storedOpen, setStoredOpen] = useFoldState(
+      foldId ?? `reasoning:anonymous:${String(autoCollapseKey ?? "default")}`,
+      foldId ? foldGroup : null,
+      defaultOpen,
+    );
+    const [localOpen, setLocalOpen] = useState(defaultOpen);
+    const [, refreshClock] = useState(0);
     const isOpenControlled = open !== undefined;
-    const [isOpen, setIsOpen] = useControllableState<boolean>({
-      defaultProp: defaultOpen,
-      onChange: onOpenChange,
-      prop: open,
-    });
-    const [, refreshClock] = useReducer((tick: number) => tick + 1, 0);
-    const liveMs =
-      isOpen && isStreaming && durationProp === undefined
-        ? getLiveDurationMs?.(Date.now())
-        : undefined;
+    const isOpen = open ?? (foldId ? storedOpen : localOpen);
+    const groupMode = useFoldStore((state) =>
+      foldId && foldGroup ? state.groupModes[foldGroup] : null,
+    );
+    const liveMs = isStreaming ? getLiveDurationMs?.(Date.now()) : undefined;
     const ticking = liveMs !== undefined;
     const duration = liveMs === undefined ? durationProp : Math.max(1, Math.ceil(liveMs / MS_IN_S));
+    const durationMs =
+      liveMs ?? durationMsProp ?? (durationProp === undefined ? undefined : durationProp * MS_IN_S);
 
     const contentUnmountDelayRef = useRef<number | null>(null);
     const userInteractedRef = useRef(false);
-    const previousAutoCollapseKeyRef = useRef<string | number | null>(null);
+    const previousAutoCollapseKeyRef = useRef<string | number | null>(autoCollapseKey);
+    const hasStreamingPhaseRef = useRef(autoCollapseKey === null);
     const [shouldRenderContent, setShouldRenderContent] = useState(() => isOpen);
+    const setIsOpen = useCallback(
+      (nextOpen: boolean) => {
+        if (foldId) setStoredOpen(nextOpen);
+        else setLocalOpen(nextOpen);
+        onOpenChange?.(nextOpen);
+      },
+      [foldId, onOpenChange, setStoredOpen],
+    );
     const handleOpenChange = useCallback(
       (nextOpen: boolean) => {
         userInteractedRef.current = true;
-        if (nextOpen) {
-          setShouldRenderContent(true);
-        }
+        if (nextOpen) setShouldRenderContent(true);
         setIsOpen(nextOpen);
       },
       [setIsOpen],
@@ -136,20 +161,27 @@ export const Reasoning = memo(
     useEffect(() => {
       // The interval only repaints a visible clock; opening or remounting never starts the clock.
       if (!ticking) return;
-      const timer = window.setInterval(refreshClock, MS_IN_S);
+      const timer = window.setInterval(() => {
+        // The live duration is derived from the observed row timestamps on render.
+        // This state update only belongs to the reasoning leaf, not the timeline tree.
+        refreshClock((current) => current + 1);
+      }, MS_IN_S);
       return () => window.clearInterval(timer);
     }, [ticking]);
 
     useEffect(() => {
       const previousAutoCollapseKey = previousAutoCollapseKeyRef.current;
       previousAutoCollapseKeyRef.current = autoCollapseKey;
+      if (autoCollapseKey === null) hasStreamingPhaseRef.current = true;
 
-      if (isOpenControlled) {
-        return;
-      }
+      if (isOpenControlled) return;
 
       // 输出边界是结束收起的补充信号；用户手动操作后，自动规则不能覆盖选择。
+      const canCollapseAfterStreaming =
+        previousAutoCollapseKey !== null || hasStreamingPhaseRef.current;
       if (
+        canCollapseAfterStreaming &&
+        groupMode !== true &&
         shouldAutoCollapseReasoning({
           autoCollapseKey,
           previousAutoCollapseKey,
@@ -158,7 +190,7 @@ export const Reasoning = memo(
       ) {
         setIsOpen(false);
       }
-    }, [autoCollapseKey, isOpenControlled, setIsOpen]);
+    }, [autoCollapseKey, groupMode, isOpenControlled, setIsOpen]);
 
     useEffect(() => {
       if (isOpen) {
@@ -170,12 +202,8 @@ export const Reasoning = memo(
         return;
       }
 
-      if (!shouldRenderContent) {
-        return;
-      }
-
-      // 思考内容收起时不能立刻卸载 children。Radix 的高度动画需要
-      // closed 阶段仍能读到真实内容高度；先让 300ms 收起动画跑完，再卸载重 DOM。
+      if (!shouldRenderContent) return;
+      // FoldContent 仍需在关闭动画期间保留真实内容高度；动画完成后再卸载重 DOM。
       contentUnmountDelayRef.current = window.setTimeout(() => {
         setShouldRenderContent(false);
         contentUnmountDelayRef.current = null;
@@ -198,26 +226,33 @@ export const Reasoning = memo(
     }, []);
 
     const contextValue = useMemo(
-      () => ({ duration, isOpen, isStreaming, setIsOpen, shouldRenderContent }),
-      [duration, isOpen, isStreaming, setIsOpen, shouldRenderContent],
+      () => ({
+        duration,
+        durationMs,
+        isOpen,
+        isStreaming,
+        setIsOpen,
+        shouldRenderContent,
+      }),
+      [duration, durationMs, isOpen, isStreaming, setIsOpen, shouldRenderContent],
     );
 
     return (
       <ReasoningContext.Provider value={contextValue}>
-        <Collapsible
+        <Fold
           className={cn("not-prose flex flex-col", className)}
           onOpenChange={handleOpenChange}
           open={isOpen}
           {...props}
         >
           {children}
-        </Collapsible>
+        </Fold>
       </ReasoningContext.Provider>
     );
   },
 );
 
-export type ReasoningTriggerProps = ComponentProps<typeof CollapsibleTrigger> & {
+export type ReasoningTriggerProps = ComponentProps<typeof FoldTrigger> & {
   getThinkingMessage?: (isStreaming: boolean, duration?: number) => ReactNode;
   streamingText?: string;
 };
@@ -273,47 +308,57 @@ export const ReasoningTrigger = memo(
     streamingText = "",
     ...props
   }: ReasoningTriggerProps) => {
-    const { isStreaming, isOpen, duration } = useReasoning();
+    const { isStreaming, isOpen, duration, durationMs } = useReasoning();
     const { intl } = useZCodeIntl();
     const streamingSummary =
       isStreaming && !isOpen ? resolveReasoningStreamingSummary(streamingText) : null;
+    const hasStreamingSummary = streamingSummary !== null;
     const streamingSummaryRef = useRef<HTMLSpanElement | null>(null);
     const streamingSummaryTextRef = useRef<HTMLSpanElement | null>(null);
     const [isStreamingSummaryOverflowing, setIsStreamingSummaryOverflowing] = useState(false);
 
-    useEffect(() => {
+    const syncSummaryViewport = useCallback(() => {
       const viewport = streamingSummaryRef.current;
-      if (!viewport || !streamingSummary) {
-        return;
-      }
+      if (!viewport) return;
+      setIsStreamingSummaryOverflowing((current) => {
+        const next = isReasoningSummaryOverflowing(viewport);
+        return current === next ? current : next;
+      });
+      // 流式摘要超过可用宽度后，普通 overflow-hidden 会固定显示旧前缀，
+      // 最新 token 被裁在右侧。每次内容增长后把单行视口推到末尾，让旧内容向左移。
+      scrollReasoningSummaryToEnd(viewport);
+    }, []);
 
-      const syncSummaryViewport = () => {
-        setIsStreamingSummaryOverflowing((current) => {
-          const next = isReasoningSummaryOverflowing(viewport);
-          return current === next ? current : next;
-        });
-        // 流式摘要超过可用宽度后，普通 overflow-hidden 会固定显示旧前缀，
-        // 最新 token 被裁在右侧。每次内容增长后把单行视口推到末尾，让旧内容向左移。
-        scrollReasoningSummaryToEnd(viewport);
-      };
-
-      syncSummaryViewport();
-      if (typeof ResizeObserver === "undefined") {
-        return;
-      }
+    // 观察器只按摘要是否出现建立一次；文本 token 更新只触发同步，不重建
+    // ResizeObserver，避免流式长思考每个 token 都重新订阅布局。
+    useEffect(() => {
+      if (!hasStreamingSummary || typeof ResizeObserver === "undefined") return;
       const resizeObserver = new ResizeObserver(syncSummaryViewport);
-      resizeObserver.observe(viewport);
-      if (streamingSummaryTextRef.current) {
-        resizeObserver.observe(streamingSummaryTextRef.current);
-      }
+      if (streamingSummaryRef.current) resizeObserver.observe(streamingSummaryRef.current);
+      if (streamingSummaryTextRef.current) resizeObserver.observe(streamingSummaryTextRef.current);
       return () => resizeObserver.disconnect();
-    }, [streamingSummary?.text]);
+    }, [hasStreamingSummary, syncSummaryViewport]);
 
+    useLayoutEffect(() => {
+      if (streamingSummary) syncSummaryViewport();
+    }, [streamingSummary?.text, syncSummaryViewport]);
+
+    const readableDuration =
+      durationMs !== undefined && durationMs < MS_IN_S
+        ? "<1s"
+        : duration === undefined
+          ? undefined
+          : `${duration}s`;
     const thinkingMessage =
       getThinkingMessage?.(isStreaming, duration) ??
       (isStreaming && !isOpen ? (
         <span className="animated-gradient-text font-medium">
-          {intl.formatMessage({ id: "chat.reasoning.thinking" })}
+          {readableDuration
+            ? intl.formatMessage(
+                { id: "chat.reasoning.thinkingDuration" },
+                { seconds: readableDuration },
+              )
+            : intl.formatMessage({ id: "chat.reasoning.thinking" })}
         </span>
       ) : duration === undefined ? (
         <span className="font-medium text-foreground-subtlest">
@@ -326,16 +371,19 @@ export const ReasoningTrigger = memo(
           </span>
           <span className="font-normal text-foreground-subtlest">·</span>
           <span className="font-normal text-foreground-subtlest">
-            {intl.formatMessage(
-              { id: "chat.reasoning.durationSeconds" },
-              { seconds: String(duration) },
-            )}
+            {durationMs !== undefined && durationMs < MS_IN_S
+              ? "<1s"
+              : intl.formatMessage(
+                  { id: "chat.reasoning.durationSeconds" },
+                  { seconds: String(duration) },
+                )}
           </span>
         </span>
       ));
 
     return (
-      <CollapsibleTrigger
+      <FoldTrigger
+        chevron={false}
         data-testid={TID_CHAT_REASONING_TRIGGER}
         className={cn(
           "group/reasoning inline-flex max-w-full min-w-0 items-center gap-2 self-start text-ui-base transition-colors",
@@ -375,7 +423,8 @@ export const ReasoningTrigger = memo(
                       {streamingSummary.text}
                     </span>
                   }
-                  enabled
+                  // 思考摘要是实时 token，不应进入 300ms+500ms 的摘要滚动队列。
+                  enabled={false}
                 />
               </span>
             ) : null}
@@ -389,13 +438,14 @@ export const ReasoningTrigger = memo(
             />
           </>
         )}
-      </CollapsibleTrigger>
+      </FoldTrigger>
     );
   },
 );
 
-export type ReasoningContentProps = ComponentProps<typeof CollapsibleContent> & {
+export type ReasoningContentProps = Omit<ComponentProps<typeof FoldContent>, "children"> & {
   children: string;
+  forceMount?: boolean;
   variant?: "default" | "nested";
 };
 
@@ -506,43 +556,43 @@ export const ReasoningContent = memo(
             : "none";
 
     return (
-      <CollapsibleContent
-        data-reasoning-content="true"
-        data-reasoning-content-variant={variant}
-        data-testid={TID_CHAT_REASONING_CONTENT}
-        forceMount={forceMount}
-        className={className}
-        {...props}
-      >
-        {shouldRenderChildren ? (
-          <div className="pt-3">
-            <div
-              ref={scrollRef}
-              className={cn(
-                "max-h-60 space-y-2 overflow-auto text-ui-base text-foreground-subtlest",
-                // CUA Group 已提供清晰的父级边界；子思考继续显示左导线与缩进会形成重复层级。
-                variant === "default" && "ml-2 border-border border-l pl-3.5",
-              )}
-              data-reasoning-scroll-mask={scrollMaskData}
-              onScroll={handleScroll}
-              style={scrollMaskStyle}
-            >
-              {/* 思考块之前打开时把 Radix content 一起按需挂载并强制 forceMount，
+      <FoldContent keepMounted className={className}>
+        <div
+          data-reasoning-content="true"
+          data-reasoning-content-variant={variant}
+          data-testid={TID_CHAT_REASONING_CONTENT}
+          {...props}
+        >
+          {shouldRenderChildren ? (
+            <div className="pt-3">
+              <div
+                ref={scrollRef}
+                className={cn(
+                  "max-h-60 space-y-2 overflow-auto text-ui-base text-foreground-subtlest",
+                  // CUA Group 已提供清晰的父级边界；子思考继续显示左导线与缩进会形成重复层级。
+                  variant === "default" && "ml-2 border-border border-l pl-3.5",
+                )}
+                data-reasoning-scroll-mask={scrollMaskData}
+                onScroll={handleScroll}
+                style={scrollMaskStyle}
+              >
+                {/* 思考块之前打开时把 Radix content 一起按需挂载并强制 forceMount，
                   content 首帧已经是 open 状态，高度动画来不及从 closed 状态过渡，看起来像突然展开。
                   这里和工具详情保持一致：CollapsibleContent 只负责 Presence/高度动画，重内容单独延迟卸载；
                   间距放在动画内容内部，避免 closed 动画结束时父级 gap/padding 被移除造成末帧跳动。
                   性能修复：thought 内容可能非常长且会流式追加，展开后如果继续走 MessageResponse/Streamdown，
                   每次 chunk 都会重跑 Markdown 解析和插件渲染，字数越多越卡；这里按纯文本展示并保留换行。 */}
-              <div
-                ref={contentRef}
-                className="min-w-0 whitespace-pre-wrap break-words text-foreground-subtlest"
-              >
-                <SubagentReferenceText text={children} />
+                <div
+                  ref={contentRef}
+                  className="min-w-0 whitespace-pre-wrap break-words text-foreground-subtlest"
+                >
+                  <SubagentReferenceText text={children} />
+                </div>
               </div>
             </div>
-          </div>
-        ) : null}
-      </CollapsibleContent>
+          ) : null}
+        </div>
+      </FoldContent>
     );
   },
 );

@@ -1,5 +1,6 @@
 import { memo, type ReactNode, useEffect, useRef, useState } from "react";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible.js";
+import { useFoldState } from "@/components/ui/fold.js";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { CheckIcon, CopyIcon } from "lucide-react";
@@ -11,11 +12,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip.js";
 import { ToolSummaryRow, type ToolSummaryAction } from "@/ToolCallBlocks/ToolSummaryRow.js";
-import { uiMemoryDiagnosticsRegistry } from "@/lib/memoryDiagnostics.js";
-
-const toolLayoutOpenState = new Map<string, boolean>();
-// 内存诊断计数器：该表按 toolId 只增不减，先落日志。
-uiMemoryDiagnosticsRegistry.register("toolLayout", () => ({ openState: toolLayoutOpenState.size }));
 const TOOL_CONTENT_COLLAPSE_UNMOUNT_DELAY_MS = 300;
 const TOOL_CONTENT_SHELL_CLASSNAME = "text-popover-foreground outline-none";
 const TOOL_CONTENT_SPACING_CLASSNAME = "pt-2";
@@ -105,9 +101,7 @@ function ToolLayoutComponent({
 }: ToolLayoutProps) {
   const { intl } = useZCodeIntl();
   const resolvedPersistOpenKey = persistOpenKey ?? toolId;
-  const [isOpen, setIsOpen] = useState(
-    () => toolLayoutOpenState.get(resolvedPersistOpenKey) ?? false,
-  );
+  const [isOpen, setIsOpen] = useFoldState(resolvedPersistOpenKey, "toolOutput", false);
   const hasSummaryAction = summaryAction !== undefined;
   const isExpanded = !hasSummaryAction && (forceOpen || (canToggle && isOpen));
   const [shouldRenderContent, setShouldRenderContent] = useState(isExpanded);
@@ -115,6 +109,7 @@ function ToolLayoutComponent({
   const failureTooltipCopyResetRef = useRef<number | null>(null);
   const contentUnmountDelayRef = useRef<number | null>(null);
   const hasAutoOpenedRef = useRef(false);
+  const userInteractedRef = useRef(false);
   const previousIsRunningRef = useRef(isRunning);
   const shouldShowStatusLabel = (showStatusLabel || showFailureStatus) && statusLabel != null;
   const shouldRenderResolvedContent = !hasSummaryAction && (isExpanded || shouldRenderContent);
@@ -147,11 +142,6 @@ function ToolLayoutComponent({
   );
 
   useEffect(() => {
-    const persistedOpen = toolLayoutOpenState.get(resolvedPersistOpenKey);
-    setIsOpen(persistedOpen ?? false);
-  }, [resolvedPersistOpenKey]);
-
-  useEffect(() => {
     // edit/read 这类工具有“完成后默认自动展开”的需求，
     // 但 forceOpen 会把卡片彻底锁死成不可收起。
     // 这里改成一次性的 autoOpen：首次满足条件时自动展开一次，之后仍允许用户手动关闭。
@@ -159,7 +149,6 @@ function ToolLayoutComponent({
       return;
     }
 
-    toolLayoutOpenState.set(resolvedPersistOpenKey, true);
     setShouldRenderContent(true);
     setIsOpen(true);
     hasAutoOpenedRef.current = true;
@@ -172,8 +161,7 @@ function ToolLayoutComponent({
     // 子智能体在执行完成后，如果继续保持展开，会把一长串子工具明细永久摊开，
     // 聊天流里会迅速变得很长，也和“运行中自动展开、完成后回到摘要”这套交互不一致。
     // 这里只在 running -> completed 的边沿自动收起一次，不影响用户后续手动再次展开查看细节。
-    if (autoCollapseOnComplete && !isRunning && wasRunning) {
-      toolLayoutOpenState.set(resolvedPersistOpenKey, false);
+    if (autoCollapseOnComplete && !isRunning && wasRunning && !userInteractedRef.current) {
       setIsOpen(false);
     }
   }, [autoCollapseOnComplete, isRunning, resolvedPersistOpenKey]);
@@ -308,7 +296,7 @@ function ToolLayoutComponent({
         if (hasSummaryAction || forceOpen) {
           return;
         }
-        toolLayoutOpenState.set(resolvedPersistOpenKey, open);
+        userInteractedRef.current = true;
         if (open) {
           setShouldRenderContent(true);
         }

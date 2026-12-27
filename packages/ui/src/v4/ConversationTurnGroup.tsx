@@ -1,6 +1,15 @@
 /* eslint-disable max-lines -- turn group 需要在同一处维护普通 assistant 与后台结果的严格行序，拆分会重复 actions/preview/tail 协议。 */
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
-import { Fragment, memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ChevronRightIcon } from "lucide-react";
 import {
   TID_CHAT_ASSISTANT_HISTORY_CONTENT,
@@ -301,6 +310,22 @@ function ConversationAssistantWorkItems({
   );
 }
 
+function useConversationWorkElapsedMs(
+  status: ConversationTurnWorkSegment["workStatus"],
+): number | undefined {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const running = status?.state === "running" && status.startedAt !== undefined;
+  useEffect(() => {
+    if (!running) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running, status?.startedAt]);
+  if (status?.durationMs !== undefined) return status.durationMs;
+  if (running && status?.startedAt !== undefined) return Math.max(0, nowMs - status.startedAt);
+  return undefined;
+}
+
 function AssistantHistoryStatus({
   segment,
   open,
@@ -310,18 +335,23 @@ function AssistantHistoryStatus({
 }) {
   const { intl, locale } = useZCodeIntl();
   const durationLabel = formatConversationWorkDuration(
-    segment.workStatus?.durationMs,
+    useConversationWorkElapsedMs(segment.workStatus),
     intl,
     locale,
   );
   const label =
     segment.workStatus?.state === "interrupted"
       ? intl.formatMessage({ id: "chat.history.stopped" })
-      : segment.workStatus?.state === "running"
-        ? intl.formatMessage({ id: "chat.history.workingFor" }, { duration: durationLabel ?? "" })
-        : durationLabel
-          ? intl.formatMessage({ id: "chat.history.workedFor" }, { duration: durationLabel })
-          : intl.formatMessage({ id: "chat.history.worked" });
+      : segment.workStatus?.state === "waiting"
+        ? intl.formatMessage(
+            { id: "chat.history.waitingForReply" },
+            { duration: durationLabel ?? "" },
+          )
+        : segment.workStatus?.state === "running"
+          ? intl.formatMessage({ id: "chat.history.workingFor" }, { duration: durationLabel ?? "" })
+          : durationLabel
+            ? intl.formatMessage({ id: "chat.history.workedFor" }, { duration: durationLabel })
+            : intl.formatMessage({ id: "chat.history.worked" });
 
   return (
     <ConversationWorkDivider>
@@ -333,15 +363,13 @@ function AssistantHistoryStatus({
           className="group/history-message inline-flex max-w-full items-center gap-2 text-left text-ui-base text-foreground-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-input-border-focused)]"
         >
           <span className="truncate">{label}</span>
-          {!segment.assistantHistoryDefaultOpen ? (
-            <ChevronRightIcon
-              aria-hidden
-              className={cn(
-                "size-4 shrink-0 text-[var(--color-foreground-subtlest)] opacity-70 transition-transform",
-                open ? "rotate-90" : "rotate-0",
-              )}
-            />
-          ) : null}
+          <ChevronRightIcon
+            aria-hidden
+            className={cn(
+              "size-4 shrink-0 text-[var(--color-foreground-subtlest)] opacity-70 transition-transform",
+              open ? "rotate-90" : "rotate-0",
+            )}
+          />
         </button>
       </CollapsibleTrigger>
     </ConversationWorkDivider>
@@ -362,6 +390,7 @@ function ConversationWorkSegmentFlow({
   canRetryLatestAssistant,
   shareSelectionToggle,
   shareSelectionRowId,
+  showEmptyWorkStatus = false,
 }: {
   segment: ConversationTurnWorkSegment;
   context: ConversationRowRenderContext;
@@ -376,23 +405,47 @@ function ConversationWorkSegmentFlow({
   canRetryLatestAssistant: boolean;
   shareSelectionToggle?: ReactNode;
   shareSelectionRowId?: number;
+  showEmptyWorkStatus?: boolean;
 }) {
-  const [historyOpen, setHistoryOpen] = useState(segment.assistantHistoryDefaultOpen);
+  const [historyOpen, setHistoryOpen] = useState(() => segment.assistantHistoryDefaultOpen);
+  const userInteractedRef = useRef(false);
+  const previousDefaultOpenRef = useRef(segment.assistantHistoryDefaultOpen);
   useEffect(() => {
-    setHistoryOpen(segment.assistantHistoryDefaultOpen);
-  }, [segment.assistantHistoryDefaultOpen, segment.key]);
+    // 新工作段首次产生可见内容时沿用默认展开；完成态只改变提示文案，
+    // 不能把用户刚刚手动折叠/展开的选择改回去。
+    if (
+      segment.assistantHistoryDefaultOpen &&
+      !previousDefaultOpenRef.current &&
+      !userInteractedRef.current
+    ) {
+      setHistoryOpen(true);
+    }
+    previousDefaultOpenRef.current = segment.assistantHistoryDefaultOpen;
+  }, [segment.assistantHistoryDefaultOpen]);
+  const handleHistoryOpenChange = useCallback((nextOpen: boolean) => {
+    userInteractedRef.current = true;
+    setHistoryOpen(nextOpen);
+  }, []);
 
-  const shouldShowHistoryStatus = segment.workStatus !== undefined;
+  // 正式回答的 assistantText 不能单独制造空“已工作”分割线；真正工具/思考
+  // 工作仍保留 status（供计时与兼容调用），这里只决定是否绘制 divider。
+  const hasVisibleWork = segment.assistantWorkRows.some((row) => row.kind !== "assistantText");
+  const hasNoAssistantText = segment.assistantWorkRows.every((row) => row.kind !== "assistantText");
+  const shouldShowHistoryStatus =
+    segment.workStatus !== undefined &&
+    (hasVisibleWork ||
+      showEmptyWorkStatus ||
+      (segment.workStatus.state === "running" && hasNoAssistantText));
   const firstAssistantFlowItemIndex = segment.flowItems.findIndex(
     (item) => item.kind !== "userInput",
   );
   let historyChunkIndex = 0;
-  const open = segment.assistantHistoryDefaultOpen ? true : historyOpen;
+  const open = historyOpen;
 
   return (
     <Collapsible
       open={open}
-      onOpenChange={segment.assistantHistoryDefaultOpen ? undefined : setHistoryOpen}
+      onOpenChange={handleHistoryOpenChange}
       // 外层 flex gap 不属于 Radix 测量的 content 高度，收起到 0 后会在
       // display:none 的最后一帧再少 20px。普通兄弟用外边距保持原盒模型，history
       // 的间距则放进动画层。
@@ -400,6 +453,7 @@ function ConversationWorkSegmentFlow({
     >
       {segment.flowItems.map((item, index) => {
         const stageTailIsRunning =
+          hasVisibleWork &&
           segment.workStatus?.state === "running" &&
           index === segment.flowItems.length - 1 &&
           (item.kind === "assistantHistory" || item.kind === "assistantWork");
@@ -494,6 +548,7 @@ function ConversationTurnFlow({
   assistantCodeCommentProjectionEnabled,
   shareSelectionToggle,
   shareSelectionRowId,
+  showEmptyWorkStatus = false,
 }: {
   unit: ConversationTurnRenderUnit;
   apiRetry: ApiRetryState | null;
@@ -507,6 +562,7 @@ function ConversationTurnFlow({
   assistantCodeCommentProjectionEnabled: boolean;
   shareSelectionToggle?: ReactNode;
   shareSelectionRowId?: number;
+  showEmptyWorkStatus?: boolean;
 }) {
   // 产品语义：可见正文或工具不代表主轮已经结束；ChatLoading 跟随最后一轮
   // running 生命周期，但等待用户回答/授权时由交互 UI 独占进度反馈。
@@ -599,6 +655,7 @@ function ConversationTurnFlow({
           canRetryLatestAssistant={canRetryLatestAssistant}
           shareSelectionToggle={shareSelectionToggle}
           shareSelectionRowId={shareSelectionRowId}
+          showEmptyWorkStatus={showEmptyWorkStatus}
         />
       ))}
       <TurnChatLoadingSlot apiRetry={apiRetry} eligible={showLoading} />
@@ -941,6 +998,7 @@ function ConversationTurnGroupImpl({
               editWorkspaceRewindAvailability={editWorkspaceRewindAvailability}
               shareSelectionToggle={shareSelectionToggle}
               shareSelectionRowId={shareSelectionRows[0]?.rowId}
+              showEmptyWorkStatus={localInput !== undefined}
               assistantCopyText={assistantCopyText}
               assistantCodeCommentCards={assistantCodeCommentCards}
               assistantCodeCommentProjectionEnabled={assistantCodeCommentProjectionEnabled}
@@ -996,14 +1054,18 @@ function ConversationTurnGroupImpl({
           editWorkspaceRewindAvailability={editWorkspaceRewindAvailability}
           shareSelectionToggle={shareSelectionToggle}
           shareSelectionRowId={shareSelectionRows[0]?.rowId}
+          showEmptyWorkStatus={localInput !== undefined}
           assistantCopyText={assistantCopyText}
           assistantCodeCommentCards={assistantCodeCommentCards}
           assistantCodeCommentProjectionEnabled={assistantCodeCommentProjectionEnabled}
         />
       )}
-      {localInput?.echoedTurnId === unit.turnId && !unit.header && !unit.workStatus && (
-        <LocalWorkingStatus />
-      )}
+      {localInput?.echoedTurnId === unit.turnId &&
+        !unit.header &&
+        (!unit.workStatus ||
+          !unit.assistantWorkRows.some((row) => row.kind !== "assistantText")) && (
+          <LocalWorkingStatus />
+        )}
     </section>
   );
 }

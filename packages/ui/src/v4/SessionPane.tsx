@@ -194,6 +194,7 @@ import { useNekModelCycleShortcut } from "@/v4/useNekModelCycleShortcut.js";
 import { BuiltinSlashSessionDialogs } from "@/v4/BuiltinSlashSessionDialogs.js";
 import type { BuiltinSlashDialog, BuiltinSlashPicker } from "@/v4/builtinSlashActions.js";
 import { useFoldStore } from "@/lib/foldState.js";
+import { useNekInteractionStore } from "@/nek/interactions/interactionStore.js";
 import { focusAtEnd } from "@/lib/typeToFocus.js";
 import { useV4Conversation } from "@/v4/V4ConversationContext.js";
 import { useNekSubagentFeed } from "@/nek/feed/useNekSubagentFeed.js";
@@ -511,6 +512,11 @@ export function SessionPane({
   const state = useConversationProjection(lease);
   const snapshot = state.snapshot;
   const sessionLocked = snapshot?.sessionId === sessionId && !!snapshot.control.readOnly;
+  // nek 原生交互队列是等待用户的权威事实。只取队首：后续请求仍在 nek
+  // 队列中，不能提前让工作态变成“等待回复”。
+  const activeNekInteraction = useNekInteractionStore((interactionState) =>
+    sessionId ? interactionState.sessions[sessionId]?.queue[0] : undefined,
+  );
 
   const shareDraft = useConversationShareSelectionStore((storeState) =>
     sessionId ? storeState.drafts[sessionId] : undefined,
@@ -1835,6 +1841,7 @@ export function SessionPane({
 
   const chatLoadingBlockedByInteraction = hasChatLoadingBlockingInteraction(
     snapshot?.pendingInteractions ?? [],
+    activeNekInteraction?.request,
   );
   const chatLoadingBlockedByActiveWork = hasChatLoadingBlockingActiveWork(
     snapshot?.control.activeWorks ?? [],
@@ -1888,6 +1895,9 @@ export function SessionPane({
       rootSessionId: rootSessionId ?? sessionId,
       chatLoadingBlockedByActiveWork,
       chatLoadingBlockedByInteraction,
+      ...(activeNekInteraction
+        ? { chatLoadingInteractionSinceMs: activeNekInteraction.receivedAt }
+        : {}),
       messageStreamShowReasoning,
       messageStreamShowTodos,
       toolGroupingExploreEnabled,
@@ -1919,6 +1929,7 @@ export function SessionPane({
       rootSessionId,
       chatLoadingBlockedByActiveWork,
       chatLoadingBlockedByInteraction,
+      activeNekInteraction?.receivedAt,
       messageStreamShowReasoning,
       messageStreamShowTodos,
       toolGroupingExploreEnabled,

@@ -12,6 +12,7 @@ import { isEmptyConversationTextRow } from "./conversationRowContext.js";
 import type { AssistantWorkRow, ConversationTurnFlowItem } from "@/v4/conversationTurnFlowItems.js";
 import {
   buildConversationTurnWorkSegments,
+  resolveConversationTurnHistoryDefaultOpen,
   resolveConversationTurnWorkDurationMs,
   resolveConversationTurnWorkStatus,
 } from "@/v4/conversationTurnWorkSegments.js";
@@ -67,8 +68,12 @@ export interface ConversationTurnRenderUnit {
 export interface BuildConversationTurnRenderUnitsOptions {
   nowMs?: number;
   sessionPhase?: SessionPhase;
+  waitingForInteraction?: boolean;
+  waitingSinceMs?: number;
   /** 插件卡片折叠裁决（时间线由推导结果 + 手动状态组装）。 */
 }
+
+const NON_RENDERING_TIMELINE_MARKER_TYPES = new Set(["retryNotice", "checkpointRestored"]);
 
 interface DraftTurnRenderUnit {
   key: string;
@@ -102,6 +107,9 @@ function isHookInvocationRow(row: ConversationRow): row is HookInvocationRow {
 
 function isVisibleAssistantWorkRow(row: AssistantWorkRow): boolean {
   if (isEmptyConversationTextRow(row)) return false;
+  if (row.kind === "timelineMarker" && NON_RENDERING_TIMELINE_MARKER_TYPES.has(row.marker.type)) {
+    return false;
+  }
   // EnterPlanMode 只是内部模式切换边界，把它当普通工具放进“已工作”，
   // 会显示一条没有用户价值的“工具调用已执行”。只在 render unit 过滤，不改写协议投影，
   // 以保留 desktop continuous / web remote replayable 共用的运行态与恢复语义。
@@ -284,6 +292,7 @@ function materializeDraftUnit(
     isRunning,
     workDurationMs,
     isInterrupted,
+    options.waitingForInteraction === true,
   );
   const browserTurnEndRowIds = new Set(browserTurnEndRows.map((row) => row.rowId));
   const orderedBodyRows = visibleOrderedRows.filter(
@@ -303,6 +312,8 @@ function materializeDraftUnit(
     forceOpenHistory,
     timelineOnly,
     nowMs: options.nowMs,
+    waitingForInteraction: options.waitingForInteraction,
+    waitingSinceMs: options.waitingSinceMs,
   });
   const orderedAssistantHistoryRows = workSegments.flatMap(
     (segment) => segment.assistantHistoryRows,
@@ -372,32 +383,36 @@ function normalizeRenderUnitPosition(
 ): ConversationTurnRenderUnit {
   const isLastTurn = index === total - 1;
   const forceOpenHistory = shouldForceOpenAbnormalHistory(unit.header, options.sessionPhase);
+  const workSegments = unit.workSegments?.map((segment, segmentIndex, segments) => {
+    if (segmentIndex !== segments.length - 1) return segment;
+    return {
+      ...segment,
+      assistantHistoryDefaultOpen: resolveConversationTurnHistoryDefaultOpen({
+        timelineOnly: unit.timelineOnly,
+        forceOpenHistory,
+        isLastTurn,
+        segmentCount: segments.length,
+        ...(unit.latestAssistantTextRow
+          ? { latestAssistantTextRow: unit.latestAssistantTextRow }
+          : {}),
+        segmentWorkStatus: segment.workStatus,
+        segmentAssistantWorkRows: segment.assistantWorkRows,
+      }),
+    };
+  });
   const assistantHistoryDefaultOpen =
-    unit.workSegments && unit.workSegments.length > 0
-      ? !unit.timelineOnly &&
-        (forceOpenHistory ||
-          (isLastTurn && unit.workSegments.at(-1)?.workStatus?.state === "running") ||
-          (unit.workSegments.length === 1 &&
-            unit.latestAssistantTextRow === undefined &&
-            unit.assistantWorkRows.length > 0))
-      : !unit.timelineOnly &&
-        (forceOpenHistory ||
-          (isLastTurn && unit.workStatus?.state === "running") ||
-          (unit.latestAssistantTextRow === undefined && unit.assistantWorkRows.length > 0));
-  const workSegments = unit.workSegments?.map((segment, segmentIndex, segments) =>
-    segmentIndex === segments.length - 1
-      ? {
-          ...segment,
-          assistantHistoryDefaultOpen:
-            !unit.timelineOnly &&
-            (forceOpenHistory ||
-              (isLastTurn && segment.workStatus?.state === "running") ||
-              (segments.length === 1 &&
-                unit.latestAssistantTextRow === undefined &&
-                segment.assistantWorkRows.length > 0)),
-        }
-      : segment,
-  );
+    workSegments?.at(-1)?.assistantHistoryDefaultOpen ??
+    resolveConversationTurnHistoryDefaultOpen({
+      timelineOnly: unit.timelineOnly,
+      forceOpenHistory,
+      isLastTurn,
+      segmentCount: 1,
+      ...(unit.latestAssistantTextRow
+        ? { latestAssistantTextRow: unit.latestAssistantTextRow }
+        : {}),
+      segmentWorkStatus: unit.workStatus,
+      segmentAssistantWorkRows: unit.assistantWorkRows,
+    });
   if (
     unit.isLastTurn === isLastTurn &&
     unit.assistantHistoryDefaultOpen === assistantHistoryDefaultOpen &&

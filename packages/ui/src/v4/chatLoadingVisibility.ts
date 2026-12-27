@@ -1,21 +1,51 @@
+import type { NekExtensionUiRequest } from "@zcode/shared/nek-protocol";
 import type {
   ActiveWorkSummary,
   ConversationRow,
   PendingInteraction,
 } from "@zcode/shared/zcode-protocol-v4";
 
+const BLOCKING_NEK_STRUCTURED_KINDS = new Set([
+  "nek.ask_question",
+  "nek.plan_review",
+  "nek.switch_mode",
+]);
+
+/**
+ * nek 的结构化交互队列是等待用户的权威事实源。
+ * 不依赖卡片文案或旧 AskUserQuestion 工具字符串，避免 nek 原生交互与 v4
+ * 投影的显示名称漂移后继续显示“工作中”。
+ */
+export function isChatLoadingBlockingNekRequest(
+  request: NekExtensionUiRequest | undefined,
+): boolean {
+  if (!request) return false;
+  if (request.method === "structured") {
+    return BLOCKING_NEK_STRUCTURED_KINDS.has(request.kind);
+  }
+  return (
+    request.method === "select" ||
+    request.method === "confirm" ||
+    request.method === "input" ||
+    request.method === "editor"
+  );
+}
+
 /**
  * 等待用户操作时，弹窗/问答卡已经是唯一进度反馈，不能再显示 loading。
- * 这里只识别权限确认与 AskUserQuestion；ExitPlanMode 等其它 userInput 语义保持独立。
- * 软门禁后 workspaceHookReview 不再阻塞聊天。
+ * v4 pendingInteractions 保留给旧投影兼容；nek 原生 active request 走上面的结构化事实。
  */
 export function hasChatLoadingBlockingInteraction(
   interactions: readonly PendingInteraction[],
+  activeRequest?: NekExtensionUiRequest,
 ): boolean {
-  return interactions.some(
-    (interaction) =>
-      interaction.payload.kind === "userInput" &&
-      interaction.payload.toolName === "AskUserQuestion",
+  return (
+    isChatLoadingBlockingNekRequest(activeRequest) ||
+    interactions.some(
+      (interaction) =>
+        interaction.payload.kind === "userInput" &&
+        interaction.payload.toolName === "AskUserQuestion",
+    )
   );
 }
 

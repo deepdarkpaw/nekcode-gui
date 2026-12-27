@@ -8,8 +8,10 @@ import { buildConversationFlowItems } from "@/v4/conversationTurnFlowItems.js";
 import type { AssistantWorkRow, ConversationTurnFlowItem } from "@/v4/conversationTurnFlowItems.js";
 
 export interface ConversationTurnWorkStatus {
-  state: "running" | "completed" | "interrupted";
+  state: "running" | "waiting" | "completed" | "interrupted";
   durationMs?: number;
+  /** 运行中的叶子计时器使用协议开始时间，不让顶层 timeline 每秒重建整轮。 */
+  startedAt?: number;
 }
 
 export interface ConversationTurnWorkSegment {
@@ -23,12 +25,33 @@ export interface ConversationTurnWorkSegment {
   workStatus?: ConversationTurnWorkStatus;
 }
 
+export function resolveConversationTurnHistoryDefaultOpen(options: {
+  timelineOnly: boolean;
+  forceOpenHistory: boolean;
+  isLastTurn: boolean;
+  segmentCount: number;
+  latestAssistantTextRow?: AssistantTextRow;
+  segmentWorkStatus?: ConversationTurnWorkStatus;
+  segmentAssistantWorkRows: readonly AssistantWorkRow[];
+}): boolean {
+  return (
+    !options.timelineOnly &&
+    (options.forceOpenHistory ||
+      (options.isLastTurn && options.segmentWorkStatus?.state === "running") ||
+      (options.segmentCount === 1 &&
+        options.latestAssistantTextRow === undefined &&
+        options.segmentAssistantWorkRows.length > 0))
+  );
+}
+
 export function resolveConversationTurnWorkStatus(
   header: TurnHeaderRow | undefined,
   workRows: readonly AssistantWorkRow[],
   isRunning: boolean,
   durationMs: number | undefined,
   isInterrupted = false,
+  isWaitingForInteraction = false,
+  startedAt?: number,
 ): ConversationTurnWorkStatus | undefined {
   if (header?.executionKind === "controlOnly") return undefined;
   const hasWork =
@@ -37,19 +60,33 @@ export function resolveConversationTurnWorkStatus(
     (header?.executionKind === "agent" ? durationMs !== undefined : (durationMs ?? 0) > 0);
   if (!hasWork) return undefined;
   return {
-    state: isRunning ? "running" : isInterrupted ? "interrupted" : "completed",
+    state: isWaitingForInteraction
+      ? "waiting"
+      : isRunning
+        ? "running"
+        : isInterrupted
+          ? "interrupted"
+          : "completed",
     ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(isRunning && (startedAt ?? header?.startedAt) !== undefined
+      ? { startedAt: startedAt ?? header?.startedAt }
+      : {}),
   };
 }
 
 export function resolveConversationTurnWorkDurationMs(
   header: TurnHeaderRow | undefined,
-  options: { nowMs?: number },
+  options: { nowMs?: number; waitingSinceMs?: number },
   isRunning: boolean,
 ): number | undefined {
   if (!header) return undefined;
   if (header.activeMs !== undefined) return header.activeMs;
   if (header.endedAt !== undefined) return Math.max(header.endedAt - header.startedAt, 0);
+  // 等待用户期间停止工作时钟；active request 的 receivedAt 是唯一可用的
+  // 交接边界，不能继续使用 Date.now() 把等待时间算进工作时长。
+  if (isRunning && options.waitingSinceMs !== undefined) {
+    return Math.max(options.waitingSinceMs - header.startedAt, 0);
+  }
   // UI 每秒传入 nowMs 只用于运行中“工作中 N 秒”；完成态缺少
   // activeMs/endedAt 时不能继续吃当前时钟，否则历史“已工作”会随时间增长。
   if (isRunning && options.nowMs !== undefined) {
@@ -97,6 +134,8 @@ function resolveSegmentDurationMs(options: {
   segmentRunning: boolean;
   segmentCount: number;
   nowMs?: number;
+  waitingForInteraction?: boolean;
+  waitingSinceMs?: number;
 }): number | undefined {
   const fact =
     (options.triggerRow?.entityId
@@ -106,13 +145,16 @@ function resolveSegmentDurationMs(options: {
       : undefined) ?? options.header?.workSegments?.[options.segmentIndex];
   if (fact?.activeMs !== undefined) return fact.activeMs;
   if (fact?.endedAt !== undefined) return Math.max(0, fact.endedAt - fact.startedAt);
+  if (fact && options.segmentRunning && options.waitingSinceMs !== undefined) {
+    return Math.max(0, options.waitingSinceMs - fact.startedAt);
+  }
   if (fact && options.segmentRunning && options.nowMs !== undefined) {
     return Math.max(0, options.nowMs - fact.startedAt);
   }
   if (options.segmentCount === 1) {
     return resolveConversationTurnWorkDurationMs(
       options.header,
-      { nowMs: options.nowMs },
+      { nowMs: options.nowMs, waitingSinceMs: options.waitingSinceMs },
       options.segmentRunning,
     );
   }
@@ -121,6 +163,9 @@ function resolveSegmentDurationMs(options: {
   const startedAt = options.triggerRow?.createdAt ?? options.header?.startedAt;
   const endedAt = options.nextTriggerRow?.createdAt ?? options.header?.endedAt;
   if (startedAt !== undefined && endedAt !== undefined) return Math.max(0, endedAt - startedAt);
+  if (startedAt !== undefined && options.segmentRunning && options.waitingSinceMs !== undefined) {
+    return Math.max(0, options.waitingSinceMs - startedAt);
+  }
   if (startedAt !== undefined && options.segmentRunning && options.nowMs !== undefined) {
     return Math.max(0, options.nowMs - startedAt);
   }
@@ -139,6 +184,8 @@ export function buildConversationTurnWorkSegments(options: {
   forceOpenHistory: boolean;
   timelineOnly: boolean;
   nowMs?: number;
+  waitingForInteraction?: boolean;
+  waitingSinceMs?: number;
   /** 插件卡片进不进折叠区的裁决；缺省沿用"全部常驻"。 */
 }): ConversationTurnWorkSegment[] {
   const visualDrafts = splitVisualWorkSegments(options.orderedRows);
@@ -152,12 +199,19 @@ export function buildConversationTurnWorkSegments(options: {
     const productLatestAssistantTextRow = options.latestAssistantTextRow
       ? segmentFlowRows.find((row) => row.rowId === options.latestAssistantTextRow?.rowId)
       : undefined;
+    const streamingAssistantTextRow =
+      !segmentCompleted && lastSegmentFlowRow && isAssistantTextRow(lastSegmentFlowRow)
+        ? lastSegmentFlowRow
+        : undefined;
+    // 流式正文和完成正文必须占据同一个 flow slot；否则完成帧会把正文从
+    // history work container 搬到另一棵 DOM 子树，既闪一下又会丢测高/焦点。
     const visibleAssistantTextRow =
       productLatestAssistantTextRow && isAssistantTextRow(productLatestAssistantTextRow)
         ? productLatestAssistantTextRow
-        : segmentCompleted && lastSegmentFlowRow && isAssistantTextRow(lastSegmentFlowRow)
-          ? lastSegmentFlowRow
-          : undefined;
+        : (streamingAssistantTextRow ??
+          (segmentCompleted && lastSegmentFlowRow && isAssistantTextRow(lastSegmentFlowRow)
+            ? lastSegmentFlowRow
+            : undefined));
     const visibleAssistantIndex = visibleAssistantTextRow
       ? segmentFlowRows.findIndex((row) => row.rowId === visibleAssistantTextRow.rowId)
       : -1;
@@ -168,7 +222,9 @@ export function buildConversationTurnWorkSegments(options: {
         : segmentFlowRows.slice(0, visibleAssistantIndex);
     const segmentFollowingRows =
       visibleAssistantIndex < 0 ? [] : segmentFlowRows.slice(visibleAssistantIndex + 1);
-    const segmentRunning = segmentIndex === visualDrafts.length - 1 && options.isRunning;
+    const segmentIsLast = segmentIndex === visualDrafts.length - 1;
+    const segmentRunning = segmentIsLast && options.isRunning;
+    const segmentWaiting = segmentIsLast && options.waitingForInteraction === true;
     const segmentDurationMs = resolveSegmentDurationMs({
       header: options.header,
       segmentIndex,
@@ -177,13 +233,22 @@ export function buildConversationTurnWorkSegments(options: {
       segmentRunning,
       segmentCount: visualDrafts.length,
       nowMs: options.nowMs,
+      ...(segmentWaiting && options.waitingSinceMs !== undefined
+        ? { waitingSinceMs: options.waitingSinceMs }
+        : {}),
     });
     const segmentWorkStatus = resolveConversationTurnWorkStatus(
       options.header,
       segmentFlowRows,
       segmentRunning,
       segmentDurationMs,
-      options.isInterrupted && segmentIndex === visualDrafts.length - 1,
+      options.isInterrupted && segmentIsLast,
+      segmentWaiting,
+      (
+        options.header?.workSegments?.find(
+          (candidate) => candidate.triggerEntityId === segment.triggerRow?.entityId,
+        ) ?? options.header?.workSegments?.[segmentIndex]
+      )?.startedAt,
     );
     const segmentKey =
       segmentIndex === 0
@@ -207,13 +272,17 @@ export function buildConversationTurnWorkSegments(options: {
       assistantWorkRows: segmentAssistantRows,
       assistantHistoryRows: segmentHistoryRows,
       assistantFollowingRows: segmentFollowingRows,
-      assistantHistoryDefaultOpen:
-        !options.timelineOnly &&
-        (options.forceOpenHistory ||
-          (options.isLastTurn && segmentWorkStatus?.state === "running") ||
-          (visualDrafts.length === 1 &&
-            visibleAssistantTextRow === undefined &&
-            segmentFlowRows.length > 0)),
+      assistantHistoryDefaultOpen: resolveConversationTurnHistoryDefaultOpen({
+        timelineOnly: options.timelineOnly,
+        forceOpenHistory: options.forceOpenHistory,
+        isLastTurn: options.isLastTurn,
+        segmentCount: visualDrafts.length,
+        ...(options.latestAssistantTextRow
+          ? { latestAssistantTextRow: options.latestAssistantTextRow }
+          : {}),
+        segmentWorkStatus,
+        segmentAssistantWorkRows: segmentFlowRows,
+      }),
       ...(segmentWorkStatus ? { workStatus: segmentWorkStatus } : {}),
     };
   });

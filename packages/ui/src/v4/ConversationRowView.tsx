@@ -1396,9 +1396,12 @@ const ReasoningRowView = memo(function ReasoningRowView({
     <RowShell rowId={row.rowId}>
       <Reasoning
         className="w-full"
+        foldId={`reasoning:${row.rowId}`}
+        foldGroup="thinking"
         isStreaming={streaming}
         getLiveDurationMs={(now) => reasoningDurationMs(parts ?? [row], now)}
         autoCollapseKey={streaming ? null : row.state}
+        {...(row.durationMs !== undefined ? { durationMs: row.durationMs } : {})}
         {...(durationSeconds !== undefined ? { duration: durationSeconds } : {})}
       >
         {/* 附件重构合并时误丢了 streamingText 接线，导致摘要组件仍在但永远收到空文本。 */}

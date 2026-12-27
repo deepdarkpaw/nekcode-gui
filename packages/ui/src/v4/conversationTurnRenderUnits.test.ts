@@ -124,6 +124,16 @@ describe("conversation turn render cache", () => {
     expect(build([...rows], { nowMs: 3000 })[0]).toBe(before[0]);
   });
 
+  it("W2A-TIME-1: freezes work duration at the active interaction boundary", () => {
+    const build = fixture();
+    const unit = build([...turn(1, true)], {
+      waitingForInteraction: true,
+      waitingSinceMs: 2_500,
+    })[0]!;
+    expect(unit.workStatus?.state).toBe("waiting");
+    expect(unit.workStatus?.durationMs).toBe(1_500);
+  });
+
   it("updates running durations without invalidating completed turns", () => {
     const build = fixture();
     const rows = [...turn(0), ...turn(1, true)];
