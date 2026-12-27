@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import type { MessageFileLinkTarget } from "@/components/ai-elements/message.js";
 import { MessageResponse } from "@/components/ai-elements/message.js";
+import type { ConversationSnapshot } from "@zcode/shared/zcode-protocol-v4";
 import type { CodeViewerSource } from "@/lib/codeViewer.js";
 import { DEFAULT_CODE_PREVIEW_SETTINGS } from "@/lib/codePreviewSettings.js";
 import { extractPlanToolCallContent } from "@/lib/planToolCall.js";
@@ -46,7 +47,10 @@ const PlanDetailContent = memo(function PlanDetailContent({
     setLease(nextLease);
     return () => nextLease.release();
   }, [focused, layer, tab.parentSessionId]);
-  const rows = useConversationProjection(lease, selectConversationRows);
+  const rows = useConversationProjection<ConversationSnapshot["rows"] | null>(
+    lease,
+    selectConversationRows,
+  );
 
   const liveMarkdown = useMemo(() => {
     const row = rows?.window.find(

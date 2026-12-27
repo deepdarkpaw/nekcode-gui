@@ -55,7 +55,6 @@ import type {
   SessionConfigState,
 } from "@zcode/shared/zcode-protocol-v4";
 import { areConversationComposerSnapshotsEquivalent } from "./conversationComposerPerformance.js";
-export { areConversationComposerSnapshotsEquivalent } from "./conversationComposerPerformance.js";
 import {
   ArrowUpIcon,
   ClipboardPenLineIcon,

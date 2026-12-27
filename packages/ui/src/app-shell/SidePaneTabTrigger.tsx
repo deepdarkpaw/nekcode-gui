@@ -28,7 +28,7 @@ import { SidePaneTabTitleTooltip } from "@/app-shell/SidePaneTabTitleTooltip.js"
 // tab 默认按 156px 等宽排列；空间不足时平均收缩到约 112px，
 // 再由外层滚动容器承接溢出，避免标题长度改变每个 tab 的宽度。
 // 标题本体必须允许真实 ellipsis；文件扩展名与末尾编号单独保留，不能被关闭按钮盖住。
-export interface SidePaneTabTitleSegments {
+interface SidePaneTabTitleSegments {
   prefix: string;
   suffix: string;
 }

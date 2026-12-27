@@ -16,7 +16,7 @@ const MAX_REMOTE_COMMAND_OUTPUT_BYTES = 64 * 1024;
 
 type RemoteCommandLog = (line: string) => void;
 
-export interface RemoteCommandResult {
+interface RemoteCommandResult {
   code: number | null;
   cancelled: boolean;
   output: string;

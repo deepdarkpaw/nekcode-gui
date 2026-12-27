@@ -7,7 +7,7 @@
  */
 import type { NekUpdateCheck } from "@zcode/shared/nek-protocol";
 
-export const MAX_NEK_UPDATE_OUTPUT_BYTES = 64 * 1024;
+const MAX_NEK_UPDATE_OUTPUT_BYTES = 64 * 1024;
 
 function tailOutput(output: string): string {
   const bounded = output.slice(-MAX_NEK_UPDATE_OUTPUT_BYTES).trim();

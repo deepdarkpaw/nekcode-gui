@@ -43,15 +43,15 @@ const EMPTY_UNSUBSCRIBE = () => undefined;
 const EMPTY_PENDING_INTERACTIONS: ConversationSnapshot["pendingInteractions"] = [];
 const EMPTY_BACKGROUND_WORKS: ConversationSnapshot["backgroundWorks"] = [];
 
-export type ConversationProjectionSelector<T> = (state: ConversationStoreState) => T;
-export type ConversationProjectionEquality<T> = (left: T, right: T) => boolean;
+type ConversationProjectionSelector<T> = (state: ConversationStoreState) => T;
+type ConversationProjectionEquality<T> = (left: T, right: T) => boolean;
 
 /**
  * The pane only needs these semantic slices to decide which children need a render.
  * The full snapshot remains available through the render-only state ref below; it is deliberately
  * not part of this selector, because every streamed row delta replaces the snapshot object.
  */
-export interface ConversationPaneProjection {
+interface ConversationPaneProjection {
   status: ConversationStoreState["status"];
   lastError: ConversationStoreState["lastError"];
   subscriptionId: ConversationStoreState["subscriptionId"];
@@ -83,22 +83,6 @@ export interface ConversationPaneProjection {
 export const selectConversationRows: ConversationProjectionSelector<
   ConversationSnapshot["rows"] | null
 > = (state) => state.snapshot?.rows ?? null;
-export const selectConversationPhase: ConversationProjectionSelector<SessionPhase | null> = (
-  state,
-) => state.snapshot?.control.phase ?? null;
-export const selectConversationUsage: ConversationProjectionSelector<
-  ConversationSnapshot["usage"] | null
-> = (state) => state.snapshot?.usage ?? null;
-export const selectConversationQueue: ConversationProjectionSelector<
-  ConversationSnapshot["queue"] | null
-> = (state) => state.snapshot?.queue ?? null;
-export const selectConversationMeta: ConversationProjectionSelector<
-  ConversationSnapshot["meta"] | null
-> = (state) => state.snapshot?.meta ?? null;
-export const selectConversationControl: ConversationProjectionSelector<
-  ConversationSnapshot["control"] | null
-> = (state) => state.snapshot?.control ?? null;
-
 /**
  * Select all pane-level slices in one external-store subscription. The equality function below
  * keeps the returned object stable when a different semantic slice changes (for example renderer

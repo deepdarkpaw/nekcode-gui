@@ -111,7 +111,7 @@ function NekUsageCompactEntry({
   );
 }
 
-export interface NekStatusTelemetryBarProps {
+interface NekStatusTelemetryBarProps {
   activeDrawer: StatusDrawerKind | null;
   drawerId: string;
   onToggleDrawer: (kind: StatusDrawerKind) => void;

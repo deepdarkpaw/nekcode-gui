@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { formatBytes } from "@/lib/displayFormat.js";
 
-export interface PreviewPaneLimitCardProps {
+interface PreviewPaneLimitCardProps {
   fileName: string;
   totalBytes: number;
   reason: string;
