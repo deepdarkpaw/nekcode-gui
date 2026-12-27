@@ -4,6 +4,7 @@ import type {
   NekExtensionUiResponse,
 } from "@zcode/shared/nek-protocol";
 import { Input } from "@/components/ui/input.js";
+import { StateCallout } from "@/components/ui/state-callout.js";
 import { Textarea } from "@/components/ui/textarea.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { InteractionActionButton } from "./InteractionActionButton.js";
@@ -83,9 +84,7 @@ function ExtensionDialogShell({
             </p>
           ) : null}
           {error ? (
-            <p role="alert" className="text-ui-sm text-[var(--color-danger)]">
-              {error}
-            </p>
+            <StateCallout kind="error" title={error} className="rounded-md px-2 py-1" />
           ) : null}
         </div>
       </div>

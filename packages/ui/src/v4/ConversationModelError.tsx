@@ -1,6 +1,5 @@
 import type { TimelineMarkerPayload } from "@zcode/shared/zcode-protocol-v4";
-import { AlertTriangleIcon } from "lucide-react";
-import { Fold, FoldContent, FoldTrigger } from "@/components/ui/fold.js";
+import { StateCallout } from "@/components/ui/state-callout.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
 export function ConversationModelError({
@@ -19,43 +18,42 @@ export function ConversationModelError({
       ? intl.formatMessage({ id: "nek.conversation.modelError.notFoundGuidance" })
       : null;
 
+  const title = intl.formatMessage({ id: "nek.conversation.modelError.title" });
+  const apiLabel = marker.api
+    ? intl.formatMessage({ id: "nek.conversation.modelError.api" }, { api: marker.api })
+    : undefined;
   return (
-    <div
-      className="w-full rounded-xl border border-destructive/40 bg-destructive/5 px-3 py-2 text-foreground"
+    <StateCallout
       data-model-error="true"
       data-status-code={marker.statusCode}
+      kind="error"
       role="alert"
-    >
-      <Fold defaultOpen={false}>
-        <FoldTrigger className="w-full gap-2 text-left">
-          <AlertTriangleIcon aria-hidden="true" className="size-4 shrink-0 text-destructive" />
-          <span className="min-w-0 flex-1 font-medium text-destructive">
-            {intl.formatMessage({ id: "nek.conversation.modelError.title" })}
-          </span>
+      title={
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span>{title}</span>
           {model ? <span className="min-w-0 truncate font-mono text-ui-sm">{model}</span> : null}
-          <span className="shrink-0 text-ui-sm text-foreground-subtle">{status}</span>
-        </FoldTrigger>
-        {marker.api || guidance ? (
-          <div className="flex flex-col gap-1 pt-2 text-ui-sm text-foreground-subtle">
-            {marker.api ? (
-              <div>
-                {intl.formatMessage({ id: "nek.conversation.modelError.api" }, { api: marker.api })}
-              </div>
-            ) : null}
-            {guidance ? <div>{guidance}</div> : null}
-          </div>
-        ) : null}
-        {marker.rawError ? (
-          <FoldContent className="pt-2">
-            <pre
-              className="max-h-60 overflow-auto select-text whitespace-pre-wrap break-words rounded-lg border border-border bg-surface px-3 py-2 font-mono text-ui-sm text-foreground-subtle"
-              data-model-error-raw="true"
-            >
-              {marker.rawError}
-            </pre>
-          </FoldContent>
-        ) : null}
-      </Fold>
-    </div>
+        </div>
+      }
+      description={
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+          <span className="text-ui-sm">{status}</span>
+          {apiLabel ? <span>{apiLabel}</span> : null}
+          {guidance ? <span>{guidance}</span> : null}
+        </div>
+      }
+      detailsLabel={
+        <span aria-label={title}>{intl.formatMessage({ id: "chat.error.recoveryDetails" })}</span>
+      }
+      details={
+        marker.rawError ? (
+          <pre
+            className="max-h-60 overflow-auto select-text whitespace-pre-wrap break-words rounded-lg border border-border bg-surface px-3 py-2 font-mono text-ui-sm text-foreground-subtle"
+            data-model-error-raw="true"
+          >
+            {marker.rawError}
+          </pre>
+        ) : undefined
+      }
+    />
   );
 }

@@ -2,6 +2,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
 import { ActionTooltip } from "@/components/ui/action-tooltip.js";
 import { Button } from "@/components/ui/button.js";
+import { StateCallout } from "@/components/ui/state-callout.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { ActionHandle } from "./interactionCommon.js";
 
@@ -60,9 +61,7 @@ export function InteractionActionButton({
         <ActionTooltip label={label}>{button}</ActionTooltip>
       )}
       {handle.error ? (
-        <span role="alert" className="text-ui-sm text-[var(--color-danger)]">
-          {handle.error}
-        </span>
+        <StateCallout kind="error" title={handle.error} className="w-full rounded-md px-2 py-1" />
       ) : null}
     </div>
   );

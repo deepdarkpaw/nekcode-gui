@@ -16,6 +16,7 @@ import { AnchorIcon, CopyIcon, InfoIcon, SettingsIcon, X } from "lucide-react";
 import { useZCodeIntl } from "./i18n/IntlProvider.js";
 import type { IntlInstance } from "./i18n/IntlProvider.js";
 import { Button } from "./components/ui/button.js";
+import { StateCallout } from "./components/ui/state-callout.js";
 import {
   Dialog,
   DialogContent,
@@ -169,16 +170,14 @@ export function ChatErrorBanner({
 
   return (
     <div className="flex w-full justify-center">
-      <div
+      <StateCallout
         data-testid={TID_CHAT_ERROR_BANNER}
         data-error-code={error.code}
-        className={cn(
-          "w-full flex flex-wrap items-center gap-2 rounded-xl bg-surface backdrop-blur-md border border-border px-3 py-2",
-        )}
-      >
-        {/* 零 basis 会让窄容器中的操作按钮挤掉错误正文；保留摘要宽度，让按钮自然换行。 */}
-        <div className="flex min-w-0 flex-1 basis-64 items-center gap-2 text-ui-base text-foreground">
-          {hookBlocked ? (
+        kind="error"
+        role="alert"
+        className="w-full backdrop-blur-md"
+        icon={
+          hookBlocked ? (
             <AnchorIcon
               aria-hidden="true"
               className="size-4 shrink-0"
@@ -186,94 +185,99 @@ export function ChatErrorBanner({
             />
           ) : (
             <InfoIcon aria-hidden="true" className="size-4 shrink-0" />
-          )}
-          <div className="min-w-0 truncate font-medium">{localizedErrorMessage}</div>
-        </div>
-
-        {modelConfigMissing ? (
+          )
+        }
+        title={localizedErrorMessage}
+        actions={
           <>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onOpenModelSettings}
-              className={cn(actionButtonClassName, "gap-1.5")}
-              aria-label={intl.formatMessage({ id: "chat.error.setModels" })}
-            >
-              <SettingsIcon className="size-3.5" />
-              {intl.formatMessage({ id: "chat.error.setModels" })}
-            </Button>
+            {modelConfigMissing ? (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onOpenModelSettings}
+                  className={cn(actionButtonClassName, "gap-1.5")}
+                  aria-label={intl.formatMessage({ id: "chat.error.setModels" })}
+                >
+                  <SettingsIcon className="size-3.5" />
+                  {intl.formatMessage({ id: "chat.error.setModels" })}
+                </Button>
+              </>
+            ) : null}
+
+            {!modelConfigMissing && error.detail ? (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className={actionButtonClassName}
+                  data-testid={TID_CHAT_ERROR_DETAILS_BUTTON}
+                  onClick={() => {
+                    // 详情之前内嵌在 banner 里展开，长错误会把消息区直接撑高，聊天滚动也会突然跳动。
+                    // 改成 dialog 后，横幅只保留单行摘要，详细内容放到独立浮层里看，结构和交互都更稳定。
+                    setDetailsDialogOpen(true);
+                  }}
+                >
+                  {intl.formatMessage({ id: "chat.error.expandDetails" })}
+                </Button>
+                <Dialog open={detailsDialogOpen} onOpenChange={setDetailsDialogOpen}>
+                  <DialogContent className="max-w-2xl">
+                    <DialogHeader>
+                      <DialogTitle className="whitespace-pre-wrap">
+                        {localizedErrorMessage}
+                      </DialogTitle>
+                      <DialogDescription>
+                        {intl.formatMessage({ id: "chat.error.expandDetails" })}
+                      </DialogDescription>
+                    </DialogHeader>
+                    <pre className="max-h-[60vh] overflow-auto rounded-xl border border-border bg-surface px-3 py-2 text-ui-base whitespace-pre-wrap text-foreground-subtle">
+                      {error.detail}
+                    </pre>
+                  </DialogContent>
+                </Dialog>
+              </>
+            ) : null}
+
+            {!modelConfigMissing ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  void handleCopyError();
+                }}
+                className={cn(actionButtonClassName, "gap-1.5")}
+                aria-label={intl.formatMessage({ id: "chat.error.copyFull" })}
+              >
+                <CopyIcon className="size-3.5" />
+                {intl.formatMessage({ id: "chat.error.copyFull" })}
+              </Button>
+            ) : null}
+
+            {!modelConfigMissing && onRetry ? (
+              <Button variant="outline" size="sm" onClick={onRetry} disabled={retryDisabled}>
+                {retryLabel ?? intl.formatMessage({ id: "chat.error.retry" })}
+              </Button>
+            ) : null}
+
+            {onDismiss ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                onClick={onDismiss}
+                className={cn(iconButtonClassName)}
+                title={intl.formatMessage({ id: "chat.error.dismiss" })}
+                aria-label={intl.formatMessage({ id: "chat.error.dismiss" })}
+              >
+                <X className="size-4" />
+              </Button>
+            ) : null}
           </>
-        ) : null}
-
-        {!modelConfigMissing && error.detail ? (
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className={actionButtonClassName}
-              data-testid={TID_CHAT_ERROR_DETAILS_BUTTON}
-              onClick={() => {
-                // 详情之前内嵌在 banner 里展开，长错误会把消息区直接撑高，聊天滚动也会突然跳动。
-                // 改成 dialog 后，横幅只保留单行摘要，详细内容放到独立浮层里看，结构和交互都更稳定。
-                setDetailsDialogOpen(true);
-              }}
-            >
-              {intl.formatMessage({ id: "chat.error.expandDetails" })}
-            </Button>
-            <Dialog open={detailsDialogOpen} onOpenChange={setDetailsDialogOpen}>
-              <DialogContent className="max-w-2xl">
-                <DialogHeader>
-                  <DialogTitle className="whitespace-pre-wrap">{localizedErrorMessage}</DialogTitle>
-                  <DialogDescription>
-                    {intl.formatMessage({ id: "chat.error.expandDetails" })}
-                  </DialogDescription>
-                </DialogHeader>
-                <pre className="max-h-[60vh] overflow-auto rounded-xl border border-border bg-surface px-3 py-2 text-ui-base whitespace-pre-wrap text-foreground-subtle">
-                  {error.detail}
-                </pre>
-              </DialogContent>
-            </Dialog>
-          </>
-        ) : null}
-
-        {!modelConfigMissing ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              void handleCopyError();
-            }}
-            className={cn(actionButtonClassName, "gap-1.5")}
-            aria-label={intl.formatMessage({ id: "chat.error.copyFull" })}
-          >
-            <CopyIcon className="size-3.5" />
-            {intl.formatMessage({ id: "chat.error.copyFull" })}
-          </Button>
-        ) : null}
-
-        {!modelConfigMissing && onRetry ? (
-          <Button variant="outline" size="sm" onClick={onRetry} disabled={retryDisabled}>
-            {retryLabel ?? intl.formatMessage({ id: "chat.error.retry" })}
-          </Button>
-        ) : null}
-
-        {onDismiss ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-sm"
-            onClick={onDismiss}
-            className={cn(iconButtonClassName)}
-            title={intl.formatMessage({ id: "chat.error.dismiss" })}
-            aria-label={intl.formatMessage({ id: "chat.error.dismiss" })}
-          >
-            <X className="size-4" />
-          </Button>
-        ) : null}
-      </div>
+        }
+      />
     </div>
   );
 }
