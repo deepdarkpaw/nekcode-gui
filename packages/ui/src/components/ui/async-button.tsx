@@ -38,6 +38,10 @@ export interface AsyncButtonProps extends Omit<ButtonProps, "onClick" | "asChild
   disabledReason?: string;
   /** `check`（默认）原位 ✓ 1.5 s；`none` 不展示（调用方自行 toast）。 */
   successFeedback?: "check" | "none";
+  /** 外部异步状态（例如由宿主状态机持有的动作）。内部点击状态仍会正常工作。 */
+  pending?: boolean;
+  /** 外部异步错误；用于把受控动作的反馈接入同一按钮外观。 */
+  error?: string;
   onSuccess?: () => void;
   onError?: (error: unknown) => void;
 }
@@ -84,6 +88,8 @@ export function AsyncButton({
   disabled,
   disabledReason,
   successFeedback = "check",
+  pending: externalPending = false,
+  error: externalError,
   onSuccess,
   onError,
   className,
@@ -95,20 +101,25 @@ export function AsyncButton({
     (event: MouseEvent<HTMLButtonElement>) => onClick(event),
     { successFeedbackMs: successFeedback === "none" ? 0 : undefined, onSuccess, onError },
   );
-  const state: AsyncActionState =
+  const internalState: AsyncActionState =
     successFeedback === "none" && actionState.status === "success"
       ? { status: "idle" }
       : actionState;
-  const [tooltipOpen, setTooltipOpen] = useErrorTooltip(actionState);
-  const pending = state.status === "pending";
+  const state: AsyncActionState = externalPending
+    ? { status: "pending" }
+    : externalError
+      ? { status: "error", message: externalError }
+      : internalState;
+  const [tooltipOpen, setTooltipOpen] = useErrorTooltip(state);
+  const isPending = state.status === "pending";
   const iconOnly = isIconSize(size);
   const statusIcon = resolveAsyncButtonIcon(state, icon);
   // 无图标的文字按钮：状态图标覆盖在文字上，文字保持占位，宽度不变。
-  const overlay = !iconOnly && !icon && (pending || state.status === "success");
+  const overlay = !iconOnly && !icon && (isPending || state.status === "success");
   const errorMessage = state.status === "error" ? state.message : undefined;
 
   const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
-    if (pending) {
+    if (isPending) {
       event.preventDefault();
       return;
     }
@@ -122,16 +133,16 @@ export function AsyncButton({
       description={errorMessage}
       disabled={disabled}
       disabledReason={disabledReason}
-      open={tooltipOpen}
-      onOpenChange={setTooltipOpen}
+      open={errorMessage ? tooltipOpen : undefined}
+      onOpenChange={errorMessage ? setTooltipOpen : undefined}
     >
       <Button
         {...buttonProps}
         size={size}
-        disabled={disabled}
+        disabled={disabled || isPending}
         aria-label={iconOnly ? label : buttonProps["aria-label"]}
-        aria-busy={pending || undefined}
-        aria-disabled={pending || undefined}
+        aria-busy={isPending || undefined}
+        aria-disabled={isPending || undefined}
         aria-invalid={state.status === "error" || undefined}
         data-async-state={state.status}
         className={cn("relative", className)}

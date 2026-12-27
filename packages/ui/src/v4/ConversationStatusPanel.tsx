@@ -739,9 +739,6 @@ function ConversationStatusPanelImpl({
       }) as CSSProperties,
     [miniWidth],
   );
-  const canRenderGit = Boolean(model.git && gitSummary && onRefreshGit);
-  const canRenderSessionPlans = Boolean(model.sessionPlans);
-  const canRenderTerminals = model.runningBashWorks.length > 0;
   const handlePanelModeChange = useCallback(
     (value: string) => {
       if (value === "auto") {
@@ -757,6 +754,10 @@ function ConversationStatusPanelImpl({
   const handleCollapseToMini = useCallback(() => {
     onVariantChange?.("mini");
   }, [onVariantChange]);
+
+  const canRenderGit = Boolean(model.git && gitSummary && onRefreshGit);
+  const canRenderSessionPlans = Boolean(model.sessionPlans);
+  const canRenderTerminals = model.runningBashWorks.length > 0;
 
   useEffect(() => {
     const element = miniMeasureRef.current;
@@ -783,7 +784,9 @@ function ConversationStatusPanelImpl({
     return () => observer.disconnect();
   }, [model]);
 
-  if (!model.hasContent) {
+  // The model may retain a fact that cannot be rendered without its owner callback (for example,
+  // a Git snapshot while refresh is unavailable). Do not leave an empty floating shell over chat.
+  if (!canRenderGit && !canRenderSessionPlans && !canRenderTerminals) {
     return null;
   }
 

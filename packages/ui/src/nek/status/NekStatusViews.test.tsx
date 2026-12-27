@@ -333,6 +333,9 @@ describe("nek status views", () => {
       .consumeEvent("s", { type: "compaction_start", reason: "threshold" });
     renderView(<NekCompactionBannerView sessionKey="s" abortCompaction={vi.fn()} />);
     expect(screen.getByText("上下文接近上限，正在自动压缩")).toBeTruthy();
+    expect(
+      document.querySelector('[data-status-view="compaction-banner"]')?.getAttribute("data-slot"),
+    ).toBe("state-callout");
   });
 
   it("US: shows context summary, details, stale opacity, and compact action", () => {
@@ -357,6 +360,9 @@ describe("nek status views", () => {
     expect(button.hasAttribute("title")).toBe(false);
     fireEvent.click(button);
     expect((await screen.findByRole("alert")).textContent).toBe("压缩失败");
+    expect(
+      screen.getByRole("button", { name: "压缩上下文" }).getAttribute("data-async-state"),
+    ).toBe("error");
     expect(onCompact).toHaveBeenCalledTimes(1);
   });
 

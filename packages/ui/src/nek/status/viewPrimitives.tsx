@@ -1,7 +1,5 @@
 import type { ReactNode } from "react";
-import { LoaderCircle } from "lucide-react";
-import { ActionTooltip } from "@/components/ui/action-tooltip.js";
-import { Button } from "@/components/ui/button.js";
+import { AsyncButton } from "@/components/ui/async-button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { StatusActionHandle, StatusMessage } from "./controllerTypes.js";
 
@@ -51,35 +49,29 @@ export function StatusActionButton({
     : (variant ?? (action.destructive ? "destructive" : "ghost"));
   return (
     <span className="inline-flex min-w-0 flex-col items-start gap-1">
-      <ActionTooltip
-        label={shortcut ? label : undefined}
-        shortcut={shortcut}
+      <AsyncButton
+        type="button"
+        data-status-action={actionId}
+        variant={resolvedVariant}
+        size={size}
         disabled={disabled}
         disabledReason={disabledReason}
+        pending={action.pending}
+        error={action.error}
+        successFeedback="none"
+        label={shortcut ? label : undefined}
+        shortcut={shortcut}
+        aria-label={ariaLabel ?? label}
+        data-primary={action.primary || undefined}
+        className={className}
+        icon={children}
+        onClick={async (event) => {
+          event.stopPropagation();
+          await action.run();
+        }}
       >
-        <Button
-          type="button"
-          data-status-action={actionId}
-          variant={resolvedVariant}
-          size={size}
-          disabled={disabled}
-          aria-label={ariaLabel ?? label}
-          aria-busy={action.pending || undefined}
-          data-primary={action.primary || undefined}
-          className={className}
-          onClick={(event) => {
-            event.stopPropagation();
-            void action.run();
-          }}
-        >
-          {action.pending ? (
-            <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />
-          ) : (
-            children
-          )}
-          <span>{label}</span>
-        </Button>
-      </ActionTooltip>
+        {label}
+      </AsyncButton>
       {action.error ? (
         <span role="alert" className="text-ui-sm text-destructive">
           {action.error}

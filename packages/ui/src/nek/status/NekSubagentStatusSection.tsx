@@ -6,6 +6,7 @@ import { Fold, FoldContent, FoldTrigger } from "@/components/ui/fold.js";
 import { useNowTicker } from "@/hooks/useNowTicker.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { formatDuration, subagentElapsedMs } from "./format.js";
+import { StatusActionButton } from "./viewPrimitives.js";
 import { useNekStatusStore } from "./store.js";
 import type { NekSessionStatus, NekStatusSubagent } from "./types.js";
 import { useRunningSubagentsBarController } from "./useRunningSubagentsBarController.js";
@@ -22,6 +23,8 @@ import { useSubagentCardController, type SubagentCardView } from "./useSubagentC
 interface NekSubagentStatusSectionProps {
   sessionKey: string;
   onStop: (id: string) => Promise<void>;
+  /** 由外层状态抽屉托管时直接显示列表，避免再要求用户打开第二层折叠。 */
+  defaultOpen?: boolean;
   /** 点击行：在右侧标准 tab 打开该子代理完整对话。 */
   onOpenTranscript: (id: string) => void;
 }
@@ -45,6 +48,7 @@ function subagentRecords(status: NekSessionStatus | undefined): NekStatusSubagen
 export function NekSubagentStatusSection({
   sessionKey,
   onStop,
+  defaultOpen = false,
   onOpenTranscript,
 }: NekSubagentStatusSectionProps) {
   const { intl } = useZCodeIntl();
@@ -80,7 +84,7 @@ export function NekSubagentStatusSection({
     ).length;
   return (
     <Fold
-      defaultOpen={false}
+      defaultOpen={defaultOpen}
       className="rounded-lg border border-card-border bg-card px-2 py-1"
       data-status-view="subagent-status-section"
       data-subagent-count={visibleCount}
@@ -107,25 +111,19 @@ export function NekSubagentStatusSection({
           </span>
         )}
         {running.length > 1 ? (
-          <Button
-            type="button"
+          <StatusActionButton
+            action={bulkActions.stopAll}
+            actionId="stopAll"
+            label={stopAllLabel}
+            ariaLabel={stopAllLabel}
             variant="ghost"
             size="sm"
             className={COMPACT_GHOST_BUTTON_CLASS}
-            disabled={!bulkActions.stopAll.enabled}
-            aria-busy={bulkActions.stopAll.pending || undefined}
-            onClick={() => void bulkActions.stopAll.run()}
           >
             <Square aria-hidden="true" className="size-3 fill-current" />
-            {stopAllLabel}
-          </Button>
+          </StatusActionButton>
         ) : null}
       </div>
-      {bulkActions.stopAll.error ? (
-        <p role="alert" className="whitespace-pre-wrap break-words text-ui-sm text-destructive">
-          {bulkActions.stopAll.error}
-        </p>
-      ) : null}
       <FoldContent className="pt-1.5">
         <ul className="max-h-48 overflow-y-auto">
           {records.map((record) => (

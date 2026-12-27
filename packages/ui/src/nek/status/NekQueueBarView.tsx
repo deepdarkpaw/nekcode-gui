@@ -1,6 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { CheckIcon, PencilIcon, Trash2Icon, XIcon } from "lucide-react";
 import { ActionTooltip } from "@/components/ui/action-tooltip.js";
+import { AsyncButton } from "@/components/ui/async-button.js";
 import { Button } from "@/components/ui/button.js";
 import { Textarea } from "@/components/ui/textarea.js";
 import { useActionShortcutLabel } from "@/shortcuts/useActionShortcuts.js";
@@ -87,7 +88,7 @@ export function NekQueueBarView(props: NekQueueBarViewProps) {
   return (
     <section
       data-status-view="queue-bar"
-      className="flex min-w-0 flex-col gap-1.5 rounded-2xl border border-border bg-surface/80 px-2.5 py-2 backdrop-blur-sm"
+      className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border bg-surface/80 px-2.5 py-2 backdrop-blur-sm"
     >
       <header className="flex min-w-0 items-center justify-between gap-2">
         <span className="min-w-0 truncate px-1.5 text-ui-sm font-medium text-foreground-subtle">
@@ -227,25 +228,20 @@ function QueueItemActionButton({
   const { intl } = useZCodeIntl();
   const disabled = !action.enabled || action.pending;
   return (
-    <ActionTooltip
+    <AsyncButton
+      type="button"
+      variant="ghost"
+      size="icon-md"
+      data-status-action={actionId}
       label={label}
-      description={action.error}
       disabled={disabled}
       disabledReason={renderStatusMessage(intl, action.disabledReason)}
-    >
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-md"
-        data-status-action={actionId}
-        aria-label={label}
-        aria-busy={action.pending || undefined}
-        disabled={disabled}
-        onClick={onRun}
-      >
-        {children}
-      </Button>
-    </ActionTooltip>
+      pending={action.pending}
+      error={action.error}
+      successFeedback="none"
+      icon={children}
+      onClick={onRun}
+    />
   );
 }
 
