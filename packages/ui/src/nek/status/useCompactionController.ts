@@ -8,11 +8,14 @@ import {
   type StatusKeyDown,
   type StatusMessage,
 } from "./controllerTypes.js";
-import { formatDuration } from "./format.js";
+import { formatDuration, summarizeStatusError } from "./format.js";
+import { useCompactSession } from "./useCompactSession.js";
 
 export interface CompactionControllerProps {
   sessionKey: string;
   abortCompaction: () => Promise<void>;
+  /** 失败后的"重试"：重新发起一次手动压缩。 */
+  compact: () => Promise<void>;
 }
 
 const REASON_MESSAGES: Record<"manual" | "threshold" | "overflow", StatusMessage> = {
@@ -29,28 +32,51 @@ export interface CompactionController {
     message?: StatusMessage;
     elapsedMs?: number;
     elapsed?: string;
+    /** 原始报错全文；一次失败只在这里展示，事件与 RPC 拒绝不各报一遍。 */
     error?: string;
-    notice?: StatusMessage;
+    errorSummary?: string;
   };
-  actions: { cancelCompaction: StatusActionHandle; dismiss: StatusActionHandle };
+  actions: {
+    cancelCompaction: StatusActionHandle;
+    retry: StatusActionHandle;
+    dismiss: StatusActionHandle;
+  };
   onKeyDown: StatusKeyDown;
 }
 
 export function useCompactionController({
   sessionKey,
   abortCompaction,
+  compact,
 }: CompactionControllerProps): CompactionController {
   const status = useNekStatusStore((state) => state.sessions[sessionKey]);
   const compaction = status?.compaction ?? null;
+  const request = status?.compactRequest;
+  const requestPending = request?.pending === true;
+  // nek 先发 compaction_end 再拒绝 RPC：事件里的原因优先，没有事件时才用 RPC 的原因。
+  const failure =
+    compaction?.phase === "failed"
+      ? compaction.message
+      : compaction === null && request?.pending === false
+        ? request.error
+        : undefined;
+  const failed = failure !== undefined;
   const now = useNowTicker(compaction?.phase === "running" && compaction.startedAt !== undefined);
   const cancelAction = useAsyncAction(abortCompaction, { successFeedbackMs: 0 });
   const dismissAction = useAsyncAction(
     async () => {
       useNekStatusStore.setState((state) => {
         const current = state.sessions[sessionKey];
-        if (!current || current.compaction?.phase !== "failed") return state;
+        if (!current || current.compaction?.phase === "running") return state;
         return {
-          sessions: { ...state.sessions, [sessionKey]: { ...current, compaction: null } },
+          sessions: {
+            ...state.sessions,
+            [sessionKey]: {
+              ...current,
+              compaction: null,
+              compactRequest: current.compactRequest?.pending ? current.compactRequest : undefined,
+            },
+          },
         };
       });
     },
@@ -74,29 +100,49 @@ export function useCompactionController({
   );
   const dismiss: StatusActionHandle = useMemo(
     () => ({
-      visible: compaction?.phase === "failed",
-      enabled: compaction?.phase === "failed" && !dismissPending,
-      ...(compaction?.phase === "failed" && dismissPending ? { disabledReason: ACTION_BUSY } : {}),
+      visible: failed,
+      enabled: failed && !dismissPending,
+      ...(failed && dismissPending ? { disabledReason: ACTION_BUSY } : {}),
       pending: dismissPending,
       error: dismissAction.state.status === "error" ? dismissAction.state.message : undefined,
       run: async () => {
-        if (compaction?.phase === "failed" && !dismissPending) await dismissAction.run();
+        if (failed && !dismissPending) await dismissAction.run();
       },
     }),
-    [compaction, dismissAction, dismissPending],
+    [dismissAction, dismissPending, failed],
   );
+  const runCompact = useCompactSession(sessionKey, compact);
+  const retry: StatusActionHandle = useMemo(
+    () => ({
+      visible: failed,
+      enabled: failed && !requestPending,
+      ...(failed && requestPending ? { disabledReason: ACTION_BUSY } : {}),
+      pending: false,
+      run: runCompact,
+    }),
+    [failed, requestPending, runCompact],
+  );
+  const actions = { cancelCompaction, retry, dismiss };
 
-  if (!compaction) {
+  if (failure !== undefined) {
     return {
-      view: { visible: false },
-      actions: { cancelCompaction, dismiss },
+      view: {
+        visible: true,
+        phase: "failed",
+        error: failure,
+        errorSummary: summarizeStatusError(failure),
+      },
+      actions,
       onKeyDown: () => undefined,
     };
   }
-  if (compaction.phase === "failed") {
+  if (compaction?.phase !== "running") {
+    // 请求已发出、压缩事件还没到：先给出进度，点击后不会有一段没有反馈的空档。
     return {
-      view: { visible: true, phase: "failed", error: compaction.message },
-      actions: { cancelCompaction, dismiss },
+      view: requestPending
+        ? { visible: true, phase: "running", message: REASON_MESSAGES.manual }
+        : { visible: false },
+      actions,
       onKeyDown: () => undefined,
     };
   }
@@ -112,11 +158,8 @@ export function useCompactionController({
         : { id: "nek.status.usage.compacting" },
       elapsedMs,
       elapsed: elapsedMs === undefined ? undefined : formatDuration(elapsedMs),
-      ...(status?.notices.at(-1)?.id === "nek.status.compaction.aborted"
-        ? { notice: { id: "nek.status.compaction.aborted" } }
-        : {}),
     },
-    actions: { cancelCompaction, dismiss },
+    actions,
     onKeyDown: () => undefined,
   };
 }

@@ -43,7 +43,10 @@ describe("SessionSubscriptionErrorPanel", () => {
 
   it("omits the detail line when the store has no error text", () => {
     renderPanel(null);
-    expect(screen.getByRole("alert").querySelectorAll("p")).toHaveLength(1);
+    expect(
+      screen.getByRole("alert").querySelector('[data-slot="state-callout-description"]'),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "错误详情" })).toBeNull();
     expect(screen.getByRole("alert").textContent).not.toContain("无法加载此任务");
     expect(screen.getByRole("alert").textContent).toContain("连接");
   });

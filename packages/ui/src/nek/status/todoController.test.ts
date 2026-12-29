@@ -72,24 +72,6 @@ describe("todo panel controller", () => {
     expect(result.current.view.visible).toBe(false);
   });
 
-  it("TD-4: defaults open when pending work exists and exposes fold state", () => {
-    setTodos([{ id: "a", content: "A", status: "in_progress" }]);
-    const { result } = renderHook(
-      () =>
-        useTodoPanelController({
-          sessionKey: "s",
-          onOpenPlan: vi.fn(),
-          onJumpToTodo: vi.fn(),
-          canJumpToTodo: () => false,
-        }),
-      { wrapper: intlWrapper },
-    );
-    expect(result.current.view.fold.id).toBe("todos:s");
-    expect(result.current.view.fold.open).toBe(true);
-    act(() => result.current.view.fold.onOpenChange(false));
-    expect(result.current.view.fold.open).toBe(false);
-  });
-
   it("TD-5: marks changed todos for 1.5 seconds", () => {
     setTodos([{ id: "a", content: "A", status: "pending" }]);
     const { result } = renderHook(

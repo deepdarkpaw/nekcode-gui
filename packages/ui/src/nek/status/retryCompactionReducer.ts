@@ -136,6 +136,8 @@ export function reduceCompactionEvent(
           {
             ...state,
             compaction: { phase: "running", reason: event.reason, startedAt: now },
+            // 上一次手动请求的失败已被新的压缩取代；仍在等待的请求保留登记，由它自己收口。
+            compactRequest: state.compactRequest?.pending ? state.compactRequest : undefined,
           },
           now,
         ),
@@ -143,8 +145,12 @@ export function reduceCompactionEvent(
     case "compaction_end": {
       if (event.aborted) {
         const notice = makeNotice(sessionKey, "nek.status.compaction.aborted", now);
+        // 用户主动取消不是失败：撤掉请求登记，随后到达的 RPC 拒绝（Compaction cancelled）不再报错。
         return {
-          state: pushNotice(updateTimestamp({ ...state, compaction: null }, now), notice),
+          state: pushNotice(
+            updateTimestamp({ ...state, compaction: null, compactRequest: undefined }, now),
+            notice,
+          ),
           noticeId: notice.id,
         };
       }

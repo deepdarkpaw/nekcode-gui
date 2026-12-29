@@ -26,6 +26,15 @@ export type ConversationFileChangesState = Exclude<
   undefined
 >;
 
+/** 最近一次压缩仍在进行或已失败时返回它的行号；更早的失败记录不受影响。 */
+export function findDockedCompactionRowId(rows: readonly ConversationRow[]): number | undefined {
+  const row = rows.findLast(
+    (candidate) => candidate.kind === "timelineMarker" && candidate.marker.type === "compact",
+  );
+  if (row?.kind !== "timelineMarker" || row.marker.type !== "compact") return undefined;
+  return row.marker.status === "running" || row.marker.status === "failed" ? row.rowId : undefined;
+}
+
 export interface ConversationRowRenderContext {
   logEpoch?: string;
   workspacePath: string;
@@ -47,6 +56,8 @@ export interface ConversationRowRenderContext {
   /** 手机 /remote 紧凑模式：隐藏外部 App 打开下拉，只保留应用内预览。 */
   /** 当前 session 正在 compact 或 goal verify；专用状态 UI 独占进度反馈。 */
   chatLoadingBlockedByActiveWork?: boolean;
+  /** 正由输入框上方状态托盘显示的那次压缩；时间线暂不渲染这一行，避免同一状态出现两遍。 */
+  dockedCompactionRowId?: number;
   /** 当前 session 正在等待权限确认或 AskUserQuestion 回答，隐藏底部 ChatLoading。 */
   chatLoadingBlockedByInteraction?: boolean;
   /** nek active request 到达时间；用于冻结“工作中”时钟并显示等待态。 */

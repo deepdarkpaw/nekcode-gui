@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import type { NekHistorySubagentRecord } from "@zcode/shared/nek-protocol";
 import { AlertCircle, Bot, CheckCircle2, CircleSlash, LoaderCircle, Square } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
-import { Fold, FoldContent, FoldTrigger } from "@/components/ui/fold.js";
 import { useNowTicker } from "@/hooks/useNowTicker.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { formatDuration, subagentElapsedMs } from "./format.js";
@@ -15,16 +14,14 @@ import { useSubagentCardController, type SubagentCardView } from "./useSubagentC
 /**
  * 子代理状态分区：输入框上方**唯一**的子代理入口。
  *
- * 为什么不再是每个子代理一张大卡：开 5 个子代理时堆叠卡片会把对话区挤没。这里对齐
- * ZCodium 的 `SubagentStatusSection`：默认收起、收起态恒为一行（标题 + 最长耗时 +
- * 运行数 / 已结束计数），展开后在 `max-h-48` 的滚动列表里每行一个子代理。
+ * 为什么不再是每个子代理一张大卡：开 5 个子代理时堆叠卡片会把对话区挤没。这里是状态托盘的
+ * 展开内容：一行摘要（标题 + 最长耗时 + 运行数 / 已结束计数），下面在 `max-h-48` 的滚动
+ * 列表里每行一个子代理。展开与收起由托盘的常驻条控制，这里不再套第二层折叠或卡片。
  * 正文仍然只在右侧标准 tab 查看，状态区不重复最终回复。
  */
 interface NekSubagentStatusSectionProps {
   sessionKey: string;
   onStop: (id: string) => Promise<void>;
-  /** 由外层状态抽屉托管时直接显示列表，避免再要求用户打开第二层折叠。 */
-  defaultOpen?: boolean;
   /** 点击行：在右侧标准 tab 打开该子代理完整对话。 */
   onOpenTranscript: (id: string) => void;
 }
@@ -35,7 +32,7 @@ interface NekSubagentStatusSectionProps {
  * 与 ZCodium 的「运行中停止」同款（ghost + 实心方块），不用 `destructive`：红底按钮在
  * 一行状态里比"停止"这个动作本身更响，且会让人以为已经出错。
  */
-const COMPACT_GHOST_BUTTON_CLASS = "h-6 shrink-0 px-1.5 text-ui-base text-foreground";
+const COMPACT_GHOST_BUTTON_CLASS = "h-6 shrink-0 rounded-md px-1.5 text-ui-sm text-foreground";
 
 /** 状态槽里的子代理身份（`NekStatusSubagent` 的附加字段只用于停止请求）。 */
 function subagentRecords(status: NekSessionStatus | undefined): NekStatusSubagent[] {
@@ -48,7 +45,6 @@ function subagentRecords(status: NekSessionStatus | undefined): NekStatusSubagen
 export function NekSubagentStatusSection({
   sessionKey,
   onStop,
-  defaultOpen = false,
   onOpenTranscript,
 }: NekSubagentStatusSectionProps) {
   const { intl } = useZCodeIntl();
@@ -83,19 +79,11 @@ export function NekSubagentStatusSection({
         item.status === "completed" || item.status === "errored" || item.status === "aborted",
     ).length;
   return (
-    <Fold
-      defaultOpen={defaultOpen}
-      className="rounded-lg border border-card-border bg-card px-2 py-1"
-      data-status-view="subagent-status-section"
-      data-subagent-count={visibleCount}
-    >
-      <div className="flex min-w-0 items-center gap-2">
-        <FoldTrigger chevron="start" className="min-w-0 flex-1">
-          <Bot aria-hidden="true" className="size-3.5 shrink-0 text-foreground-subtle" />
-          <span className="min-w-0 truncate font-medium text-ui-base text-foreground">{title}</span>
-        </FoldTrigger>
+    <section data-status-view="subagent-status-section" data-subagent-count={visibleCount}>
+      <div className="flex min-h-6 min-w-0 items-center gap-2 pl-1.5">
+        <h3 className="min-w-0 flex-1 truncate text-ui-sm text-foreground-subtle">{title}</h3>
         {running.length > 0 ? (
-          <span className="flex shrink-0 items-center gap-1.5 text-ui-sm tabular-nums text-foreground-subtle">
+          <span className="flex shrink-0 items-center gap-1.5 pr-1.5 text-ui-sm tabular-nums text-foreground-subtle">
             <span>{formatDuration(longestElapsedMs)}</span>
             <span aria-hidden="true">·</span>
             <span>
@@ -104,7 +92,7 @@ export function NekSubagentStatusSection({
           </span>
         ) : (
           <span
-            className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-ui-xs tabular-nums text-foreground-subtle"
+            className="shrink-0 pr-1.5 text-ui-sm tabular-nums text-foreground-subtle"
             data-subagent-ended-count={endedCount}
           >
             {endedCount}
@@ -115,44 +103,39 @@ export function NekSubagentStatusSection({
             action={bulkActions.stopAll}
             actionId="stopAll"
             label={stopAllLabel}
-            ariaLabel={stopAllLabel}
             variant="ghost"
-            size="sm"
-            className={COMPACT_GHOST_BUTTON_CLASS}
           >
             <Square aria-hidden="true" className="size-3 fill-current" />
           </StatusActionButton>
         ) : null}
       </div>
-      <FoldContent className="pt-1.5">
-        <ul className="max-h-48 overflow-y-auto">
-          {records.map((record) => (
-            <NekSubagentStatusRow
-              key={record.id}
-              sessionKey={sessionKey}
-              id={record.id}
-              onStop={onStop}
-              onOpenTranscript={onOpenTranscript}
-            />
-          ))}
-          {history.map((record) => (
-            <NekHistoricalSubagentRow
-              key={record.id}
-              record={record}
-              onOpenTranscript={onOpenTranscript}
-            />
-          ))}
-        </ul>
-        {status?.historyChildren?.hasMore ? (
-          <p className="pt-1 text-ui-xs text-foreground-subtle">
-            {intl.formatMessage(
-              { id: "nek.status.subagent.historyMore" },
-              { count: Math.max(0, status.historyChildren.total - status.historyChildren.loaded) },
-            )}
-          </p>
-        ) : null}
-      </FoldContent>
-    </Fold>
+      <ul className="mt-0.5 max-h-48 overflow-y-auto">
+        {records.map((record) => (
+          <NekSubagentStatusRow
+            key={record.id}
+            sessionKey={sessionKey}
+            id={record.id}
+            onStop={onStop}
+            onOpenTranscript={onOpenTranscript}
+          />
+        ))}
+        {history.map((record) => (
+          <NekHistoricalSubagentRow
+            key={record.id}
+            record={record}
+            onOpenTranscript={onOpenTranscript}
+          />
+        ))}
+      </ul>
+      {status?.historyChildren?.hasMore ? (
+        <p className="px-1.5 pt-1 text-ui-xs text-foreground-subtle">
+          {intl.formatMessage(
+            { id: "nek.status.subagent.historyMore" },
+            { count: Math.max(0, status.historyChildren.total - status.historyChildren.loaded) },
+          )}
+        </p>
+      ) : null}
+    </section>
   );
 }
 
@@ -172,7 +155,7 @@ function NekHistoricalSubagentRow({
       : undefined;
   return (
     <li
-      className="flex min-h-8 min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-ui-base hover:bg-hover"
+      className="flex min-h-7 min-w-0 items-center gap-2 rounded-md px-1.5 text-ui-base hover:bg-hover"
       data-subagent-id={record.id}
     >
       <Bot aria-hidden="true" className="size-3.5 shrink-0 text-foreground-subtle" />
@@ -237,7 +220,7 @@ function NekSubagentStatusRow(props: {
     <li
       data-status-view="subagent-row"
       data-subagent-id={props.id}
-      className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-2 py-1 text-ui-base hover:bg-hover"
+      className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-1.5 text-ui-base hover:bg-hover"
     >
       {subagentStatusIcon(view.tone)}
       <button

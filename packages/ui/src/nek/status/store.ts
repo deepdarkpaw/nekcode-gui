@@ -206,14 +206,14 @@ export async function runSessionCompact(
   const request = { pending: true } as const;
   useNekStatusStore.setState((state) => {
     const session = state.sessions[sessionKey];
-    if (
-      !session?.stats ||
-      session.compaction?.phase === "running" ||
-      session.compactRequest?.pending
-    )
+    if (!session || session.compaction?.phase === "running" || session.compactRequest?.pending)
       return state;
+    // 重新发起就收掉上一次的失败提示，避免新请求进行中仍显示旧错误。
     return {
-      sessions: { ...state.sessions, [sessionKey]: { ...session, compactRequest: request } },
+      sessions: {
+        ...state.sessions,
+        [sessionKey]: { ...session, compaction: null, compactRequest: request },
+      },
     };
   });
   if (useNekStatusStore.getState().sessions[sessionKey]?.compactRequest !== request) return;

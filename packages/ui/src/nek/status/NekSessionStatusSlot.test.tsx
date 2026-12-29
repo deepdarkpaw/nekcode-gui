@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { PropsWithChildren, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { NekSubagentRecord } from "@zcode/shared/nek-protocol";
+import type { NekSessionStats, NekSubagentRecord } from "@zcode/shared/nek-protocol";
 import { TooltipProvider } from "@/components/ui/tooltip.js";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
 import type { NekStatusActions } from "@/nek/statusFeed/statusActions.js";
@@ -38,6 +38,19 @@ function record(id: string, status: NekSubagentRecord["status"] = "running"): Ne
     ...(status === "completed" ? { finalText: "已完成正文" } : {}),
   };
 }
+
+const stats: NekSessionStats = {
+  sessionFile: undefined,
+  sessionId: "s",
+  userMessages: 1,
+  assistantMessages: 1,
+  toolCalls: 0,
+  toolResults: 0,
+  totalMessages: 2,
+  tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, total: 2 },
+  cost: 0,
+  contextUsage: { tokens: 84_000, contextWindow: 200_000, percent: 42 },
+};
 
 function callbacks(overrides: Partial<NekSessionStatusCallbacks> = {}): NekSessionStatusCallbacks {
   return {
@@ -277,6 +290,46 @@ describe("Nek session status slot wiring", () => {
 
     fireEvent.click(queueMetric);
     expect(document.querySelector('[data-status-drawer="queue"]')).toBeTruthy();
+  });
+
+  it("CP-7: a failed compaction is announced once, without tooltip or raw JSON", async () => {
+    const raw = 'Summarization failed: 400: {"message":"Missing session ID.","code":"x"}';
+    const compact = vi.fn().mockRejectedValue(new Error(`nek compact failed: ${raw}`));
+    act(() => useNekStatusStore.getState().setStats("s", stats));
+    setNekStatusActions("s", statusActions({ compact }));
+    renderView(<NekSessionStatusSlot sessionKey="s" callbacks={callbacks()} />);
+    const button = screen.getByRole("button", { name: "压缩上下文" });
+    await act(async () => fireEvent.click(button));
+
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]?.textContent).toContain("Missing session ID.");
+    expect(alerts[0]?.textContent).not.toContain("{");
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(button.hasAttribute("aria-invalid")).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "详情" }));
+    expect(document.querySelector("pre")?.textContent).toBe(`nek compact failed: ${raw}`);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "重试" })));
+    expect(compact).toHaveBeenCalledTimes(2);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "关闭" })));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("CP-8: the compact entry explains why it is disabled while compaction runs", async () => {
+    act(() => {
+      useNekStatusStore.getState().setStats("s", stats);
+      useNekStatusStore
+        .getState()
+        .consumeEvent("s", { type: "compaction_start", reason: "manual" });
+    });
+    setNekStatusActions("s", statusActions());
+    renderView(<NekSessionStatusSlot sessionKey="s" callbacks={callbacks()} />);
+    const button = screen.getByRole("button", { name: "压缩上下文" });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    fireEvent.focus(button.closest('[data-slot="disabled-reason-trigger"]')!);
+    expect((await screen.findByRole("tooltip")).textContent).toBe("正在压缩");
+    expect(screen.getByRole("button", { name: "取消压缩" })).toBeTruthy();
   });
 
   it("slot: todo open-plan and queue retrieve use the pane callbacks and the feed actions", async () => {

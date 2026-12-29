@@ -13,7 +13,7 @@ interface SessionRecoveryPanelProps {
   onRecover: () => Promise<unknown> | void;
 }
 
-/** Upstream centered recovery layout, also used as a compact notice by the history dock. */
+/** Full-pane recovery state, also used as a one-line notice by the history dock. */
 export function SessionRecoveryPanel({
   kind,
   detail,
@@ -51,23 +51,18 @@ export function SessionRecoveryPanel({
         data-session-recovery={kind}
         kind={history ? "caution" : "error"}
         role="alert"
-        className={cn(
-          "flex-col items-center justify-center gap-3 text-center",
-          history ? "px-4 py-3" : "flex-1 p-4",
-        )}
-        title={<p className="text-ui-base font-medium">{title}</p>}
+        layout={history ? "inline" : "centered"}
+        className={history ? undefined : "flex-1"}
+        title={title}
         description={
-          history ? (
-            <p className="text-ui-sm text-foreground-subtle">
-              {intl.formatMessage({ id: "chat.history.liveIncompleteHint" })}
-            </p>
-          ) : undefined
+          history ? intl.formatMessage({ id: "chat.history.liveIncompleteHint" }) : undefined
         }
         detailsLabel={intl.formatMessage({ id: "chat.error.recoveryDetails" })}
         details={details}
         actions={
           <AsyncButton
             type="button"
+            variant={history ? "outline" : "default"}
             size={history ? "sm" : "default"}
             data-testid={history ? undefined : TID_V4_RETRY_SUBSCRIBE}
             aria-label={action}

@@ -86,34 +86,26 @@ export function NekQueueBarView(props: NekQueueBarViewProps) {
   const cancelLabel = intl.formatMessage({ id: "common.cancel" });
   const emptyText = intl.formatMessage({ id: "nek.status.queue.emptyText" });
   return (
-    <section
-      data-status-view="queue-bar"
-      className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border bg-surface/80 px-2.5 py-2 backdrop-blur-sm"
-    >
-      <header className="flex min-w-0 items-center justify-between gap-2">
-        <span className="min-w-0 truncate px-1.5 text-ui-sm font-medium text-foreground-subtle">
-          {title}
-        </span>
+    <section data-status-view="queue-bar" className="flex min-w-0 flex-col gap-0.5">
+      <header className="flex min-h-6 min-w-0 items-center justify-between gap-2 pl-1.5">
+        <span className="min-w-0 truncate text-ui-sm text-foreground-subtle">{title}</span>
         <div className="flex shrink-0 items-center gap-1">
           <StatusActionButton
             action={controller.actions.retrieveAll}
             actionId="retrieveAll"
             label={retrieveLabel}
             shortcut={dequeueShortcut}
-            variant="ghost"
-            size="sm"
           />
           <StatusActionButton
             action={controller.actions.clearAll}
             actionId="clearAll"
             label={clearLabel}
             variant="ghost"
-            size="sm"
-            className="text-foreground-subtle hover:text-foreground"
+            className="text-foreground-subtle"
           />
         </div>
       </header>
-      <ul className="space-y-0.5">
+      <ul>
         {controller.view.items.map((item) => {
           const editing = isQueueItemBeingEdited(controller.view.editing, item)
             ? controller.view.editing
@@ -127,9 +119,9 @@ export function NekQueueBarView(props: NekQueueBarViewProps) {
             <li
               key={itemKey}
               data-queue-item={`${item.kind}:${item.occurrence}`}
-              className="group relative flex min-w-0 items-start gap-2 rounded-xl px-2 py-1.5 transition-colors hover:bg-hover/40"
+              className="group relative flex min-w-0 items-start gap-2 rounded-md px-1.5 py-0.5 transition-colors hover:bg-hover"
             >
-              <span className="mt-0.5 shrink-0 rounded-md bg-hover px-1.5 py-0.5 text-ui-xs text-foreground-subtle">
+              <span className="mt-0.5 shrink-0 text-ui-sm leading-5 text-foreground-subtle">
                 {kindLabel}
               </span>
               <div className="min-w-0 flex-1">
@@ -170,14 +162,14 @@ export function NekQueueBarView(props: NekQueueBarViewProps) {
                       disabled={!item.edit.enabled}
                       onClick={() => void controller.commitEdit()}
                     >
-                      <CheckIcon className="size-4" />
+                      <CheckIcon className="size-3.5" />
                     </QueueIconButton>
                     <QueueIconButton
                       label={cancelLabel}
                       actionId={`cancel:${item.kind}:${item.occurrence}`}
                       onClick={() => controller.cancelEdit()}
                     >
-                      <XIcon className="size-4" />
+                      <XIcon className="size-3.5" />
                     </QueueIconButton>
                   </>
                 ) : (
@@ -188,7 +180,7 @@ export function NekQueueBarView(props: NekQueueBarViewProps) {
                       actionId={`edit:${item.kind}:${item.occurrence}`}
                       onRun={() => void item.edit.run()}
                     >
-                      <PencilIcon className="size-4" />
+                      <PencilIcon className="size-3.5" />
                     </QueueItemActionButton>
                     <QueueItemActionButton
                       action={item.delete}
@@ -196,7 +188,7 @@ export function NekQueueBarView(props: NekQueueBarViewProps) {
                       actionId={`delete:${item.kind}:${item.occurrence}`}
                       onRun={() => void item.delete.run()}
                     >
-                      <Trash2Icon className="size-4" />
+                      <Trash2Icon className="size-3.5" />
                     </QueueItemActionButton>
                   </>
                 )}
@@ -231,7 +223,7 @@ function QueueItemActionButton({
     <AsyncButton
       type="button"
       variant="ghost"
-      size="icon-md"
+      size="icon-sm"
       data-status-action={actionId}
       label={label}
       disabled={disabled}
@@ -269,7 +261,7 @@ function QueueIconButton({
       <Button
         type="button"
         variant="ghost"
-        size="icon-md"
+        size="icon-sm"
         data-status-action={actionId}
         aria-label={label}
         disabled={disabled}

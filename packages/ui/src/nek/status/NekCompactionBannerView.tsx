@@ -1,51 +1,52 @@
-import { X } from "lucide-react";
-import { StateCallout } from "@/components/ui/state-callout.js";
+import { XIcon } from "lucide-react";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { StatusNotice } from "./StatusNotice.js";
 import {
   useCompactionController,
   type CompactionControllerProps,
 } from "./useCompactionController.js";
-import { StatusActionButton, statusMessageText } from "./viewPrimitives.js";
+import { StatusActionButton, renderStatusMessage } from "./viewPrimitives.js";
 
 export type NekCompactionBannerViewProps = CompactionControllerProps;
 
 export function NekCompactionBannerView(props: NekCompactionBannerViewProps) {
   const { intl } = useZCodeIntl();
-  const { view, actions, onKeyDown } = useCompactionController(props);
+  const { view, actions } = useCompactionController(props);
   if (!view.visible) return null;
-  const message = view.message ? statusMessageText(intl, view.message) : undefined;
-  const cancelLabel = intl.formatMessage({ id: "nek.status.compaction.cancel" });
-  const dismissLabel = intl.formatMessage({ id: "common.close" });
-  const isFailed = view.phase === "failed";
-  const title = message ?? view.error ?? intl.formatMessage({ id: "common.loading" });
-  const description = [view.elapsed, view.notice ? statusMessageText(intl, view.notice) : null]
-    .filter((part): part is string => Boolean(part))
-    .join(" · ");
+  const failed = view.phase === "failed";
   return (
-    <StateCallout
-      data-status-view="compaction-banner"
-      kind={isFailed ? "error" : "caution"}
-      title={title}
-      description={description || undefined}
-      role={isFailed ? "alert" : "status"}
-      onKeyDown={onKeyDown}
+    <StatusNotice
+      view="compaction-banner"
+      tone={failed ? "error" : "progress"}
+      title={
+        renderStatusMessage(intl, view.message) ??
+        intl.formatMessage({ id: "chat.contextCompaction.failed" })
+      }
+      elapsed={view.elapsed}
+      summary={view.errorSummary}
+      detail={view.error}
+      actionError={actions.cancelCompaction.error}
       actions={
         <>
           <StatusActionButton
             action={actions.cancelCompaction}
             actionId="cancelCompaction"
-            label={cancelLabel}
-            variant="ghost"
-            size="sm"
+            label={intl.formatMessage({ id: "common.cancel" })}
+            ariaLabel={intl.formatMessage({ id: "nek.status.compaction.cancel" })}
+            errorPlacement="external"
+          />
+          <StatusActionButton
+            action={actions.retry}
+            actionId="retryCompaction"
+            label={intl.formatMessage({ id: "chat.contextCompaction.retry" })}
           />
           <StatusActionButton
             action={actions.dismiss}
             actionId="dismiss"
-            label={dismissLabel}
-            variant="ghost"
-            size="sm"
+            label={intl.formatMessage({ id: "common.close" })}
+            iconOnly
           >
-            <X aria-hidden="true" className="size-4 shrink-0" />
+            <XIcon aria-hidden="true" />
           </StatusActionButton>
         </>
       }

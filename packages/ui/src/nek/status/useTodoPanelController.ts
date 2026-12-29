@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAsyncAction } from "@/hooks/useAsyncAction.js";
-import { useFoldState } from "@/lib/foldState.js";
 import { useNekStatusStore } from "./store.js";
 import { NEK_STATUS_TODO_CHANGE_MS } from "./types.js";
 import type { NekTodo } from "@zcode/shared/nek-protocol";
@@ -29,7 +28,6 @@ export interface TodoPanelController {
     summary: StatusMessage;
     allDone: boolean;
     recentlyChanged: string[];
-    fold: { id: string; open: boolean; onOpenChange: (open: boolean) => void };
     activePlanPath?: string;
   };
   actions: { openPlan: StatusActionHandle };
@@ -59,11 +57,6 @@ export function useTodoPanelController({
   const status = useNekStatusStore((state) => state.sessions[sessionKey]);
   const todos = status?.todos ?? [];
   const activePlanPath = status?.activePlanPath;
-  const [open, setOpen] = useFoldState(
-    `todos:${sessionKey}`,
-    null,
-    todos.some((todo) => todo.status === "pending" || todo.status === "in_progress"),
-  );
   const [recentlyChanged, setRecentlyChanged] = useState<string[]>([]);
   const previousStatusesRef = useRef(new Map<string, NekTodo["status"]>());
   const removalTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -142,7 +135,6 @@ export function useTodoPanelController({
       summary: { id: "nek.status.todo.summary", values: { completed, total } },
       allDone,
       recentlyChanged,
-      fold: { id: `todos:${sessionKey}`, open, onOpenChange: setOpen },
       ...(activePlanPath ? { activePlanPath } : {}),
     },
     actions: { openPlan },

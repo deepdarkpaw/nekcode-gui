@@ -1440,8 +1440,8 @@ const MARKER_MODEL_ICON = (
 );
 
 /**
- * 系统标记分隔线壳：两侧细横线 + 居中「图标 + 文案」pill，视觉对齐旧版
- * ChatMessage synthetic-timeline dividers（fork / compaction / goal 同款）。
+ * 系统标记分隔线壳：「图标 + 文案」与正文左对齐，右侧一条细线延伸到行尾，
+ * 与 `ConversationWorkDivider` 同一方向；居中写法会被「回到底部」圆钮正好盖住文字。
  * running（压缩/校验进行中）隐藏图标、文案走 animated-gradient-text 流光（同旧版）。
  */
 function MarkerDividerRow({
@@ -1468,11 +1468,10 @@ function MarkerDividerRow({
 }) {
   const clickable = Boolean(onClick);
   const rowClassName =
-    "flex w-full items-center gap-3 px-4 py-2 text-ui-base text-[var(--color-foreground-subtle)]";
+    "flex w-full items-center gap-3 py-2 text-ui-base text-[var(--color-foreground-subtle)]";
   const inner = (
     <>
-      <div aria-hidden="true" className="h-px min-w-8 flex-1 bg-border/50" />
-      <span className="inline-flex min-w-0 shrink items-center justify-center gap-1.5 text-center leading-5">
+      <span className="inline-flex min-w-0 shrink items-center gap-1.5 leading-5">
         {running ? null : icon}
         <span
           className={`min-w-0 break-words${running ? " animated-gradient-text font-medium" : ""}${clickable ? " underline-offset-4 group-hover/marker:underline" : ""}`}
@@ -1658,6 +1657,9 @@ const TimelineMarkerRowView = memo(function TimelineMarkerRowView({
   }, [marker, onNavigate]);
 
   if (!view) {
+    return null;
+  }
+  if (row.rowId === context.dockedCompactionRowId) {
     return null;
   }
   return (

@@ -210,7 +210,7 @@ export function ChatErrorBanner({
               <>
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="ghost"
                   size="sm"
                   className={actionButtonClassName}
                   data-testid={TID_CHAT_ERROR_DETAILS_BUTTON}
@@ -243,7 +243,7 @@ export function ChatErrorBanner({
             {!modelConfigMissing ? (
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 onClick={() => {
                   void handleCopyError();
@@ -265,7 +265,7 @@ export function ChatErrorBanner({
             {onDismiss ? (
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="icon-sm"
                 onClick={onDismiss}
                 className={cn(iconButtonClassName)}

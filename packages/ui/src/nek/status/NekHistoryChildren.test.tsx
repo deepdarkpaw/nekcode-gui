@@ -35,12 +35,11 @@ it("HS6: a stored child outside the transcript page remains reachable without be
   });
   const onOpen = vi.fn();
   const onStop = vi.fn();
-  const { container } = render(
+  render(
     <ZCodeIntlProvider initialLocale="zh-CN">
       <NekSubagentStatusSection sessionKey="parent" onOpenTranscript={onOpen} onStop={onStop} />
     </ZCodeIntlProvider>,
   );
-  fireEvent.click(container.querySelector("button[aria-expanded]")!);
   fireEvent.click(await screen.findByRole("button", { name: "在右侧预览 Inspect old history" }));
   expect(onOpen).toHaveBeenCalledWith("stored-child");
   expect(onStop).not.toHaveBeenCalled();
@@ -74,7 +73,6 @@ it("HS6: live records win without duplicating their stored directory row", () =>
   expect(
     container.querySelector("[data-subagent-count]")?.getAttribute("data-subagent-count"),
   ).toBe("1");
-  fireEvent.click(container.querySelector("button[aria-expanded]")!);
   expect(screen.queryByText("Inspect old history")).toBeNull();
   expect(screen.getByText("Live child")).toBeTruthy();
 });

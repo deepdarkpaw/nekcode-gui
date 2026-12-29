@@ -99,7 +99,7 @@ describe("retry, compaction, and usage controllers", () => {
       .consumeEvent("s", { type: "compaction_start", reason: "overflow" }, 0);
     const abortCompaction = vi.fn().mockResolvedValue(undefined);
     const { result } = renderHook(
-      () => useCompactionController({ sessionKey: "s", abortCompaction }),
+      () => useCompactionController({ sessionKey: "s", abortCompaction, compact: vi.fn() }),
       { wrapper: intlWrapper },
     );
     expect(result.current.view.message?.id).toBe("nek.status.compaction.overflow");
@@ -130,7 +130,8 @@ describe("retry, compaction, and usage controllers", () => {
     store.consumeEvent("s", { type: "agent_start" }, 0);
     store.consumeEvent("s", { type: "compaction_start", reason: "overflow" }, 1);
     const { result } = renderHook(
-      () => useCompactionController({ sessionKey: "s", abortCompaction: vi.fn() }),
+      () =>
+        useCompactionController({ sessionKey: "s", abortCompaction: vi.fn(), compact: vi.fn() }),
       { wrapper: intlWrapper },
     );
     expect(result.current.view.visible).toBe(true);
@@ -236,7 +237,9 @@ describe("retry, compaction, and usage controllers", () => {
       },
     });
     const { result, rerender } = renderHook(
-      ({ id }) => useCompactionController({ sessionKey: id, abortCompaction: vi.fn() }).view,
+      ({ id }) =>
+        useCompactionController({ sessionKey: id, abortCompaction: vi.fn(), compact: vi.fn() })
+          .view,
       { initialProps: { id: "a" }, wrapper: intlWrapper },
     );
     expect(result.current.visible).toBe(true);
@@ -262,5 +265,83 @@ describe("retry, compaction, and usage controllers", () => {
     });
     expect(result.current.actions.compact.enabled).toBe(false);
     expect(result.current.actions.compact.disabledReason?.id).toBe("nek.status.usage.compacting");
+  });
+
+  it("CP-4: one failed compaction has a single notice, and retry replaces it with progress", async () => {
+    const store = useNekStatusStore.getState();
+    store.setStats("s", stats(), 0);
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    const compact = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const { result } = renderHook(
+      () => ({
+        usage: useUsageIndicatorController({ sessionKey: "s", onCompact: compact }).actions.compact,
+        notice: useCompactionController({ sessionKey: "s", abortCompaction: vi.fn(), compact }),
+      }),
+      { wrapper: intlWrapper },
+    );
+    act(() => void result.current.usage.run());
+    // 事件还没到也立即有进度。
+    expect(result.current.notice.view).toMatchObject({ visible: true, phase: "running" });
+    act(() => store.consumeEvent("s", { type: "compaction_start", reason: "manual" }, 1));
+    await act(async () => {
+      store.consumeEvent(
+        "s",
+        {
+          type: "compaction_end",
+          reason: "manual",
+          aborted: false,
+          willRetry: false,
+          errorMessage: 'Compaction failed: 400: {"message":"Missing session ID."}',
+        },
+        2,
+      );
+      first.reject(new Error("nek compact failed: same failure"));
+    });
+    expect(result.current.notice.view.errorSummary).toBe("Missing session ID.");
+    act(() => void result.current.notice.actions.retry.run());
+    expect(compact).toHaveBeenCalledTimes(2);
+    expect(result.current.notice.view).toMatchObject({ visible: true, phase: "running" });
+    await act(async () => second.resolve());
+    expect(result.current.notice.view.visible).toBe(false);
+  });
+
+  it("CP-5: a rejected request without an event is shown and can be dismissed", async () => {
+    useNekStatusStore.getState().setStats("s", stats(), 0);
+    const compact = vi.fn().mockRejectedValue(new Error("连接已断开"));
+    const { result } = renderHook(
+      () => useCompactionController({ sessionKey: "s", abortCompaction: vi.fn(), compact }),
+      { wrapper: intlWrapper },
+    );
+    await act(async () => await result.current.actions.retry.run());
+    expect(result.current.view).toMatchObject({ phase: "failed", error: "连接已断开" });
+    await act(async () => await result.current.actions.dismiss.run());
+    expect(result.current.view.visible).toBe(false);
+  });
+
+  it("CP-6: cancelling a manual compaction is not reported as a failure", async () => {
+    const store = useNekStatusStore.getState();
+    store.setStats("s", stats(), 0);
+    const request = Promise.withResolvers<void>();
+    const { result } = renderHook(
+      () =>
+        useCompactionController({
+          sessionKey: "s",
+          abortCompaction: vi.fn(),
+          compact: () => request.promise,
+        }),
+      { wrapper: intlWrapper },
+    );
+    act(() => void result.current.actions.retry.run());
+    act(() => store.consumeEvent("s", { type: "compaction_start", reason: "manual" }, 1));
+    await act(async () => {
+      store.consumeEvent(
+        "s",
+        { type: "compaction_end", reason: "manual", aborted: true, willRetry: false },
+        2,
+      );
+      request.reject(new Error("Compaction cancelled"));
+    });
+    expect(result.current.view.visible).toBe(false);
   });
 });

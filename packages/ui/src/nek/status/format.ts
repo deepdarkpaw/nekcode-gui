@@ -74,9 +74,53 @@ export function subagentMetaParts(
   return parts;
 }
 
-export function retryErrorSummary(error: string): string {
-  const firstLine = error.split(/\r?\n/u, 1)[0] ?? "";
-  return firstLine.length > 200 ? `${firstLine.slice(0, 199)}…` : firstLine;
+const ERROR_SUMMARY_MAX_LENGTH = 200;
+/** nek 与 RPC 层逐层加上的包装，如 `nek compact failed: Summarization failed: 400: `。 */
+const ERROR_WRAPPER_PREFIX = /^(?:[A-Za-z][\w -]{0,48} failed|Error|\d{3}):\s*/u;
+
+function stringField(value: unknown, key: string): string | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const field = (value as Record<string, unknown>)[key];
+  return typeof field === "string" && field.trim() ? field.trim() : undefined;
+}
+
+/** 服务商错误体里的说明文字：`{message}`、`{error:{message}}`、`{error:"…"}`、`{detail}`。 */
+function errorBodyMessage(text: string): string | undefined {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return undefined;
+  let body: unknown;
+  try {
+    body = JSON.parse(text.slice(start, end + 1));
+  } catch {
+    // 不是 JSON（例如堆栈里的花括号）：按普通文本取首行。
+    return undefined;
+  }
+  const nested = (body as { error?: unknown }).error;
+  return (
+    stringField(nested, "message") ??
+    stringField(body, "message") ??
+    stringField(body, "error") ??
+    stringField(body, "detail")
+  );
+}
+
+/** 从原始报错取一句给人读的摘要；完整原文由调用方放进可展开的详情，不在这里丢弃。 */
+export function summarizeStatusError(error: string): string {
+  let text = errorBodyMessage(error) ?? error.trim();
+  for (
+    let match = ERROR_WRAPPER_PREFIX.exec(text);
+    match;
+    match = ERROR_WRAPPER_PREFIX.exec(text)
+  ) {
+    const rest = text.slice(match[0].length);
+    if (!rest) break;
+    text = rest;
+  }
+  const firstLine = text.split(/\r?\n/u, 1)[0] ?? "";
+  return firstLine.length > ERROR_SUMMARY_MAX_LENGTH
+    ? `${firstLine.slice(0, ERROR_SUMMARY_MAX_LENGTH - 1)}…`
+    : firstLine;
 }
 
 export function retryRemainingMs(delayMs: number, startedAt: number, now: number): number {

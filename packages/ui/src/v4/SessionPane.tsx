@@ -159,9 +159,10 @@ import { buildConversationStatusPanelModel } from "@/v4/conversationStatusPanelM
 import {
   hasOlderRows,
 } from "@/v4/conversationProjectionStore.js";
-import type {
-  ConversationFileChangesRequestOptions,
-  ConversationRowRenderContext,
+import {
+  findDockedCompactionRowId,
+  type ConversationFileChangesRequestOptions,
+  type ConversationRowRenderContext,
 } from "@/v4/conversationRowContext.js";
 import { shouldResyncForStaleAuthority } from "@/v4/staleAuthorityRecovery.js";
 import { createCommandEnvelope } from "@/v4/commandFactory.js";
@@ -1897,6 +1898,15 @@ export function SessionPane({
   const chatLoadingBlockedByActiveWork = hasChatLoadingBlockingActiveWork(
     snapshot?.control.activeWorks ?? [],
   );
+  // 压缩的进度或失败正由状态托盘显示时，时间线不再并列同一次压缩的标记；托盘关闭后标记照常留档。
+  // 只读 pane 没有底部托盘，始终由时间线显示。
+  const compactionDocked = useNekStatusStore((state) => {
+    const status = readOnly || !sessionId ? undefined : state.sessions[sessionId];
+    return Boolean(status?.compaction || status?.compactRequest?.pending === false);
+  });
+  const dockedCompactionRowId = compactionDocked
+    ? findDockedCompactionRowId(snapshot?.rows.window ?? [])
+    : undefined;
   // 子智能体详情的会话内容仍只读；文件撤销恢复的是 workspace，必须作为独立能力判断。
   const workspaceFileRewindEnabled = !readOnly || allowWorkspaceFileRewind;
   // cancelBackgroundWork：启动卡 / 后台任务卡的「取消」入口。定义在 rowContext memo 之前，
@@ -1967,6 +1977,7 @@ export function SessionPane({
       sessionId,
       rootSessionId: rootSessionId ?? sessionId,
       chatLoadingBlockedByActiveWork,
+      dockedCompactionRowId,
       chatLoadingBlockedByInteraction,
       ...(activeNekInteraction
         ? { chatLoadingInteractionSinceMs: activeNekInteraction.receivedAt }
@@ -2001,6 +2012,7 @@ export function SessionPane({
       sessionId,
       rootSessionId,
       chatLoadingBlockedByActiveWork,
+      dockedCompactionRowId,
       chatLoadingBlockedByInteraction,
       activeNekInteraction?.receivedAt,
       messageStreamShowReasoning,
@@ -3866,11 +3878,12 @@ export function SessionPane({
           focusComposer={focusComposerAtEnd}
         />
       ) : null}
-      {sessionId && nekStatusCallbacksForPane ? (
-        <NekSessionStatusSlot sessionKey={sessionId} callbacks={nekStatusCallbacksForPane} />
-      ) : null}
       {sessionLocked && snapshot?.control.readOnly ? (
         <ConversationLockedBanner readOnly={snapshot.control.readOnly} onRetry={handleRetrySubscribe} retrying={connecting} />
+      ) : null}
+      {/* 状态托盘的底边伸到输入框背后，必须紧邻 composer，中间不能插入别的横幅。 */}
+      {sessionId && nekStatusCallbacksForPane ? (
+        <NekSessionStatusSlot sessionKey={sessionId} callbacks={nekStatusCallbacksForPane} />
       ) : null}
       {composerNode}
     </>

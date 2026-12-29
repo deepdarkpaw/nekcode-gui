@@ -8,7 +8,7 @@ import {
   type StatusKeyDown,
   type StatusMessage,
 } from "./controllerTypes.js";
-import { retryErrorSummary, retryRemainingSeconds } from "./format.js";
+import { retryRemainingSeconds, summarizeStatusError } from "./format.js";
 import type { RetryKind, RetryState } from "./types.js";
 
 export interface RetryBannerControllerProps {
@@ -157,7 +157,7 @@ export function useRetryBannerController({
       kind: retry.kind,
       message: retryMessage(retry, now),
       ...(error !== undefined
-        ? { errorSummary: retryErrorSummary(error), errorDetail: error }
+        ? { errorSummary: summarizeStatusError(error), errorDetail: error }
         : {}),
     },
     actions: { cancelRetry, dismiss },

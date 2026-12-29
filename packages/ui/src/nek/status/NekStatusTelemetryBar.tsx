@@ -1,9 +1,17 @@
 import type { ReactNode } from "react";
-import { BotIcon, GaugeIcon, ListChecksIcon, ListIcon } from "lucide-react";
+import { BotIcon, ListChecksIcon, ListIcon } from "lucide-react";
+import { cn } from "@/components/lib/utils.js";
+import { ActionTooltip } from "@/components/ui/action-tooltip.js";
 import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import type { ContextLevel } from "./format.js";
 import { useUsageIndicatorController } from "./useUsageIndicatorController.js";
-import { statusMessageText, StatusActionButton } from "./viewPrimitives.js";
+import {
+  contextMeterClass,
+  contextTextClass,
+  renderStatusMessage,
+  statusMessageText,
+} from "./viewPrimitives.js";
 import type { NekSessionStatus } from "./types.js";
 
 export type StatusDrawerKind = "todo" | "subagent" | "queue" | "usage";
@@ -23,14 +31,19 @@ function todoCounts(status: NekSessionStatus): { completed: number; total: numbe
   };
 }
 
+/** 窄栏先让出图标，保证几项指标仍在同一行。 */
+const METRIC_ICON_CLASS = "hidden size-3.5 shrink-0 @sm/dock:block";
+
 interface StatusMetricButtonProps {
   active: boolean;
   drawerId: string;
-  icon: ReactNode;
+  icon?: ReactNode;
   kind: StatusDrawerKind;
+  /** 完整文案：可访问名称与悬停提示；未传 children 时也是可见文字。 */
   label: string;
   onClick: (kind: StatusDrawerKind) => void;
   setRef: (element: HTMLButtonElement | null) => void;
+  children?: ReactNode;
 }
 
 function StatusMetricButton({
@@ -41,6 +54,7 @@ function StatusMetricButton({
   label,
   onClick,
   setRef,
+  children,
 }: StatusMetricButtonProps) {
   return (
     <Button
@@ -53,12 +67,27 @@ function StatusMetricButton({
       aria-expanded={active}
       aria-label={label}
       title={label}
-      className="min-w-0 max-w-full shrink rounded-md px-2 text-ui-sm text-foreground"
+      className="max-w-full min-w-0 shrink gap-1.5 rounded-md px-2 text-ui-sm tabular-nums text-foreground-subtle"
       onClick={() => onClick(kind)}
     >
       {icon}
-      <span className="min-w-0 truncate">{label}</span>
+      {children ?? <span className="min-w-0 truncate">{label}</span>}
     </Button>
+  );
+}
+
+/** 上下文占用条：正常为中性色，接近上限才用警告色和危险色。 */
+function ContextMeter({ percent, level }: { percent: number; level: ContextLevel }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="hidden h-1 w-12 shrink-0 overflow-hidden rounded-full bg-selected @sm/dock:block"
+    >
+      <span
+        className={cn("block h-full rounded-full", contextMeterClass(level))}
+        style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
+      />
+    </span>
   );
 }
 
@@ -82,32 +111,55 @@ function NekUsageCompactEntry({
   const { intl } = useZCodeIntl();
   const { view, actions } = useUsageIndicatorController({ sessionKey, onCompact });
   if (view.state !== "ready") return null;
+  const { context, level } = view;
   const contextSummary =
-    view.context.percent === null
-      ? intl.formatMessage({ id: view.context.hintId })
-      : statusMessageText(intl, view.context.summary);
+    context.percent === null
+      ? intl.formatMessage({ id: context.hintId })
+      : statusMessageText(intl, context.summary);
   const label = intl.formatMessage({ id: "nek.status.dock.usage" }, { summary: contextSummary });
-  const compactLabel = intl.formatMessage({ id: "nek.status.usage.compact" });
+  const compact = actions.compact;
   return (
-    <>
+    <div className="ml-auto flex min-w-0 items-center">
       <StatusMetricButton
         active={active}
         drawerId={drawerId}
-        icon={<GaugeIcon aria-hidden="true" className="size-3.5 shrink-0" />}
         kind="usage"
         label={label}
         onClick={onToggleDrawer}
         setRef={setRef}
-      />
-      <StatusActionButton
-        action={actions.compact}
-        actionId="compact"
-        label={compactLabel}
-        variant="ghost"
-        size="xs"
-        className="shrink-0"
-      />
-    </>
+      >
+        {context.percent === null ? undefined : (
+          <>
+            <span className="truncate">
+              {intl.formatMessage({ id: "nek.status.dock.context" })}
+            </span>
+            <ContextMeter percent={context.percent} level={level} />
+            <span className={contextTextClass(level)}>{context.percent}%</span>
+            <span className="hidden @lg/dock:inline">
+              {context.tokens} / {context.window}
+            </span>
+          </>
+        )}
+      </StatusMetricButton>
+      {/* 进度与失败由上方的压缩状态行显示，这里只负责发起，不再叠加 spinner 和错误文字。 */}
+      <ActionTooltip
+        disabled={!compact.enabled}
+        disabledReason={renderStatusMessage(intl, compact.disabledReason)}
+      >
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-status-action="compact"
+          aria-label={intl.formatMessage({ id: "nek.status.usage.compact" })}
+          disabled={!compact.enabled}
+          className="rounded-md text-ui-sm"
+          onClick={() => void compact.run()}
+        >
+          {intl.formatMessage({ id: "nek.status.usage.compactShort" })}
+        </Button>
+      </ActionTooltip>
+    </div>
   );
 }
 
@@ -146,53 +198,51 @@ export function NekStatusTelemetryBar({
       data-status-view="telemetry-bar"
       role="toolbar"
       aria-label={intl.formatMessage({ id: "nek.status.dock.label" })}
-      className="flex min-w-0 flex-wrap items-center gap-1 rounded-xl border border-card-border bg-surface px-2 py-1.5"
+      className="flex min-h-8 min-w-0 flex-wrap items-center gap-0.5 px-1.5 py-1"
     >
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-        {status.todos.length > 0 ? (
-          <StatusMetricButton
-            active={activeDrawer === "todo"}
-            drawerId={drawerId}
-            icon={<ListChecksIcon aria-hidden="true" className="size-3.5 shrink-0" />}
-            kind="todo"
-            label={todoLabel}
-            onClick={onToggleDrawer}
-            setRef={(element) => registerTrigger("todo", element)}
-          />
-        ) : null}
-        {subagentCount > 0 ? (
-          <StatusMetricButton
-            active={activeDrawer === "subagent"}
-            drawerId={drawerId}
-            icon={<BotIcon aria-hidden="true" className="size-3.5 shrink-0" />}
-            kind="subagent"
-            label={subagentLabel}
-            onClick={onToggleDrawer}
-            setRef={(element) => registerTrigger("subagent", element)}
-          />
-        ) : null}
-        {queueCount > 0 ? (
-          <StatusMetricButton
-            active={activeDrawer === "queue"}
-            drawerId={drawerId}
-            icon={<ListIcon aria-hidden="true" className="size-3.5 shrink-0" />}
-            kind="queue"
-            label={queueLabel}
-            onClick={onToggleDrawer}
-            setRef={(element) => registerTrigger("queue", element)}
-          />
-        ) : null}
-        {status.stats ? (
-          <NekUsageCompactEntry
-            sessionKey={sessionKey}
-            onCompact={compact}
-            active={activeDrawer === "usage"}
-            drawerId={drawerId}
-            onToggleDrawer={onToggleDrawer}
-            setRef={(element) => registerTrigger("usage", element)}
-          />
-        ) : null}
-      </div>
+      {status.todos.length > 0 ? (
+        <StatusMetricButton
+          active={activeDrawer === "todo"}
+          drawerId={drawerId}
+          icon={<ListChecksIcon aria-hidden="true" className={METRIC_ICON_CLASS} />}
+          kind="todo"
+          label={todoLabel}
+          onClick={onToggleDrawer}
+          setRef={(element) => registerTrigger("todo", element)}
+        />
+      ) : null}
+      {subagentCount > 0 ? (
+        <StatusMetricButton
+          active={activeDrawer === "subagent"}
+          drawerId={drawerId}
+          icon={<BotIcon aria-hidden="true" className={METRIC_ICON_CLASS} />}
+          kind="subagent"
+          label={subagentLabel}
+          onClick={onToggleDrawer}
+          setRef={(element) => registerTrigger("subagent", element)}
+        />
+      ) : null}
+      {queueCount > 0 ? (
+        <StatusMetricButton
+          active={activeDrawer === "queue"}
+          drawerId={drawerId}
+          icon={<ListIcon aria-hidden="true" className={METRIC_ICON_CLASS} />}
+          kind="queue"
+          label={queueLabel}
+          onClick={onToggleDrawer}
+          setRef={(element) => registerTrigger("queue", element)}
+        />
+      ) : null}
+      {status.stats ? (
+        <NekUsageCompactEntry
+          sessionKey={sessionKey}
+          onCompact={compact}
+          active={activeDrawer === "usage"}
+          drawerId={drawerId}
+          onToggleDrawer={onToggleDrawer}
+          setRef={(element) => registerTrigger("usage", element)}
+        />
+      ) : null}
     </section>
   );
 }

@@ -324,56 +324,35 @@ describe("nek status views", () => {
     });
     renderView(<NekRetryBannerView sessionKey="s" abortRetry={vi.fn()} abort={vi.fn()} />);
     expect(screen.getByText("重试 2 次后仍然失败")).toBeTruthy();
-    fireEvent.click(screen.getByText("网络错误"));
+    expect(screen.getByText("网络错误")).toBeTruthy();
+    expect(document.querySelector("pre")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "详情" }));
     expect(document.querySelector("pre")?.textContent).toBe("网络错误\n完整诊断");
     cleanup();
     useNekStatusStore.getState().reset();
     useNekStatusStore
       .getState()
       .consumeEvent("s", { type: "compaction_start", reason: "threshold" });
-    renderView(<NekCompactionBannerView sessionKey="s" abortCompaction={vi.fn()} />);
+    renderView(
+      <NekCompactionBannerView sessionKey="s" abortCompaction={vi.fn()} compact={vi.fn()} />,
+    );
     expect(screen.getByText("上下文接近上限，正在自动压缩")).toBeTruthy();
+    // 自动压缩是正常进行中，不能用警告或错误样式。
     expect(
-      document.querySelector('[data-status-view="compaction-banner"]')?.getAttribute("data-slot"),
-    ).toBe("state-callout");
+      document
+        .querySelector('[data-status-view="compaction-banner"]')
+        ?.getAttribute("data-status-tone"),
+    ).toBe("progress");
   });
 
-  it("US: shows context summary, details, stale opacity, and compact action", () => {
+  it("US: lists cumulative usage without a second fold", () => {
     setStats();
     renderView(<NekUsageIndicatorView sessionKey="s" onCompact={vi.fn()} />);
     const indicator = document.querySelector('[data-status-view="usage-indicator"]');
     expect(indicator?.className).not.toContain("opacity-70");
     expect(screen.getByText("42% · 84k/200k")).toBeTruthy();
-    fireEvent.click(screen.getByText("42% · 84k/200k"));
-    expect(screen.getByText("Input:")).toBeTruthy();
-    expect(screen.getByText("Cache Read:")).toBeTruthy();
-  });
-
-  it("US: the compact button doesn't echo its label on hover or focus, and errors stay inline", async () => {
-    setStats();
-    const onCompact = vi.fn().mockRejectedValue(new Error("压缩失败"));
-    renderView(<NekUsageIndicatorView sessionKey="s" onCompact={onCompact} />);
-    const button = screen.getByRole("button", { name: "压缩上下文" });
-    fireEvent.pointerMove(button, { pointerType: "mouse" });
-    fireEvent.focus(button);
-    expect(screen.queryByRole("tooltip")).toBeNull();
-    expect(button.hasAttribute("title")).toBe(false);
-    fireEvent.click(button);
-    expect((await screen.findByRole("alert")).textContent).toBe("压缩失败");
-    expect(
-      screen.getByRole("button", { name: "压缩上下文" }).getAttribute("data-async-state"),
-    ).toBe("error");
-    expect(onCompact).toHaveBeenCalledTimes(1);
-  });
-
-  it("US: the disabled compact button still explains why it is unavailable", async () => {
-    setStats();
-    useNekStatusStore.getState().consumeEvent("s", { type: "compaction_start", reason: "manual" });
-    renderView(<NekUsageIndicatorView sessionKey="s" onCompact={vi.fn()} />);
-    const button = screen.getByRole("button", { name: "压缩上下文" });
-    expect(button.hasAttribute("disabled")).toBe(true);
-    fireEvent.focus(button.closest('[data-slot="disabled-reason-trigger"]')!);
-    expect((await screen.findByRole("tooltip")).textContent).toBe("正在压缩");
+    expect(screen.getByText("输入").nextElementSibling?.textContent).toBe("42k");
+    expect(screen.getByText("缓存读取").nextElementSibling?.textContent).toBe("4k");
   });
 
   it("US: a routine stats refresh only dims the usage bar after a grace delay", () => {

@@ -1,7 +1,5 @@
 import { useMemo } from "react";
-import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { describeAsyncError } from "@/lib/asyncAction.js";
-import { runSessionCompact, useNekStatusStore } from "./store.js";
+import { useNekStatusStore } from "./store.js";
 import {
   ACTION_BUSY,
   type StatusActionHandle,
@@ -9,6 +7,7 @@ import {
   type StatusMessage,
 } from "./controllerTypes.js";
 import { contextLevel, formatTokens, formatUsage } from "./format.js";
+import { useCompactSession } from "./useCompactSession.js";
 
 export interface UsageIndicatorControllerProps {
   sessionKey: string;
@@ -42,7 +41,7 @@ export function useUsageIndicatorController({
 }: UsageIndicatorControllerProps): UsageIndicatorController {
   const status = useNekStatusStore((state) => state.sessions[sessionKey]);
   const stats = status?.stats;
-  const { intl } = useZCodeIntl();
+  const run = useCompactSession(sessionKey, onCompact);
   const request = status?.compactRequest;
   const pending = request?.pending === true;
   const compacting = status?.compaction?.phase === "running";
@@ -57,12 +56,9 @@ export function useUsageIndicatorController({
           : {}),
       pending: pending || compacting,
       error: request?.pending === false ? request.error : undefined,
-      run: () =>
-        runSessionCompact(sessionKey, onCompact, (error) =>
-          describeAsyncError(error, intl.formatMessage({ id: "ui.asyncAction.failed" })),
-        ),
+      run,
     }),
-    [compacting, pending, request, stats, sessionKey, onCompact, intl],
+    [compacting, pending, request, run, stats],
   );
 
   if (!stats) {

@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
+import { cn } from "@/components/lib/utils.js";
 import { AsyncButton } from "@/components/ui/async-button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { StatusActionHandle, StatusMessage } from "./controllerTypes.js";
+import type { ContextLevel } from "./format.js";
 
 export function statusMessageText(
   intl: ReturnType<typeof useZCodeIntl>["intl"],
@@ -25,6 +27,13 @@ interface StatusActionButtonProps {
   ariaLabel?: string;
   variant?: "default" | "outline" | "secondary" | "ghost" | "destructive" | "warning" | "link";
   size?: "default" | "xs" | "sm" | "lg";
+  /** 只显示图标（children）；`label` 作为 tooltip 与可访问名称。 */
+  iconOnly?: boolean;
+  /**
+   * 失败原因写在哪里：`inline`（默认）写在按钮下方，`external` 由所在行自己显示。
+   * 两种情况都不再弹 tooltip，同一条错误只出现一次。
+   */
+  errorPlacement?: "inline" | "external";
   className?: string;
   children?: ReactNode;
 }
@@ -37,6 +46,8 @@ export function StatusActionButton({
   ariaLabel,
   variant,
   size = "sm",
+  iconOnly = false,
+  errorPlacement = "inline",
   className,
   children,
 }: StatusActionButtonProps) {
@@ -48,22 +59,23 @@ export function StatusActionButton({
     ? "default"
     : (variant ?? (action.destructive ? "destructive" : "ghost"));
   return (
-    <span className="inline-flex min-w-0 flex-col items-start gap-1">
+    <span className="inline-flex min-w-0 flex-col items-end gap-1">
       <AsyncButton
         type="button"
         data-status-action={actionId}
         variant={resolvedVariant}
-        size={size}
+        size={iconOnly ? "icon-sm" : size}
         disabled={disabled}
         disabledReason={disabledReason}
         pending={action.pending}
         error={action.error}
+        errorTooltip={false}
         successFeedback="none"
-        label={shortcut ? label : undefined}
+        label={shortcut || iconOnly ? label : undefined}
         shortcut={shortcut}
         aria-label={ariaLabel ?? label}
         data-primary={action.primary || undefined}
-        className={className}
+        className={cn("rounded-md text-ui-sm", className)}
         icon={children}
         onClick={async (event) => {
           event.stopPropagation();
@@ -72,8 +84,8 @@ export function StatusActionButton({
       >
         {label}
       </AsyncButton>
-      {action.error ? (
-        <span role="alert" className="text-ui-sm text-destructive">
+      {action.error && errorPlacement === "inline" ? (
+        <span role="alert" className="text-ui-sm break-words text-destructive">
           {action.error}
         </span>
       ) : null}
@@ -94,7 +106,8 @@ export function statusToneClass(tone: "neutral" | "success" | "danger" | "muted"
   }
 }
 
-export function usageLevelClass(level: "neutral" | "warning" | "danger"): string {
+/** 上下文占用的文字色：正常时用主文字色，数字本身是这一项的重点。 */
+export function contextTextClass(level: ContextLevel): string {
   switch (level) {
     case "warning":
       return "text-warning";
@@ -102,5 +115,16 @@ export function usageLevelClass(level: "neutral" | "warning" | "danger"): string
       return "text-destructive";
     case "neutral":
       return "text-foreground";
+  }
+}
+
+export function contextMeterClass(level: ContextLevel): string {
+  switch (level) {
+    case "warning":
+      return "bg-warning";
+    case "danger":
+      return "bg-destructive";
+    case "neutral":
+      return "bg-foreground-subtle";
   }
 }

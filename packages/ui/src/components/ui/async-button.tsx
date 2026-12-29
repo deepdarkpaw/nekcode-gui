@@ -3,6 +3,7 @@
  * - 点击后 loading：spinner 替换图标（无图标时覆盖在文字上），宽度不变，执行期间不能重复提交；
  * - 成功：原位 ✓ 1.5 s（`successFeedback="none"` 时交给调用方 toast）；
  * - 失败：原位错误态（红框 + 警示图标 + 自动弹出的错误 tooltip），按钮恢复可点；
+ *   调用方已在旁边写出原因时传 `errorTooltip={false}`，同一条错误只出现一次；
  * - `disabledReason`：禁用时通过 tooltip 说明原因；
  * - 图标按钮（size=icon*）保持方形，必须提供 `label`（tooltip 名称 + aria-label）。
  *
@@ -42,6 +43,8 @@ export interface AsyncButtonProps extends Omit<ButtonProps, "onClick" | "asChild
   pending?: boolean;
   /** 外部异步错误；用于把受控动作的反馈接入同一按钮外观。 */
   error?: string;
+  /** 失败时是否弹出原因 tooltip（默认是）；原因已在行内显示时关闭。 */
+  errorTooltip?: boolean;
   onSuccess?: () => void;
   onError?: (error: unknown) => void;
 }
@@ -90,6 +93,7 @@ export function AsyncButton({
   successFeedback = "check",
   pending: externalPending = false,
   error: externalError,
+  errorTooltip = true,
   onSuccess,
   onError,
   className,
@@ -117,6 +121,7 @@ export function AsyncButton({
   // 无图标的文字按钮：状态图标覆盖在文字上，文字保持占位，宽度不变。
   const overlay = !iconOnly && !icon && (isPending || state.status === "success");
   const errorMessage = state.status === "error" ? state.message : undefined;
+  const tooltipError = errorTooltip ? errorMessage : undefined;
 
   const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
     if (isPending) {
@@ -130,11 +135,11 @@ export function AsyncButton({
     <ActionTooltip
       label={label}
       shortcut={shortcut}
-      description={errorMessage}
+      description={tooltipError}
       disabled={disabled}
       disabledReason={disabledReason}
-      open={errorMessage ? tooltipOpen : undefined}
-      onOpenChange={errorMessage ? setTooltipOpen : undefined}
+      open={tooltipError ? tooltipOpen : undefined}
+      onOpenChange={tooltipError ? setTooltipOpen : undefined}
     >
       <Button
         {...buttonProps}
@@ -157,7 +162,7 @@ export function AsyncButton({
         <span role="status" className="sr-only">
           {state.status === "success"
             ? intl.formatMessage({ id: "ui.asyncAction.succeeded" })
-            : (errorMessage ?? "")}
+            : (tooltipError ?? "")}
         </span>
       </Button>
     </ActionTooltip>

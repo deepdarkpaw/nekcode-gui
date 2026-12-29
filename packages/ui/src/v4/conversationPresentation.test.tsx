@@ -19,6 +19,8 @@ import { buildConversationTurnRenderUnits } from "./conversationTurnRenderUnits.
 import { ConversationTurnGroup } from "./ConversationTurnGroup.js";
 import { buildFileChangeGroup } from "@/ToolCallBlocks/fileChangeGroup.js";
 import { toolCallRowToLegacyNode } from "./toolCallRowAdapter.js";
+import { ConversationRowView } from "./ConversationRowView.js";
+import { findDockedCompactionRowId } from "./conversationRowContext.js";
 import { ConversationShareReadonlyTimeline } from "./ConversationShareReadonlyTimeline.js";
 import { useFoldStore } from "@/lib/foldState.js";
 
@@ -1080,4 +1082,33 @@ it("thinking merge stops at tools, interruption and turn boundaries; hidden reas
     row: { state: "streaming" },
     key: "row:1",
   });
+});
+
+it("keeps only the compaction shown by the status dock out of the timeline", () => {
+  const earlier = marker(1, { type: "compact", origin: "manual", status: "failed" });
+  const current = marker(2, { type: "compact", origin: "manual", status: "running" });
+  expect(findDockedCompactionRowId([earlier, current, assistantTextRow(3)])).toBe(2);
+  expect(
+    findDockedCompactionRowId([
+      earlier,
+      marker(2, { type: "compact", origin: "auto", status: "success" }),
+    ]),
+  ).toBeUndefined();
+
+  const context = {
+    workspacePath: "/project",
+    theme: "light" as const,
+    codePreviewSettings: DEFAULT_CODE_PREVIEW_SETTINGS,
+    dockedCompactionRowId: 2,
+  };
+  render(
+    <ZCodeIntlProvider initialLocale="zh-CN">
+      <TooltipProvider>
+        <ConversationRowView row={earlier} context={context} />
+        <ConversationRowView row={current} context={context} />
+      </TooltipProvider>
+    </ZCodeIntlProvider>,
+  );
+  expect(screen.getByText("上下文压缩失败")).toBeTruthy();
+  expect(screen.queryByText("正在压缩上下文")).toBeNull();
 });

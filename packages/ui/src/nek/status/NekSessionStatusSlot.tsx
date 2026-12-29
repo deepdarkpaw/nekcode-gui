@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { AttachmentRef } from "@zcode/shared/zcode-protocol-v4";
-import { XIcon } from "lucide-react";
-import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useNekStatusActions, type NekStatusActions } from "@/nek/statusFeed/statusActions.js";
 import { useNekStatusStore } from "./store.js";
@@ -40,6 +38,13 @@ export interface NekSessionStatusSlotProps {
   callbacks: NekSessionStatusCallbacks;
 }
 
+const DRAWER_LABEL_IDS: Record<StatusDrawerKind, string> = {
+  todo: "nek.status.todo.pending",
+  subagent: "settings.nek.project.resource.agents",
+  queue: "nek.status.queue.followUp",
+  usage: "nek.status.usage.totals",
+};
+
 interface NekStatusDockProps {
   sessionKey: string;
   callbacks: NekSessionStatusCallbacks;
@@ -53,7 +58,6 @@ function NekStatusDock({ sessionKey, callbacks, statusActions }: NekStatusDockPr
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const triggerRefs = useRef<Partial<Record<StatusDrawerKind, HTMLButtonElement | null>>>({});
   const drawerId = `nek-status-drawer-${useId().replaceAll(":", "")}`;
-  const drawerTitleId = `${drawerId}-title`;
 
   const hasTodo = Boolean(status?.todos.length);
   const hasSubagents = Boolean(status && countSubagents(status) > 0);
@@ -125,7 +129,6 @@ function NekStatusDock({ sessionKey, callbacks, statusActions }: NekStatusDockPr
     ) : activeDrawer === "subagent" ? (
       <NekSubagentStatusSection
         sessionKey={sessionKey}
-        defaultOpen
         onStop={callbacks.onStopSubagent}
         onOpenTranscript={callbacks.onFocusSubagent}
       />
@@ -145,70 +148,63 @@ function NekStatusDock({ sessionKey, callbacks, statusActions }: NekStatusDockPr
     ) : null;
 
   return (
-    <div data-status-view="session-status-slot" className="flex min-w-0 flex-col gap-1.5">
-      <div data-status-view="critical-statuses" className="flex min-w-0 flex-col gap-1.5">
-        <NekRetryBannerView
-          sessionKey={sessionKey}
-          abortRetry={statusActions.abortRetry}
-          abort={statusActions.abort}
-        />
-        <NekCompactionBannerView
-          key={sessionKey}
-          sessionKey={sessionKey}
-          abortCompaction={statusActions.abortCompaction}
-        />
-      </div>
-      {hasTelemetry ? (
-        <NekStatusTelemetryBar
-          activeDrawer={activeDrawer}
-          drawerId={drawerId}
-          onToggleDrawer={toggleDrawer}
-          registerTrigger={registerTrigger}
-          sessionKey={sessionKey}
-          status={status}
-          compact={statusActions.compact}
-        />
-      ) : null}
-      {activeDrawer ? (
+    // 状态托盘：左右各缩进 12px，底边伸到输入框背后，两者读成一个整体，不再是几张叠放的卡片。
+    // 外层铺不透明底色，时间线从后面滚过时不会从两侧缩进处露出来。
+    // 输入框被交互卡片隐藏时（aria-hidden）没有东西盖住底边，收回伸出的部分。
+    <div
+      data-status-view="session-status-slot"
+      className="group/dock -mb-4 min-w-0 bg-background px-3 has-[+[aria-hidden=true]]:mb-0"
+    >
+      <div className="@container/dock min-w-0 divide-y divide-border rounded-xl border border-border bg-dock pb-4 group-has-[+[aria-hidden=true]]/dock:pb-0">
         <div
-          ref={drawerRef}
-          id={drawerId}
-          role="region"
-          tabIndex={-1}
-          aria-labelledby={drawerTitleId}
-          data-status-view="status-drawer"
-          data-status-drawer={activeDrawer}
-          onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
-            event.preventDefault();
-            event.stopPropagation();
-            closeDrawer(activeDrawer);
-          }}
-          className="min-w-0 rounded-xl border border-popover-border bg-popover p-2 shadow-md outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused/30"
+          data-status-view="critical-statuses"
+          className="min-w-0 divide-y divide-border empty:hidden"
         >
-          <div className="flex min-w-0 items-center gap-2 px-1 pb-1.5">
-            <h2
-              id={drawerTitleId}
-              className="min-w-0 flex-1 truncate text-ui-sm font-medium text-foreground"
-            >
-              {intl.formatMessage({ id: "nek.status.dock.drawerTitle" })}
-            </h2>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              data-status-action="closeDrawer"
-              aria-label={intl.formatMessage({ id: "nek.status.dock.close" })}
-              title={intl.formatMessage({ id: "nek.status.dock.close" })}
-              className="size-7 rounded-md"
-              onClick={() => closeDrawer(activeDrawer)}
-            >
-              <XIcon aria-hidden="true" className="size-3.5" />
-            </Button>
-          </div>
-          <div className="min-h-0 max-h-80 overflow-y-auto">{drawerContent}</div>
+          <NekRetryBannerView
+            sessionKey={sessionKey}
+            abortRetry={statusActions.abortRetry}
+            abort={statusActions.abort}
+          />
+          <NekCompactionBannerView
+            key={sessionKey}
+            sessionKey={sessionKey}
+            abortCompaction={statusActions.abortCompaction}
+            compact={statusActions.compact}
+          />
         </div>
-      ) : null}
+        {/* 详情在常驻条上方展开：触发它的按钮留在原位，再点一次即可收起。 */}
+        {activeDrawer ? (
+          <div
+            ref={drawerRef}
+            id={drawerId}
+            role="region"
+            tabIndex={-1}
+            aria-label={intl.formatMessage({ id: DRAWER_LABEL_IDS[activeDrawer] })}
+            data-status-view="status-drawer"
+            data-status-drawer={activeDrawer}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              event.stopPropagation();
+              closeDrawer(activeDrawer);
+            }}
+            className="max-h-80 min-w-0 overflow-y-auto rounded-t-xl p-1.5 outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused/30"
+          >
+            {drawerContent}
+          </div>
+        ) : null}
+        {hasTelemetry ? (
+          <NekStatusTelemetryBar
+            activeDrawer={activeDrawer}
+            drawerId={drawerId}
+            onToggleDrawer={toggleDrawer}
+            registerTrigger={registerTrigger}
+            sessionKey={sessionKey}
+            status={status}
+            compact={statusActions.compact}
+          />
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -232,6 +228,7 @@ export function NekSessionStatusSlot({ sessionKey, callbacks }: NekSessionStatus
       status.queue.followUp.length > 0 ||
       status.retry !== null ||
       status.compaction !== null ||
+      status.compactRequest !== undefined ||
       status.stats !== undefined,
     );
   });

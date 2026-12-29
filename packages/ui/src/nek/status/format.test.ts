@@ -5,11 +5,11 @@ import {
   formatContextPercent,
   formatUsage,
   getRunningSubagents,
-  retryErrorSummary,
   retryRemainingMs,
   retryRemainingSeconds,
   subagentElapsedMs,
   subagentMetaParts,
+  summarizeStatusError,
 } from "./format.js";
 
 describe("status formatting", () => {
@@ -76,9 +76,24 @@ describe("status formatting", () => {
 
   it("RT-5 and RT-6: summarizes first-line errors and preserves full detail separately", () => {
     const long = `${"x".repeat(220)}\nsecond line`;
-    expect(retryErrorSummary(long)).toHaveLength(200);
-    expect(retryErrorSummary(long).endsWith("…")).toBe(true);
-    expect(retryErrorSummary("first\nsecond")).toBe("first");
+    expect(summarizeStatusError(long)).toHaveLength(200);
+    expect(summarizeStatusError(long).endsWith("…")).toBe(true);
+    expect(summarizeStatusError("first\nsecond")).toBe("first");
+  });
+
+  it.each([
+    [
+      'nek compact failed: Summarization failed: 400: {"message":"Missing session ID.","type":"invalid_request_error"}',
+      "Missing session ID.",
+    ],
+    ['529: {"type":"error","error":{"message":"Overloaded"}}', "Overloaded"],
+    ['{"error":"quota exceeded"}', "quota exceeded"],
+    ["Compaction failed: Summarization failed: 连接已断开", "连接已断开"],
+    ["Error: unexpected token {x} in config", "unexpected token {x} in config"],
+    ["Summarization failed: ", "Summarization failed:"],
+    ["", ""],
+  ])("summarizes %j without its RPC wrappers or JSON envelope", (raw, expected) => {
+    expect(summarizeStatusError(raw)).toBe(expected);
   });
 
   it("RT-2: calculates countdown milliseconds and ceiling seconds", () => {
