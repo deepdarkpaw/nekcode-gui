@@ -49,6 +49,7 @@ import {
   TaskGroupColorMark,
 } from "@/workspace-grouped-tasks/shared.js";
 import type { TaskGroupMenuItem } from "@/workspace-grouped-tasks/shared.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 export function GroupItem({
   node,
@@ -598,8 +599,8 @@ export function GroupItem({
                 <button
                   type="button"
                   className={TASK_GROUP_TITLE_CLASS}
-                  title={displayTitle}
                   aria-label={displayTitle}
+                  {...overflowTitle(displayTitle)}
                 >
                   {displayTitle}
                 </button>

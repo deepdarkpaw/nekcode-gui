@@ -693,6 +693,41 @@ body {
   }
 }
 
+/* 思考等级升到最高档：光环从大脑向外扩出一次后静止（ThoughtLevelIcon）。 */
+.thought-level-peak {
+  transform-origin: center;
+  animation: thought-level-peak 320ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+@keyframes thought-level-peak {
+  from {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+}
+
+/* 压缩中的上下文占用条：亮段从右往左扫，方向对应占用变小（NekContextEntry）。 */
+.context-meter-compacting {
+  animation: context-meter-compacting 1.4s ease-in-out infinite;
+}
+
+@keyframes context-meter-compacting {
+  from {
+    transform: translateX(200%);
+  }
+
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thought-level-peak,
+  .context-meter-compacting {
+    animation: none;
+  }
+}
+
 @keyframes zcode-draft-prompt-waterfall {
   from {
     opacity: 0;

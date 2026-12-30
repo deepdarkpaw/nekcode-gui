@@ -1,20 +1,14 @@
-import type { ReactNode } from "react";
-import { BotIcon, ListChecksIcon, ListIcon } from "lucide-react";
+import { BotIcon, ListChecksIcon, ListIcon, type LucideIcon } from "lucide-react";
 import { cn } from "@/components/lib/utils.js";
-import { ActionTooltip } from "@/components/ui/action-tooltip.js";
-import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import type { ContextLevel } from "./format.js";
-import { useUsageIndicatorController } from "./useUsageIndicatorController.js";
-import {
-  contextMeterClass,
-  contextTextClass,
-  renderStatusMessage,
-  statusMessageText,
-} from "./viewPrimitives.js";
+import type { NekStatusActions } from "@/nek/statusFeed/statusActions.js";
+import { NekCompactionBannerView } from "./NekCompactionBannerView.js";
+import { NekContextEntry } from "./NekContextEntry.js";
+import { NekRetryBannerView } from "./NekRetryBannerView.js";
+import type { StatusDrawerControl, StatusDrawerKind } from "./statusDrawer.js";
+import { StatusMetricButton } from "./StatusMetricButton.js";
+import { compactionFailure, isCompacting } from "./useCompactionController.js";
 import type { NekSessionStatus } from "./types.js";
-
-export type StatusDrawerKind = "todo" | "subagent" | "queue" | "usage";
 
 export function countSubagents(status: NekSessionStatus): number {
   const knownIds = new Set(status.subagents.order);
@@ -31,218 +25,131 @@ function todoCounts(status: NekSessionStatus): { completed: number; total: numbe
   };
 }
 
-/** 窄栏先让出图标，保证几项指标仍在同一行。 */
-const METRIC_ICON_CLASS = "hidden size-3.5 shrink-0 @sm/dock:block";
+/** 同一行还要放什么：平时没有；`notice` 是重试或失败提示，`progress` 是压缩进度。 */
+type MetricCompany = "none" | "notice" | "progress" | "both";
 
-interface StatusMetricButtonProps {
-  active: boolean;
-  drawerId: string;
-  icon?: ReactNode;
-  kind: StatusDrawerKind;
-  /** 完整文案：可访问名称与悬停提示；未传 children 时也是可见文字。 */
-  label: string;
-  onClick: (kind: StatusDrawerKind) => void;
-  setRef: (element: HTMLButtonElement | null) => void;
-  children?: ReactNode;
+/**
+ * 宽度不够时名称先让位，只留图标和数字，全称由悬停提示补全。
+ * 提示在窄栏里另起一行，指标不必再缩；压缩进度始终留在这一行，窄栏正是要缩的时候。
+ */
+const METRIC_CLASS: Record<MetricCompany, { icon: string; label: string; count: string }> = {
+  none: { icon: "hidden @sm/dock:block", label: "", count: "hidden" },
+  notice: {
+    icon: "hidden @sm/dock:block",
+    label: "@xl/dock:hidden @4xl/dock:inline",
+    count: "hidden @xl/dock:inline @4xl/dock:hidden",
+  },
+  progress: { icon: "", label: "hidden @lg/dock:inline", count: "@lg/dock:hidden" },
+  both: { icon: "", label: "hidden @4xl/dock:inline", count: "@4xl/dock:hidden" },
+};
+
+function metricCompany(hasNotice: boolean, compacting: boolean): MetricCompany {
+  if (hasNotice) return compacting ? "both" : "notice";
+  return compacting ? "progress" : "none";
 }
 
-function StatusMetricButton({
-  active,
-  drawerId,
-  icon,
+function CountMetric({
+  company,
+  count,
+  drawer,
+  icon: Icon,
   kind,
   label,
-  onClick,
-  setRef,
-  children,
-}: StatusMetricButtonProps) {
+}: {
+  company: MetricCompany;
+  count: string;
+  drawer: StatusDrawerControl;
+  icon: LucideIcon;
+  kind: StatusDrawerKind;
+  label: string;
+}) {
+  const classes = METRIC_CLASS[company];
   return (
-    <Button
-      ref={setRef}
-      type="button"
-      variant="ghost"
-      size="sm"
-      data-status-metric={kind}
-      aria-controls={drawerId}
-      aria-expanded={active}
-      aria-label={label}
-      title={label}
-      className="max-w-full min-w-0 shrink gap-1.5 rounded-md px-2 text-ui-sm tabular-nums text-foreground-subtle"
-      onClick={() => onClick(kind)}
-    >
-      {icon}
-      {children ?? <span className="min-w-0 truncate">{label}</span>}
-    </Button>
-  );
-}
-
-/** 上下文占用条：正常为中性色，接近上限才用警告色和危险色。 */
-function ContextMeter({ percent, level }: { percent: number; level: ContextLevel }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="hidden h-1 w-12 shrink-0 overflow-hidden rounded-full bg-selected @sm/dock:block"
-    >
-      <span
-        className={cn("block h-full rounded-full", contextMeterClass(level))}
-        style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
-      />
-    </span>
-  );
-}
-
-interface NekUsageCompactEntryProps {
-  active: boolean;
-  drawerId: string;
-  onCompact: () => Promise<void>;
-  onToggleDrawer: (kind: StatusDrawerKind) => void;
-  sessionKey: string;
-  setRef: (element: HTMLButtonElement | null) => void;
-}
-
-function NekUsageCompactEntry({
-  active,
-  drawerId,
-  onCompact,
-  onToggleDrawer,
-  sessionKey,
-  setRef,
-}: NekUsageCompactEntryProps) {
-  const { intl } = useZCodeIntl();
-  const { view, actions } = useUsageIndicatorController({ sessionKey, onCompact });
-  if (view.state !== "ready") return null;
-  const { context, level } = view;
-  const contextSummary =
-    context.percent === null
-      ? intl.formatMessage({ id: context.hintId })
-      : statusMessageText(intl, context.summary);
-  const label = intl.formatMessage({ id: "nek.status.dock.usage" }, { summary: contextSummary });
-  const compact = actions.compact;
-  return (
-    <div className="ml-auto flex min-w-0 items-center">
-      <StatusMetricButton
-        active={active}
-        drawerId={drawerId}
-        kind="usage"
-        label={label}
-        onClick={onToggleDrawer}
-        setRef={setRef}
-      >
-        {context.percent === null ? undefined : (
-          <>
-            <span className="truncate">
-              {intl.formatMessage({ id: "nek.status.dock.context" })}
-            </span>
-            <ContextMeter percent={context.percent} level={level} />
-            <span className={contextTextClass(level)}>{context.percent}%</span>
-            <span className="hidden @lg/dock:inline">
-              {context.tokens} / {context.window}
-            </span>
-          </>
-        )}
-      </StatusMetricButton>
-      {/* 进度与失败由上方的压缩状态行显示，这里只负责发起，不再叠加 spinner 和错误文字。 */}
-      <ActionTooltip
-        disabled={!compact.enabled}
-        disabledReason={renderStatusMessage(intl, compact.disabledReason)}
-      >
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-status-action="compact"
-          aria-label={intl.formatMessage({ id: "nek.status.usage.compact" })}
-          disabled={!compact.enabled}
-          className="rounded-md text-ui-sm"
-          onClick={() => void compact.run()}
-        >
-          {intl.formatMessage({ id: "nek.status.usage.compactShort" })}
-        </Button>
-      </ActionTooltip>
-    </div>
+    <StatusMetricButton drawer={drawer} kind={kind} label={label}>
+      <Icon aria-hidden="true" className={cn("size-3.5 shrink-0", classes.icon)} />
+      <span className={cn("min-w-0 truncate", classes.label)}>{label}</span>
+      <span className={classes.count}>{count}</span>
+    </StatusMetricButton>
   );
 }
 
 interface NekStatusTelemetryBarProps {
-  activeDrawer: StatusDrawerKind | null;
-  drawerId: string;
-  onToggleDrawer: (kind: StatusDrawerKind) => void;
-  registerTrigger: (kind: StatusDrawerKind, element: HTMLButtonElement | null) => void;
+  drawer: StatusDrawerControl;
   sessionKey: string;
   status: NekSessionStatus;
-  compact: () => Promise<void>;
+  statusActions: NekStatusActions;
 }
 
+/** 托盘的常驻条：指标、瞬态提示、上下文占用与压缩都在这一行里。 */
 export function NekStatusTelemetryBar({
-  activeDrawer,
-  drawerId,
-  onToggleDrawer,
-  registerTrigger,
+  drawer,
   sessionKey,
   status,
-  compact,
+  statusActions,
 }: NekStatusTelemetryBarProps) {
   const { intl } = useZCodeIntl();
   const { completed, total } = todoCounts(status);
   const queueCount = status.queue.steering.length + status.queue.followUp.length;
   const subagentCount = countSubagents(status);
-  const todoLabel = intl.formatMessage({ id: "nek.status.dock.todo" }, { completed, total });
-  const subagentLabel = intl.formatMessage(
-    { id: "nek.status.dock.subagents" },
-    { count: subagentCount },
-  );
-  const queueLabel = intl.formatMessage({ id: "nek.status.dock.queue" }, { count: queueCount });
+  const hasNotice = status.retry !== null || compactionFailure(status) !== undefined;
+  const company = metricCompany(hasNotice, isCompacting(status));
 
   return (
     <section
       data-status-view="telemetry-bar"
-      role="toolbar"
+      role="group"
       aria-label={intl.formatMessage({ id: "nek.status.dock.label" })}
-      className="flex min-h-8 min-w-0 flex-wrap items-center gap-0.5 px-1.5 py-1"
+      className="flex min-h-8 min-w-0 flex-wrap items-center gap-0.5 px-1.5 py-1 @xl/dock:flex-nowrap"
     >
       {status.todos.length > 0 ? (
-        <StatusMetricButton
-          active={activeDrawer === "todo"}
-          drawerId={drawerId}
-          icon={<ListChecksIcon aria-hidden="true" className={METRIC_ICON_CLASS} />}
+        <CountMetric
+          company={company}
+          count={`${completed}/${total}`}
+          drawer={drawer}
+          icon={ListChecksIcon}
           kind="todo"
-          label={todoLabel}
-          onClick={onToggleDrawer}
-          setRef={(element) => registerTrigger("todo", element)}
+          label={intl.formatMessage({ id: "nek.status.dock.todo" }, { completed, total })}
         />
       ) : null}
       {subagentCount > 0 ? (
-        <StatusMetricButton
-          active={activeDrawer === "subagent"}
-          drawerId={drawerId}
-          icon={<BotIcon aria-hidden="true" className={METRIC_ICON_CLASS} />}
+        <CountMetric
+          company={company}
+          count={String(subagentCount)}
+          drawer={drawer}
+          icon={BotIcon}
           kind="subagent"
-          label={subagentLabel}
-          onClick={onToggleDrawer}
-          setRef={(element) => registerTrigger("subagent", element)}
+          label={intl.formatMessage({ id: "nek.status.dock.subagents" }, { count: subagentCount })}
         />
       ) : null}
       {queueCount > 0 ? (
-        <StatusMetricButton
-          active={activeDrawer === "queue"}
-          drawerId={drawerId}
-          icon={<ListIcon aria-hidden="true" className={METRIC_ICON_CLASS} />}
+        <CountMetric
+          company={company}
+          count={String(queueCount)}
+          drawer={drawer}
+          icon={ListIcon}
           kind="queue"
-          label={queueLabel}
-          onClick={onToggleDrawer}
-          setRef={(element) => registerTrigger("queue", element)}
+          label={intl.formatMessage({ id: "nek.status.dock.queue" }, { count: queueCount })}
         />
       ) : null}
-      {status.stats ? (
-        <NekUsageCompactEntry
-          sessionKey={sessionKey}
-          onCompact={compact}
-          active={activeDrawer === "usage"}
-          drawerId={drawerId}
-          onToggleDrawer={onToggleDrawer}
-          setRef={(element) => registerTrigger("usage", element)}
-        />
-      ) : null}
+      <NekRetryBannerView
+        drawer={drawer}
+        sessionKey={sessionKey}
+        abortRetry={statusActions.abortRetry}
+        abort={statusActions.abort}
+      />
+      <NekCompactionBannerView
+        drawer={drawer}
+        sessionKey={sessionKey}
+        abortCompaction={statusActions.abortCompaction}
+        compact={statusActions.compact}
+      />
+      <NekContextEntry
+        condensed={hasNotice}
+        drawer={drawer}
+        sessionKey={sessionKey}
+        compact={statusActions.compact}
+        abortCompaction={statusActions.abortCompaction}
+      />
     </section>
   );
 }

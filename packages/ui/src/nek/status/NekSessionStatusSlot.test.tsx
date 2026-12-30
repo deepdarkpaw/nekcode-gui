@@ -316,20 +316,27 @@ describe("Nek session status slot wiring", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("CP-8: the compact entry explains why it is disabled while compaction runs", async () => {
+  it("CP-8: compaction runs in place: the compact button swaps to cancel, the meter sweeps", async () => {
+    const abortCompaction = vi.fn().mockResolvedValue(undefined);
     act(() => {
       useNekStatusStore.getState().setStats("s", stats);
       useNekStatusStore
         .getState()
         .consumeEvent("s", { type: "compaction_start", reason: "manual" });
     });
-    setNekStatusActions("s", statusActions());
+    setNekStatusActions("s", statusActions({ abortCompaction }));
     renderView(<NekSessionStatusSlot sessionKey="s" callbacks={callbacks()} />);
-    const button = screen.getByRole("button", { name: "压缩上下文" });
-    expect(button.hasAttribute("disabled")).toBe(true);
-    fireEvent.focus(button.closest('[data-slot="disabled-reason-trigger"]')!);
-    expect((await screen.findByRole("tooltip")).textContent).toBe("正在压缩");
-    expect(screen.getByRole("button", { name: "取消压缩" })).toBeTruthy();
+    // 进行中的压缩不另占一行：「压缩」原位换成「取消」，占用条改为扫动。
+    expect(screen.queryByRole("button", { name: "压缩上下文" })).toBeNull();
+    const cancel = screen.getByRole("button", { name: "取消压缩" });
+    expect(cancel.hasAttribute("disabled")).toBe(false);
+    expect(
+      document.querySelector('[data-status-metric="usage"] .context-meter-compacting'),
+    ).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(cancel);
+    });
+    expect(abortCompaction).toHaveBeenCalledTimes(1);
   });
 
   it("slot: todo open-plan and queue retrieve use the pane callbacks and the feed actions", async () => {

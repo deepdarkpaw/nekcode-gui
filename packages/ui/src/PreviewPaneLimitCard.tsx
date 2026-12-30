@@ -2,6 +2,7 @@ import { FileWarningIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { formatBytes } from "@/lib/displayFormat.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 interface PreviewPaneLimitCardProps {
   fileName: string;
@@ -39,7 +40,7 @@ export function PreviewPaneLimitCard({
           className="mt-0.5 size-5 shrink-0 text-foreground-subtle"
         />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-ui-base font-medium" title={fileName}>
+          <p className="truncate text-ui-base font-medium" {...overflowTitle(fileName)}>
             {fileName}
           </p>
           <p className="mt-1 text-ui-sm text-foreground-subtle">{reason}</p>

@@ -15,6 +15,7 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { formatTokens } from "@/lib/displayFormat.js";
 import { ThinkingLevelBadges } from "../../components/modelControls.js";
 import { SortableList } from "../../components/SortableList.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 const GRID =
   "grid grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_4rem_4rem_minmax(0,1.4fr)_1.5rem_5.5rem] items-center gap-2";
@@ -45,7 +46,7 @@ function ModelRowView({
   return (
     <div className={cn(GRID, "py-1.5 pr-1 text-ui-sm")}>
       <span className="flex min-w-0 items-center gap-1.5">
-        <span className="truncate font-mono text-foreground" title={model.id}>
+        <span className="truncate font-mono text-foreground" {...overflowTitle(model.id)}>
           {model.id}
         </span>
         {isDefault ? (

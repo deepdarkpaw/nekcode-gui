@@ -36,6 +36,10 @@ export function FastModeMenu({
   const label = intl.formatMessage({ id: "chat.toolbar.speed.label" });
   const standard = intl.formatMessage({ id: "chat.toolbar.speed.standard" });
   const current = enabled ? "Fast" : standard;
+  const currentTitle = intl.formatMessage(
+    { id: "chat.toolbar.currentValue" },
+    { label, value: current },
+  );
   const save = async (next: boolean) => {
     if (saving || disabled || enabled === next) return;
     setSaving(true);
@@ -55,7 +59,7 @@ export function FastModeMenu({
   };
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
-      <ControlHintTooltip title={`${label} · ${current}`} open={open ? false : undefined}>
+      <ControlHintTooltip title={currentTitle} label={current} open={open ? false : undefined}>
         <DropdownMenuTrigger asChild>
           <Button
             type="button"
@@ -63,7 +67,7 @@ export function FastModeMenu({
             size="sm"
             disabled={disabled || saving}
             aria-busy={saving}
-            aria-label={`${label} · ${current}`}
+            aria-label={currentTitle}
             data-composer-collapse-priority="2"
             className="group/speed h-7 shrink-0 gap-1 rounded-lg px-1.5 text-ui-base data-[composer-compact=true]:size-7 data-[composer-compact=true]:p-0"
           >

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { PropsWithChildren, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NekSessionStats, NekSubagentRecord } from "@zcode/shared/nek-protocol";
@@ -7,13 +7,41 @@ import { TooltipProvider } from "@/components/ui/tooltip.js";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
 import { resetNekStatusActionRegistry } from "@/nek/statusFeed/statusActions.js";
 import { useNekStatusStore } from "./store.js";
-import { NekCompactionBannerView } from "./NekCompactionBannerView.js";
 import { NekQueueBarView } from "./NekQueueBarView.js";
 import { NekRetryBannerView } from "./NekRetryBannerView.js";
 import { NekRunningSubagentsBarView } from "./NekRunningSubagentsBarView.js";
+import { NekStatusTelemetryBar } from "./NekStatusTelemetryBar.js";
+import type { NekStatusActions } from "@/nek/statusFeed/statusActions.js";
 import { NekSubagentCardView } from "./NekSubagentCardView.js";
 import { NekTodoPanelView } from "./NekTodoPanelView.js";
 import { NekUsageIndicatorView } from "./NekUsageIndicatorView.js";
+import type { StatusDrawerControl, StatusDrawerKind } from "./statusDrawer.js";
+
+function drawerStub(): StatusDrawerControl {
+  let active: StatusDrawerKind | null = null;
+  return {
+    id: "stub-drawer",
+    get active() {
+      return active;
+    },
+    toggle: (kind) => {
+      active = active === kind ? null : kind;
+    },
+    register: () => undefined,
+  };
+}
+
+function telemetryActions(overrides: Partial<NekStatusActions> = {}): NekStatusActions {
+  return {
+    abort: vi.fn(async () => undefined),
+    abortRetry: vi.fn(async () => undefined),
+    abortCompaction: vi.fn(async () => undefined),
+    compact: vi.fn(async () => undefined),
+    clearQueue: vi.fn(async () => ({ steering: ["one"], followUp: [] })),
+    requeue: vi.fn(async () => undefined),
+    ...overrides,
+  };
+}
 
 function wrapper({ children }: PropsWithChildren) {
   return (
@@ -308,7 +336,7 @@ describe("nek status views", () => {
     expect(clearQueue).not.toHaveBeenCalled();
   });
 
-  it("RT and CP: show visible banners and error detail fold", () => {
+  it("RT: a failed retry sits on the constant bar; details open the drawer once", () => {
     useNekStatusStore.getState().consumeEvent("s", {
       type: "auto_retry_start",
       attempt: 1,
@@ -322,27 +350,54 @@ describe("nek status views", () => {
       attempt: 2,
       finalError: "网络错误\n完整诊断",
     });
-    renderView(<NekRetryBannerView sessionKey="s" abortRetry={vi.fn()} abort={vi.fn()} />);
+    const drawer = drawerStub();
+    renderView(
+      <NekRetryBannerView drawer={drawer} sessionKey="s" abortRetry={vi.fn()} abort={vi.fn()} />,
+    );
     expect(screen.getByText("重试 2 次后仍然失败")).toBeTruthy();
     expect(screen.getByText("网络错误")).toBeTruthy();
     expect(document.querySelector("pre")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "详情" }));
-    expect(document.querySelector("pre")?.textContent).toBe("网络错误\n完整诊断");
-    cleanup();
-    useNekStatusStore.getState().reset();
+    expect(drawer.active).toBe("retry");
+  });
+
+  it("CP: a running compaction stays on the constant bar; a failure adds one notice", () => {
+    const drawer = drawerStub();
+    const actions = telemetryActions();
     useNekStatusStore
       .getState()
       .consumeEvent("s", { type: "compaction_start", reason: "threshold" });
     renderView(
-      <NekCompactionBannerView sessionKey="s" abortCompaction={vi.fn()} compact={vi.fn()} />,
+      <NekStatusTelemetryBar
+        drawer={drawer}
+        sessionKey="s"
+        status={useNekStatusStore.getState().sessions.s!}
+        statusActions={actions}
+      />,
     );
+    // 自动压缩是正常进行中：进度原位显示在上下文占用里，不用警告或错误样式，也不加行。
     expect(screen.getByText("上下文接近上限，正在自动压缩")).toBeTruthy();
-    // 自动压缩是正常进行中，不能用警告或错误样式。
-    expect(
-      document
-        .querySelector('[data-status-view="compaction-banner"]')
-        ?.getAttribute("data-status-tone"),
-    ).toBe("progress");
+    expect(document.querySelector('[data-status-view="compaction-banner"]')).toBeNull();
+    expect(document.querySelector(".context-meter-compacting")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "取消压缩" }));
+    expect(actions.abortCompaction).toHaveBeenCalledTimes(1);
+
+    act(() =>
+      useNekStatusStore.getState().consumeEvent("s", {
+        type: "compaction_end",
+        reason: "threshold",
+        aborted: false,
+        willRetry: false,
+        errorMessage: "压缩服务 502",
+      }),
+    );
+    const banner = document.querySelector<HTMLElement>('[data-status-view="compaction-banner"]')!;
+    expect(banner.getAttribute("data-status-tone")).toBe("error");
+    expect(screen.getByText("上下文压缩失败")).toBeTruthy();
+    expect(screen.getByText("压缩服务 502")).toBeTruthy();
+    expect(banner.textContent).not.toContain("{");
+    fireEvent.click(screen.getByRole("button", { name: "详情" }));
+    expect(drawer.active).toBe("compaction");
   });
 
   it("US: lists cumulative usage without a second fold", () => {
@@ -350,7 +405,7 @@ describe("nek status views", () => {
     renderView(<NekUsageIndicatorView sessionKey="s" onCompact={vi.fn()} />);
     const indicator = document.querySelector('[data-status-view="usage-indicator"]');
     expect(indicator?.className).not.toContain("opacity-70");
-    expect(screen.getByText("42% · 84k/200k")).toBeTruthy();
+    expect(screen.getByText("42% 84k / 200k")).toBeTruthy();
     expect(screen.getByText("输入").nextElementSibling?.textContent).toBe("42k");
     expect(screen.getByText("缓存读取").nextElementSibling?.textContent).toBe("4k");
   });

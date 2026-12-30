@@ -51,9 +51,12 @@ function retryMessage(retry: RetryState, now: number): StatusMessage {
   return { id: "nek.status.retry.failed", values: { max: retry.max } };
 }
 
-function errorText(retry: RetryState): string | undefined {
-  if (retry.phase === "waiting" || retry.phase === "retrying") return retry.errorMessage;
-  if (retry.phase === "failed") return retry.finalError;
+/** 这次重试的原始报错全文；还没有原因或正在取消时为空。 */
+export function retryErrorText(retry: RetryState | null): string | undefined {
+  if (retry?.phase === "waiting" || retry?.phase === "retrying") {
+    return retry.errorMessage || undefined;
+  }
+  if (retry?.phase === "failed") return retry.finalError || undefined;
   return undefined;
 }
 
@@ -63,6 +66,12 @@ export function useRetryBannerController({
   abort,
 }: RetryBannerControllerProps): RetryBannerController {
   const retry = useNekStatusStore((state) => state.sessions[sessionKey]?.retry ?? null);
+  // 压缩自己的摘要重试由旁边的「取消」（取消压缩）一起停掉，不再并排放两个作用相同的取消。
+  const stoppedByCompaction = useNekStatusStore(
+    (state) =>
+      retry?.kind === "summarization" &&
+      state.sessions[sessionKey]?.compaction?.phase === "running",
+  );
   const tick = useNekStatusStore((state) => state.tick);
   const clearRetry = useNekStatusStore((state) => state.clearRetry);
   const now = useNowTicker(retry?.phase === "waiting" || retry?.phase === "retrying");
@@ -113,7 +122,7 @@ export function useRetryBannerController({
 
   const cancelRetry: StatusActionHandle = useMemo(
     () => ({
-      visible: retry?.phase === "waiting" || retry?.phase === "retrying",
+      visible: !stoppedByCompaction && (retry?.phase === "waiting" || retry?.phase === "retrying"),
       enabled: (retry?.phase === "waiting" || retry?.phase === "retrying") && !cancelPending,
       ...((retry?.phase === "waiting" || retry?.phase === "retrying") && cancelPending
         ? { disabledReason: ACTION_BUSY }
@@ -126,7 +135,7 @@ export function useRetryBannerController({
         }
       },
     }),
-    [cancelAction, cancelPending, retry],
+    [cancelAction, cancelPending, retry, stoppedByCompaction],
   );
   const dismiss: StatusActionHandle = useMemo(
     () => ({
@@ -149,7 +158,7 @@ export function useRetryBannerController({
       onKeyDown: () => undefined,
     };
   }
-  const error = errorText(retry);
+  const error = retryErrorText(retry);
   return {
     view: {
       visible: true,

@@ -58,6 +58,10 @@ function V4ComposerModeSwitchImpl({
     getModeOptionDisplayLabel(intl, displayProvider, { value: mode.id, name: mode.name });
   if (!selected) return null;
   const Icon = resolveModeOptionIcon(selected.id);
+  const currentTitle = intl.formatMessage(
+    { id: "chat.toolbar.currentValue" },
+    { label: intl.formatMessage({ id: "chat.toolbar.mode.name" }), value: label(selected) },
+  );
   return (
     <div className="flex min-w-0 items-center gap-1">
       <DropdownMenu
@@ -65,7 +69,9 @@ function V4ComposerModeSwitchImpl({
         onOpenChange={(open) => onConfigPickerOpenChange("mode", open)}
       >
         <ControlHintTooltip
-          title={intl.formatMessage({ id: "chat.toolbar.mode.label" })}
+          title={currentTitle}
+          label={label(selected)}
+          visibleTitle={intl.formatMessage({ id: "chat.toolbar.mode.label" })}
           shortcut={modeShortcutLabel}
           open={activeConfigPicker === "mode" ? false : undefined}
         >
@@ -76,7 +82,7 @@ function V4ComposerModeSwitchImpl({
               disabled={disabled}
               data-testid={TID_CHAT_MODE_SELECT_TRIGGER}
               data-composer-collapse-priority="1"
-              aria-label={intl.formatMessage({ id: "chat.toolbar.mode.label" })}
+              aria-label={currentTitle}
               className={cn(
                 "group/mode h-7 gap-1 rounded-lg px-2 text-ui-base data-[composer-compact=true]:w-7 data-[composer-compact=true]:px-0",
               )}

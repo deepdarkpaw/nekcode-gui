@@ -172,6 +172,7 @@ import type { AttachmentPutFn } from "@/v4/composer/attachmentUpload.js";
 import type { ComposerSubmissionConfig } from "@/v4/composer/composerSubmissionConfig.js";
 
 import { resolveAttachableShareContext } from "@/lib/conversationShareContext.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 const MODEL_SELECTION_LOADING_STATE: ModelSelectionState = { status: "loading" };
 
@@ -1910,7 +1911,7 @@ function ConversationComposerImpl({
                       <div className="min-w-0 max-w-40 flex-1">
                         <span
                           className="block truncate text-ui-base font-medium text-foreground"
-                          title={attachment.filename}
+                          {...overflowTitle(attachment.filename)}
                         >
                           {attachment.filename}
                         </span>

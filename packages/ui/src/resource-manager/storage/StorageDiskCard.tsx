@@ -9,6 +9,7 @@ import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { formatBytes } from "@/resource-manager/resourceUsageView.js";
 import { storageCategoryTitleId, type StorageLegendItem } from "./storageCategoryPresentation.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 export function StorageDiskCard({
   group,
@@ -32,7 +33,7 @@ export function StorageDiskCard({
     <>
       <div className="flex items-center gap-2 text-ui-base font-medium text-foreground">
         <HardDrive className="size-4 shrink-0 text-foreground-subtle" aria-hidden="true" />
-        <span className="truncate" title={label}>
+        <span className="truncate" {...overflowTitle(label)}>
           {label}
         </span>
       </div>
@@ -99,7 +100,7 @@ export function StorageDiskCard({
             >
               <span
                 className="min-w-0 flex-1 truncate font-mono text-foreground-subtle"
-                title={root.path}
+                {...overflowTitle(root.path)}
               >
                 {root.path}
               </span>

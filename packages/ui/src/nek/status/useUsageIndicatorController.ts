@@ -21,7 +21,7 @@ export interface UsageIndicatorController {
         state: "ready";
         tokens: ReturnType<typeof formatUsage>;
         context:
-          | { percent: null; hintId: "nek.status.usage.afterCompaction" }
+          | { percent: null; labelId: string; hintId: string }
           | {
               percent: number;
               tokens: string;
@@ -66,9 +66,19 @@ export function useUsageIndicatorController({
   }
   const usage = formatUsage(stats);
   const contextUsage = stats.contextUsage;
-  const context =
-    !contextUsage || contextUsage.percent === null
-      ? { percent: null, hintId: "nek.status.usage.afterCompaction" as const }
+  // nek 只在压缩之后、下一次调用之前给出 percent: null；拿不到模型窗口时整个 contextUsage 都没有。
+  const context = !contextUsage
+    ? {
+        percent: null,
+        labelId: "nek.status.usage.unknown",
+        hintId: "nek.status.usage.unknownHint",
+      }
+    : contextUsage.percent === null
+      ? {
+          percent: null,
+          labelId: "nek.status.usage.compacted",
+          hintId: "nek.status.usage.afterCompaction",
+        }
       : {
           percent: Math.round(contextUsage.percent),
           tokens: formatTokens(contextUsage.tokens ?? 0),

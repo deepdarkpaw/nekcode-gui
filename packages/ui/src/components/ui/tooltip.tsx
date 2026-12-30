@@ -5,8 +5,14 @@ import { Tooltip as TooltipPrimitive } from "radix-ui";
 
 import { cn } from "../lib/utils.js";
 
+/**
+ * 悬停要停住才提示，鼠标路过一排按钮时不会连着弹。键盘聚焦由 Radix 立即打开；
+ * 看过一个之后移到旁边的按钮也不再等待（skipDelayDuration）。
+ */
+const TOOLTIP_HOVER_DELAY_MS = 800;
+
 function TooltipProvider({
-  delayDuration = 0,
+  delayDuration = TOOLTIP_HOVER_DELAY_MS,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
   return (

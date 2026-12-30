@@ -30,10 +30,12 @@ interface StatusActionButtonProps {
   /** 只显示图标（children）；`label` 作为 tooltip 与可访问名称。 */
   iconOnly?: boolean;
   /**
-   * 失败原因写在哪里：`inline`（默认）写在按钮下方，`external` 由所在行自己显示。
-   * 两种情况都不再弹 tooltip，同一条错误只出现一次。
+   * 失败原因只出现一次：`inline`（默认）写在按钮下方；`external` 由所在行自己显示；
+   * `tooltip` 弹在按钮上，用于高度固定、行内放不下的单行条。
    */
-  errorPlacement?: "inline" | "external";
+  errorPlacement?: "inline" | "external" | "tooltip";
+  /** 这个按钮会原位顶替刚点过的按钮：双击的第二下不能落到它上面。 */
+  ignoreDoubleClick?: boolean;
   className?: string;
   children?: ReactNode;
 }
@@ -48,6 +50,7 @@ export function StatusActionButton({
   size = "sm",
   iconOnly = false,
   errorPlacement = "inline",
+  ignoreDoubleClick = false,
   className,
   children,
 }: StatusActionButtonProps) {
@@ -69,7 +72,7 @@ export function StatusActionButton({
         disabledReason={disabledReason}
         pending={action.pending}
         error={action.error}
-        errorTooltip={false}
+        errorTooltip={errorPlacement === "tooltip"}
         successFeedback="none"
         label={shortcut || iconOnly ? label : undefined}
         shortcut={shortcut}
@@ -79,6 +82,7 @@ export function StatusActionButton({
         icon={children}
         onClick={async (event) => {
           event.stopPropagation();
+          if (ignoreDoubleClick && event.detail > 1) return;
           await action.run();
         }}
       >

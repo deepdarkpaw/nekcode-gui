@@ -13,6 +13,7 @@ import {
   type QueueBarItem,
 } from "./useQueueBarController.js";
 import { StatusActionButton, renderStatusMessage } from "./viewPrimitives.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 export type NekQueueBarViewProps = QueueBarControllerProps;
 
@@ -136,7 +137,7 @@ export function NekQueueBarView(props: NekQueueBarViewProps) {
                   />
                 ) : (
                   <div
-                    title={item.text}
+                    {...overflowTitle(item.text)}
                     className="line-clamp-4 min-w-0 py-0.5 whitespace-pre-wrap break-words text-ui-base leading-5 text-foreground"
                   >
                     {item.text}

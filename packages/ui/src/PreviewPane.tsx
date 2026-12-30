@@ -1276,9 +1276,6 @@ export function PreviewPane({
               className="shrink-0 rounded-lg text-foreground-subtle hover:text-foreground"
               data-diff-source-preview-trigger
               onClick={handleOpenDiffFilePreview}
-              title={intl.formatMessage({
-                id: "codeViewer.openSourcePreview",
-              })}
               aria-label={intl.formatMessage({
                 id: "codeViewer.openSourcePreview",
               })}

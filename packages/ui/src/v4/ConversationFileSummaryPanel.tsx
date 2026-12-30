@@ -227,7 +227,6 @@ export function ConversationFileSummaryPanel({
             size="sm"
             disabled={!canUndo || previewLoading || applying}
             onClick={handlePreviewRewind}
-            title={intl.formatMessage({ id: "chat.changeSummary.rewind" })}
           >
             {previewLoading || applying ? <Loader2Icon className="animate-spin" /> : <Undo2Icon />}
             <span>{intl.formatMessage({ id: "chat.changeSummary.rewind" })}</span>
@@ -308,9 +307,6 @@ export function ConversationFileSummaryPanel({
                           variant="outline"
                           size="default"
                           aria-label={intl.formatMessage({
-                            id: "chat.changeSummary.review",
-                          })}
-                          title={intl.formatMessage({
                             id: "chat.changeSummary.review",
                           })}
                           disabled={!canReview}

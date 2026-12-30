@@ -7,6 +7,7 @@ import {
   formatConversationShareArtifactType,
   resolveConversationShareWarningMessageId,
 } from "@/lib/conversationShareError.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 interface ConversationShareSuccessDockProps {
   title: string;
@@ -80,7 +81,7 @@ export function ConversationShareSuccessDock({
         <p
           data-testid="conversation-share-result-title"
           className="min-w-0 truncate text-ui-base text-foreground"
-          title={title}
+          {...overflowTitle(title)}
         >
           {title}
         </p>

@@ -41,6 +41,7 @@ import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 import { useRemotePinnedTaskStore } from "@/store/remotePinnedTaskStore.js";
 import { useRemoteTimelineTaskStore } from "@/store/remoteTimelineTaskStore.js";
 import { TaskRenameDialog } from "@/TaskRenameDialog.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 export type { WorkspaceHeaderState, WorkspaceHeaderTitleSectionProps };
 export {
@@ -400,7 +401,7 @@ export function WorkspaceHeaderTitleSection({
           "flex min-w-12 max-w-100 shrink items-center gap-2 truncate text-ui-base font-semibold text-foreground @max-[560px]/workspace-header:max-w-[30vw] @max-[420px]/workspace-header:max-w-[22vw]",
           simplifyForNarrowRemote && "max-md:max-w-[42vw]",
         )}
-        title={activeTaskTitle}
+        {...overflowTitle(activeTaskTitle)}
       >
         <span className="min-w-0 truncate">{activeTaskTitle}</span>
         {/* {activeTaskChangeSummary ? (

@@ -29,6 +29,7 @@ import {
   TaskGroupColorDot,
   TaskGroupColorMark,
 } from "@/workspace-grouped-tasks/shared.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 type StickyGroupNode = Extract<ZCodeGroupedTaskViewNode, { type: "group" }>;
 
@@ -150,7 +151,7 @@ export function StickyGroupHeader({
             <div className="flex min-w-0 flex-1 items-center gap-1">
               <span
                 className="min-w-0 max-w-full truncate rounded-sm px-1 text-left text-foreground"
-                title={displayTitle}
+                {...overflowTitle(displayTitle)}
               >
                 {displayTitle}
               </span>

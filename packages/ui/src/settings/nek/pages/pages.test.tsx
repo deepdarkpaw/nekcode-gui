@@ -32,6 +32,9 @@ function setLocalNekVersion(version: string) {
   return machine;
 }
 
+/** 模型表里的 ID 单元格；详情和撤销提示里的同名文字不算。 */
+const modelIdCell = ["deepseek-chat", { selector: ".truncate.font-mono" }] as const;
+
 describe("ProvidersPage", () => {
   it("lists providers and shows the model table of the selection", async () => {
     render(<ProvidersPage />, { wrapper: env.wrapper });
@@ -43,12 +46,12 @@ describe("ProvidersPage", () => {
 
   it("deletes a model with a 5 s undo toast that restores it in place", async () => {
     render(<ProvidersPage />, { wrapper: env.wrapper });
-    await screen.findByTitle("deepseek-chat");
+    await screen.findByText(...modelIdCell);
     const deleteButtons = screen.getAllByRole("button", { name: "删除模型" });
     await act(async () => {
       fireEvent.click(deleteButtons[0]!);
     });
-    await waitFor(() => expect(screen.queryByTitle("deepseek-chat")).toBeNull());
+    await waitFor(() => expect(screen.queryByText(...modelIdCell)).toBeNull());
     const undo = await screen.findByRole("button", { name: "撤销" });
     await act(async () => {
       fireEvent.click(undo);
@@ -61,7 +64,7 @@ describe("ProvidersPage", () => {
 
   it("fetches models: already-added rows are locked, the primary button counts selections", async () => {
     render(<ProvidersPage />, { wrapper: env.wrapper });
-    await screen.findByTitle("deepseek-chat");
+    await screen.findByText(...modelIdCell);
     fireEvent.click(screen.getAllByRole("button", { name: "获取模型列表" })[0]!);
     const dialog = await screen.findByRole("dialog");
     await within(dialog).findByText("gpt-4.1");
@@ -96,7 +99,7 @@ describe("ProvidersPage", () => {
 
   it("shows the external-change banner while a form has unsaved edits", async () => {
     render(<ProvidersPage />, { wrapper: env.wrapper });
-    await screen.findByTitle("deepseek-chat");
+    await screen.findByText(...modelIdCell);
     fireEvent.click(screen.getByRole("button", { name: "编辑服务商" }));
     const nameInput = await screen.findByLabelText(/名称/);
     fireEvent.change(nameInput, { target: { value: "DeepSeek CN" } });
@@ -482,7 +485,7 @@ describe("AccountsPage v2", () => {
 describe("ProviderFormDialog v2", () => {
   it("clears a saved key with { remove: true } instead of an empty string", async () => {
     render(<ProvidersPage />, { wrapper: env.wrapper });
-    await screen.findByTitle("deepseek-chat");
+    await screen.findByText(...modelIdCell);
     fireEvent.click(screen.getByRole("button", { name: "编辑服务商" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(await within(dialog).findByRole("button", { name: "清除密钥" }));
@@ -500,7 +503,7 @@ describe("ProviderFormDialog v2", () => {
 
   it("tests the edited configuration with the saved key", async () => {
     render(<ProvidersPage />, { wrapper: env.wrapper });
-    await screen.findByTitle("deepseek-chat");
+    await screen.findByText(...modelIdCell);
     fireEvent.click(screen.getByRole("button", { name: "编辑服务商" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(await within(dialog).findByLabelText(/Base URL/), {

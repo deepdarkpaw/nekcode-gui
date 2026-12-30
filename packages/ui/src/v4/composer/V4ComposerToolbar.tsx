@@ -492,6 +492,7 @@ function V4ComposerModelControlsImpl({
           onValueChange={handleModelValueChange}
           disabled={disabled || recoveryPending || modelSelectionState.status !== "ready"}
           tooltipTitle={modelTriggerDisplay.fullLabel}
+          visibleTooltipTitle={intl.formatMessage({ id: "chat.toolbar.model.tooltip" })}
           shortcutLabel={modelShortcutLabel}
           triggerRef={modelTriggerRef}
           open={activeConfigPicker === "model"}

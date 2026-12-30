@@ -39,6 +39,33 @@ const THOUGHT_LEVEL_LABEL_IDS: Record<string, string> = {
   ultra: "chat.toolbar.thoughtLevel.value.ultra",
 };
 
+/**
+ * 已知档位的实心比例。按档位固定而不是按模型折算：同一档换到别的模型，看起来仍然一样多。
+ */
+const THOUGHT_LEVEL_FILL = new Map<string, number>([
+  ["minimal", 0.12],
+  ["low", 0.28],
+  ["medium", 0.46],
+  ["high", 0.64],
+  ["extra-high", 0.82],
+  ["extra_high", 0.82],
+  ["xhigh", 0.82],
+  ["max", 1],
+  ["ultra", 1],
+  ["enable", 1],
+  ["enabled", 1],
+  ["on", 1],
+  ["true", 1],
+]);
+const PEAK_THOUGHT_LEVELS = new Set(["max", "ultra"]);
+
+export interface ThoughtLevelGauge {
+  /** 大脑图标的实心比例，0–1。 */
+  fill: number;
+  /** 最高档：填满之外，外圈再加强调。 */
+  peak: boolean;
+}
+
 function normalizeThoughtLevelText(value: string): string {
   return value.trim().toLowerCase();
 }
@@ -51,8 +78,21 @@ export function thoughtLevelLabelId(value: string): string | undefined {
   return THOUGHT_LEVEL_LABEL_IDS[normalizeThoughtLevelText(value)];
 }
 
-export function isNoThoughtLevel(entry: ThoughtLevelEntry): boolean {
+function isNoThoughtLevel(entry: ThoughtLevelEntry): boolean {
   return NO_THOUGHT_LEVEL_VALUES.has(normalizeThoughtLevelText(entry.value));
+}
+
+/** 未选、失效与关闭都是空的；服务商自定义的档位按它在菜单里的次序折算。 */
+export function getThoughtLevelGauge(
+  entries: readonly ThoughtLevelEntry[],
+  entry: ThoughtLevelEntry | undefined,
+): ThoughtLevelGauge {
+  if (!entry || isNoThoughtLevel(entry)) return { fill: 0, peak: false };
+  const value = normalizeThoughtLevelText(entry.value);
+  const known = THOUGHT_LEVEL_FILL.get(value);
+  if (known !== undefined) return { fill: known, peak: PEAK_THOUGHT_LEVELS.has(value) };
+  const levels = entries.filter((candidate) => !isNoThoughtLevel(candidate));
+  return { fill: (levels.indexOf(entry) + 1) / levels.length, peak: false };
 }
 
 export function getNextThoughtLevelValue(
