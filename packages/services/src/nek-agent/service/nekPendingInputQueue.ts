@@ -214,7 +214,10 @@ export class NekPendingInputController {
    */
   async defer<T>(record: NekSessionRecord, run: (queued: boolean) => Promise<T>): Promise<T> {
     if (this.canSubmitNow(record)) return await run(false);
+    const cancellation = record.inputCancellation;
     return await this.options.withLease(record, async () => {
+      if (record.inputCancellation !== cancellation)
+        throw new NekPendingInputCancelledError("等待期间已取消，消息没有发送；草稿已保留");
       // 取租约是异步的：期间压缩可能已经收口、队列也可能已被排空。
       if (this.canSubmitNow(record)) return await run(false);
       const pending = this.queue.enqueue(this.scopeOf(record), () => run(true)) as Promise<T>;
@@ -231,6 +234,7 @@ export class NekPendingInputController {
 
   /** 撤回该会话的待发送输入：可见失败，绝不迟到重发。已在提交的条目不受影响。 */
   cancel(record: NekSessionRecord, reason: Error): void {
+    record.inputCancellation = (record.inputCancellation ?? 0) + 1;
     this.queue.cancel(record.key, reason);
   }
 

@@ -63,6 +63,8 @@ export interface NekSessionRecord {
    * `state.isCompacting` 接管。
    */
   compactReserved?: boolean;
+  /** Invalidates submissions still waiting for a lease or a live stream drain. */
+  inputCancellation?: number;
   /**
    * 生命周期世代：agent 回合、压缩、手动压缩预约每次推进。
    *
