@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import type {
   NekExtensionUiDialogRequest,
@@ -111,6 +112,48 @@ async function waitFor(predicate: () => boolean, timeoutMs = 500): Promise<void>
     await new Promise((resolve) => setTimeout(resolve, 1));
   }
 }
+
+test("chunked history waits for capacity and rejects missing or corrupt bytes without leaking to live events", async () => {
+  const h = createHarness({ historyPageChunks: true });
+  const live: string[] = [];
+  h.client.onAnyEvent((e) => live.push(e.type));
+  const read = (id: string) => h.client.call({ type: "read_history_page", id });
+  const bad = assert.rejects(read("bad"), /corrupt/);
+  const gap = assert.rejects(read("gap"), /offset/);
+  const good = read("good");
+  assert.equal(h.commands.length, 2);
+  const page = {
+    ok: true,
+    sessionId: "cat",
+    observationCursor: "owned",
+    view: "entries",
+    turns: [],
+    entries: [],
+  };
+  const body = Buffer.from(JSON.stringify(page));
+  const chunk = (id: string, offset: number) =>
+    h.emit({ id, type: "history_page_chunk", offset, data: body.toString("base64") });
+  const end = (id: string, sha256: string) =>
+    h.emit({
+      type: "response",
+      command: "read_history_page",
+      id,
+      success: true,
+      data: { kind: "history_page_end", bytes: body.length, sha256 },
+    });
+  chunk("bad", 0);
+  chunk("gap", 1);
+  end("bad", "unexpected");
+  await Promise.all([bad, gap]);
+  await waitFor(() => h.commands.length === 3);
+  chunk("gap", 0);
+  chunk("good", 0);
+  end("good", createHash("sha256").update(body).digest("hex"));
+  assert.deepEqual(await good, page);
+  assert.equal(h.client.pendingCount, 0);
+  assert.deepEqual(live, []);
+  h.exit();
+});
 
 test("correlates responses by id, not by order", async () => {
   const harness = createHarness({ requestIdPrefix: "t" });

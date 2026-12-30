@@ -1,5 +1,5 @@
 import type { Readable, Writable } from "node:stream";
-import { NekHistoryPageTransfer } from "./nekHistoryPageTransfer.js";
+import { NekHistoryPageAdmission, NekHistoryPageTransfer } from "./nekHistoryPageTransfer.js";
 import { acceptNekResponse, type PendingCall } from "./nekRpcResponses.js";
 import type {
   NekModelReadContext,
@@ -95,6 +95,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export class NekRpcClient {
   private readonly pending = new Map<string, PendingCall>();
+  private readonly historyReads = new NekHistoryPageAdmission();
   private readonly listeners = new Map<string, Set<(event: NekRpcEvent) => void>>();
   private readonly anyListeners = new Set<(event: NekRpcEvent) => void>();
   private readonly exitListeners = new Set<(info: NekRpcProcessExit) => void>();
@@ -181,14 +182,20 @@ export class NekRpcClient {
       this.options.timeouts,
       this.options.defaultTimeoutMs,
     );
-    return withNekReadAdmission(command.type, budget, context, (deadline) =>
-      this.callOnce(command, deadline, context),
-    );
+    const chunked =
+      this.options.historyPageChunks === true &&
+      command.type === "read_history_page" &&
+      (!("view" in command) || command.view !== "summary");
+    return withNekReadAdmission(command.type, budget, context, (deadline) => {
+      const send = () => this.callOnce(command, deadline, chunked, context);
+      return chunked ? this.historyReads.run(deadline, context?.signal, send) : send();
+    });
   }
 
   private async callOnce<C extends NekRpcCommandType>(
     command: NekRpcCommandOfType<C>,
     deadline: number,
+    chunked: boolean,
     context?: NekModelReadContext,
   ): Promise<unknown> {
     context?.signal?.throwIfAborted();
@@ -199,12 +206,6 @@ export class NekRpcClient {
         return;
       }
       if (this.pending.has(id)) return reject(new Error("Duplicate nek RPC request id"));
-      const chunked =
-        this.options.historyPageChunks &&
-        command.type === "read_history_page" &&
-        (!("view" in command) || command.view !== "summary");
-      if (chunked && Array.from(this.pending.values()).filter((p) => p.page).length >= 2)
-        return reject(new Error("History transfer capacity exceeded; retry"));
       const timeoutMs = Math.max(0, deadline - Date.now());
       if (timeoutMs === 0) {
         reject(new NekRpcTimeoutError(command.type, timeoutMs, id));
