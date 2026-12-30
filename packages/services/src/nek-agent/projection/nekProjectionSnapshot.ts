@@ -33,6 +33,25 @@ import { buildSubagentRow } from "./nekRows.js";
  * （control / config / usage / plan / queue / availability）与行之外的公共构造。
  */
 
+/** A projection failure is recoverable but must not erase unrelated control facts. */
+export function historyFaultControl(
+  control: SessionControl,
+  message: string,
+  at: number,
+): SessionControl {
+  return {
+    ...control,
+    phase: "error",
+    lastError: {
+      code: "fault.historyProjection",
+      message,
+      recoverable: true,
+      at,
+      source: "runtime",
+    },
+  };
+}
+
 export function summarizeUsage(
   entries: readonly NekSessionEntry[],
   options: { contextWindow?: number; usedTokens?: number } = {},

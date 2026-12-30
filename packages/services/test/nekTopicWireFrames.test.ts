@@ -85,11 +85,29 @@ test("S3: workspace-config uses the same lossless physical frame budget", () => 
 test("S4: an over-limit snapshot rejects subscription instead of acknowledging a missing frame", async () => {
   const h = harness({
     entries: [
+      entry,
       {
         ...entry,
+        id: "large-answer",
+        parentId: entry.id,
         message: {
-          ...entry.message,
-          content: "x".repeat(PROTOCOL_V4_LIMITS.logicalFrameAssemblyMaxBytes + 1),
+          role: "assistant",
+          timestamp: 2,
+          api: "openai-responses",
+          provider: "mock",
+          model: "mock",
+          stopReason: "stop",
+          usage: {
+            input: 0,
+            output: 1,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 1,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          content: [
+            { type: "text", text: "x".repeat(PROTOCOL_V4_LIMITS.logicalFrameAssemblyMaxBytes + 1) },
+          ],
         },
       },
     ],

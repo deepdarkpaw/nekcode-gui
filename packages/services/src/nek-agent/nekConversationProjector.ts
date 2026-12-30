@@ -26,6 +26,7 @@ import { preserveObservedTiming } from "./projection/nekObservedTiming.js";
 import {
   buildControlState,
   planFromNekState,
+  historyFaultControl,
   readyNekPlan,
   withNekMode,
 } from "./projection/nekProjectionSnapshot.js";
@@ -263,6 +264,7 @@ export class NekConversationProjector {
   }
 
   applyHistoryPreview(preview: LiveHistoryPreview | null): void {
+    if (this.store.historyPreview === preview) return;
     this.store.setLivePreview(preview);
     this.scheduleFlush();
   }
@@ -417,17 +419,7 @@ export class NekConversationProjector {
     const message = error instanceof Error ? error.message : String(error);
     this.logger?.warn("nek bounded history projection failed", message);
     this.store.setState({
-      control: {
-        ...this.store.state.control,
-        phase: "error",
-        lastError: {
-          code: "fault.historyProjection",
-          message,
-          recoverable: true,
-          at: this.now(),
-          source: "runtime",
-        },
-      },
+      control: historyFaultControl(this.store.state.control, message, this.now()),
     });
     this.flushNow();
   }

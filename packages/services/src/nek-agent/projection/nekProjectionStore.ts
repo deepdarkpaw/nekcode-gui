@@ -391,9 +391,7 @@ export class NekProjectionStore {
     this.renderedBytes = replaceRowByteLedger(
       rows,
       this.maxWindowRows,
-      rows.every((row) => row.turnId === rows[0]?.turnId)
-        ? HISTORY_TURN_MAX_BYTES
-        : this.maxWindowBytes,
+      this.maxWindowBytes,
       this.rowBytes,
       previous,
     );
@@ -412,16 +410,15 @@ export class NekProjectionStore {
   /** Evict whole inactive turns; an active live turn that alone exceeds budget fails visibly. */
   private reserveRow(row: ConversationRow, encodedBytes?: number): void {
     const bytes = encodedBytes ?? Buffer.byteLength(JSON.stringify(row), "utf8");
-    const previous = this.rowBytes.get(row.rowId) ?? 0;
+    const growth = bytes - (this.rowBytes.get(row.rowId) ?? 0);
     if (bytes > HISTORY_TURN_MAX_BYTES) throw new Error("nek live turn exceeds 44 MB");
-    while (this.renderedBytes - previous + bytes > this.maxWindowBytes) {
-      if (this.evictInactiveTurn(row.turnId)) continue;
-      if (this.renderedBytes - previous + bytes > HISTORY_TURN_MAX_BYTES)
-        throw new Error("nek live turn exceeds 44 MB");
-      break;
+    while (this.renderedBytes + growth > this.maxWindowBytes) {
+      if (!this.evictInactiveTurn(row.turnId)) break;
     }
+    if (this.renderedBytes + growth > HISTORY_TURN_MAX_BYTES)
+      throw new Error("nek live turn exceeds 44 MB");
     this.rowBytes.set(row.rowId, bytes);
-    this.renderedBytes += bytes - previous;
+    this.renderedBytes += growth;
   }
 
   /** A single running row pins its entire turn, including detached/background work. */

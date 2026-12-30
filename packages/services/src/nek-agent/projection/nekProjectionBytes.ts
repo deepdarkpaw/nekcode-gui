@@ -1,4 +1,5 @@
 import type { ConversationRow, StreamablePath } from "@zcode/shared/zcode-protocol-v4";
+import { HISTORY_TURN_MAX_BYTES } from "../service/nekHistoryRpc.js";
 
 /** Reuse exact byte measurements only for retained, immutable rows; validate before installing the window. */
 export function replaceRowByteLedger(
@@ -15,6 +16,7 @@ export function replaceRowByteLedger(
     return measured ?? Buffer.byteLength(JSON.stringify(row), "utf8");
   });
   const total = sizes.reduce((sum, size) => sum + size, 0);
+  if (rows.every((row) => row.turnId === rows[0]?.turnId)) maxBytes = HISTORY_TURN_MAX_BYTES;
   if (total > maxBytes)
     throw new Error(
       `nek rendered history exceeds ${maxBytes / 1048576} MB; request fewer complete turns`,
