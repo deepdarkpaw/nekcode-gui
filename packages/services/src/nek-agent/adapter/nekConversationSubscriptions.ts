@@ -70,7 +70,8 @@ export class NekConversationSubscriptions {
       ordinal: 0,
       detach: () => {},
     };
-    let firstFrame: ConversationTopicFrame | undefined;
+    // Retain only the identity for the ACK, never a second copy of the initial history.
+    let initialEpoch: string | undefined;
     let initialDelivery: ConversationDeliveryTiming | undefined;
     let initialError: unknown;
     subscription.detach = await this.service.subscribeConversation(binding.sessionKey, (frame) => {
@@ -81,8 +82,9 @@ export class NekConversationSubscriptions {
         frame.payload.snapshot.control.lastError?.code !== "fault.historyProjection"
       )
         return;
-      const deliveryKind = firstFrame ? "online" : "initial";
-      firstFrame ??= frame;
+      const deliveryKind = subscription.ordinal ? "online" : "initial";
+      if (deliveryKind === "initial" && frame.payload.kind === "snapshot")
+        initialEpoch = frame.payload.snapshot.logEpoch;
       try {
         const delivery = this.emit(subscription, { ...frame, topic }, deliveryKind);
         if (deliveryKind === "initial") initialDelivery = delivery;
@@ -96,7 +98,7 @@ export class NekConversationSubscriptions {
       subscription.detach();
       throw initialError;
     }
-    if (firstFrame?.payload.kind !== "snapshot" || !initialDelivery) {
+    if (initialEpoch === undefined || !initialDelivery) {
       subscription.detach();
       throw new Error("nek conversation subscription did not produce an initial snapshot");
     }
@@ -105,7 +107,7 @@ export class NekConversationSubscriptions {
       ack: {
         subscriptionId: subscription.id,
         mode: "snapshot",
-        logEpoch: firstFrame.payload.snapshot.logEpoch,
+        logEpoch: initialEpoch,
         openTiming: {
           version: 1,
           sessionRuntimeState: "warm",

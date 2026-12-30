@@ -1,3 +1,5 @@
+import { PROTOCOL_V4_LIMITS } from "@zcode/shared/zcode-protocol-v4";
+
 // subscribe ACK activation barrier：notification 可能先于 RPC response 抵达 renderer。
 // transport 先按 topic 有界暂存，store 写入 ACK subscriptionId 后显式 activate；
 // 这里只暂存 physical wire；logical assembly 在 ownership 激活后执行。
@@ -111,13 +113,12 @@ export function createAckActivationBarrier<T extends { topic: string; subscripti
       const group = pendingByTopic.get(frame.topic);
       if (!group) return;
       const bytes = encodedBytes(frame);
+      const budget = frame.topic.startsWith("conversation/")
+        ? PROTOCOL_V4_LIMITS.conversationInitialWireMaxBytes
+        : MAX_STAGED_BYTES;
       for (const pending of group) {
         if (pending.overflowReason) continue;
-        if (
-          bytes > MAX_STAGED_BYTES ||
-          pending.frames.length + 1 > MAX_STAGED_FRAMES ||
-          pending.stagedBytes + bytes > MAX_STAGED_BYTES
-        ) {
+        if (pending.frames.length + 1 > MAX_STAGED_FRAMES || pending.stagedBytes + bytes > budget) {
           // 通过 shift 头部来“维持上限”会留下一个看似可激活、
           // 实际缺片的 physical batch。越界必须整批清空并让 subscribe 明确失败。
           pending.frames.length = 0;

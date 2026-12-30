@@ -4,6 +4,7 @@
 import { Emitter, Event as RpcEvent, type Event, type IDisposable } from "@zcode/rpc";
 import {
   V4_WIRE_PROTOCOL_VERSION,
+  PROTOCOL_V4_LIMITS,
   clientHelloSchema,
   conversationTopic,
   sessionsIndexTopic,
@@ -444,9 +445,13 @@ export function createZCodeAgentConnectionScope(
   const stageFrame = (pending: PendingOwnership, frame: RoutedTopicFrame): void => {
     if (pending.overflowReason || pending.invalidatedByRuntimeRestart) return;
     const bytes = frameBytes(frame);
+    const budget =
+      pending.kind === "conversation"
+        ? PROTOCOL_V4_LIMITS.conversationInitialWireMaxBytes
+        : MAX_PENDING_OWNERSHIP_BYTES;
     if (
       pending.frames.length + 1 > MAX_PENDING_OWNERSHIP_FRAMES ||
-      pending.stagedBytes + bytes > MAX_PENDING_OWNERSHIP_BYTES
+      pending.stagedBytes + bytes > budget
     ) {
       // 旧 ACK staging 超限时 shift 最旧帧，会把一个
       // logical frame 变成永久缺片。溢出必须清空整批并显式失败。

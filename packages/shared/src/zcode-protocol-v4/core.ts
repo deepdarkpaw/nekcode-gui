@@ -68,6 +68,8 @@ export const PROTOCOL_V4_LIMITS = {
   logicalFrameAssemblyMaxFragments: 1024,
   logicalFrameAssemblyMaxConcurrent: 32,
   logicalFrameAssemblyMaxStagedBytes: 64 * 1024 * 1024,
+  // Pre-ACK staging retains physical (base64) records, not decoded bytes: 48 MB × 4/3 + envelopes.
+  conversationInitialWireMaxBytes: 66 * 1024 * 1024,
   logicalFrameAssemblyTimeoutMs: 30_000,
   transportEnvelopeIdMaxChars: 256,
   subscriberBufferMaxOps: 500,
