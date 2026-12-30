@@ -108,6 +108,7 @@ export interface NekGuiInfo {
   capabilities?: {
     promptAttachments?: 1;
     historyPages?: 2;
+    historyPageChunks?: 1;
     historyStream?: 1;
     resources?: 1;
     modelScope?: 1;

@@ -1,4 +1,5 @@
 import type { Readable, Writable } from "node:stream";
+import { NekHistoryPageTransfer } from "./nekHistoryPageTransfer.js";
 import type {
   NekModelReadContext,
   NekHistoryResult,
@@ -75,6 +76,7 @@ export interface NekRpcClientOptions {
   closeGraceMs?: number;
   /** stdout 单行上限，默认 {@link NEK_JSONL_MAX_LINE_BYTES}。 */
   maxLineBytes?: number;
+  historyPageChunks?: boolean;
   extensionUi?: NekExtensionUiHandler;
   logger?: NekRpcClientLogger;
   /** 每读到一行 stderr 的回调（转日志用）；环形缓冲总是保留。 */
@@ -87,6 +89,7 @@ export type NekRpcClientState = "open" | "closing" | "closed";
 
 interface PendingCall {
   command: string;
+  page?: NekHistoryPageTransfer;
   timer: ReturnType<typeof setTimeout>;
   detach: () => void;
   resolve: (data: unknown) => void;
@@ -204,6 +207,13 @@ export class NekRpcClient {
         reject(new NekRpcClosedError(`nek RPC client is ${this.stateValue}`));
         return;
       }
+      if (this.pending.has(id)) return reject(new Error("Duplicate nek RPC request id"));
+      const chunked =
+        this.options.historyPageChunks &&
+        command.type === "read_history_page" &&
+        (!("view" in command) || command.view !== "summary");
+      if (chunked && Array.from(this.pending.values()).filter((p) => p.page).length >= 2)
+        return reject(new Error("History transfer capacity exceeded; retry"));
       const timeoutMs = Math.max(0, deadline - Date.now());
       if (timeoutMs === 0) {
         reject(new NekRpcTimeoutError(command.type, timeoutMs, id));
@@ -224,6 +234,7 @@ export class NekRpcClient {
       timer.unref?.();
       this.pending.set(id, {
         command: command.type,
+        page: chunked ? new NekHistoryPageTransfer() : undefined,
         timer,
         detach,
         resolve: (data) => resolve(data as NekRpcResponseDataFor<C>),
@@ -231,7 +242,7 @@ export class NekRpcClient {
       });
       context?.signal?.addEventListener("abort", abort, { once: true });
       try {
-        this.write({ ...command, id });
+        this.write({ ...command, id, ...(chunked ? { chunked: 1 } : {}) });
       } catch (error) {
         detach();
         clearTimeout(timer);
@@ -364,6 +375,20 @@ export class NekRpcClient {
       this.options.logger?.warn("nek stdout record without a type", record);
       return;
     }
+    if (record.type === "history_page_chunk") {
+      if (typeof record.id !== "string") return;
+      const pending = this.pending.get(record.id);
+      if (!pending?.page) return; // A retired read cannot feed live history or another request.
+      try {
+        pending.page.push(record);
+      } catch (error) {
+        this.pending.delete(record.id);
+        clearTimeout(pending.timer);
+        pending.detach();
+        pending.reject(error instanceof Error ? error : new Error(String(error)));
+      }
+      return;
+    }
     if (record.type === "response") {
       this.handleResponse(record);
       return;
@@ -393,7 +418,13 @@ export class NekRpcClient {
     clearTimeout(pending.timer);
     pending.detach();
     if (record.success === true) {
-      pending.resolve(record.data);
+      try {
+        if (pending.page && record.command !== pending.command)
+          throw new Error("History response identity mismatch");
+        pending.resolve(pending.page ? pending.page.finish(record.data) : record.data);
+      } catch (error) {
+        pending.reject(error instanceof Error ? error : new Error(String(error)));
+      }
       return;
     }
     const detail = typeof record.error === "string" ? record.error : "unknown error";

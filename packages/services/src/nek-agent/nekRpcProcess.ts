@@ -64,6 +64,7 @@ export function createNekRpcProcess(options: NekRpcProcessOptions): NekRpcProces
   });
   const client = new NekRpcClient(spawned.handle, {
     ...options.client,
+    historyPageChunks: options.guiInfo.capabilities?.historyPageChunks === 1,
     logger: options.logger,
   });
   return {
