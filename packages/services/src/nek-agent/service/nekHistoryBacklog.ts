@@ -1,5 +1,22 @@
-import type { DecodedHistoryEvent } from "../nekHistoryStreamDecoder.js";
-import { HISTORY_RPC_MAX_BYTES } from "./nekHistoryRpc.js";
+import { NekHistoryStreamError, type DecodedHistoryEvent } from "../nekHistoryStreamDecoder.js";
+import { HISTORY_RPC_MAX_BYTES, historyTargetQuery, historyResult } from "./nekHistoryRpc.js";
+import type { NekSessionRecord } from "./types.js";
+
+type Locator = Extract<DecodedHistoryEvent, { type: "history_entry_appended" }>;
+
+async function readTarget(event: Locator, record: NekSessionRecord, signal: AbortSignal) {
+  if (
+    event.sessionId !== record.sessionId ||
+    (record.path && event.sessionPath !== record.path) ||
+    event.ref.command !== "read_history_page" ||
+    event.ref.sessionPath !== event.sessionPath ||
+    event.ref.aroundEntryId !== event.entryId
+  )
+    throw new NekHistoryStreamError("LOCATOR", "foreign or malformed persisted locator");
+  return historyResult(
+    await record.process!.client.call(historyTargetQuery(event.entryId), { signal }),
+  );
+}
 
 const MAX_BACKLOG = 2 * HISTORY_RPC_MAX_BYTES;
 // Account for the decoded object graph and queue bookkeeping even for tiny control records.
@@ -36,6 +53,30 @@ export class NekHistoryBacklog {
   private peakBytes = 0;
   private peakDepth = 0;
   private waitMs = 0;
+  private lookahead?: { id: string; result: ReturnType<typeof readTarget> };
+  targetInFlight?: string;
+
+  /** A single speculative read, consumed in order; no anchor or cursor is advanced here. */
+  prefetch(record: NekSessionRecord, signal: AbortSignal): void {
+    if (!this.targetInFlight || this.lookahead) return;
+    const next = this.items.find((item) => item.event.type === "history_entry_appended")?.event;
+    if (next?.type !== "history_entry_appended") return;
+    const result = readTarget(next, record, signal);
+    // Keep the original rejection for the ordered consumer, even if the current read is slower.
+    void result.catch(() => {});
+    this.lookahead = { id: next.entryId, result };
+  }
+
+  target(event: Locator, record: NekSessionRecord, signal: AbortSignal) {
+    this.targetInFlight = event.entryId;
+    const read =
+      this.lookahead?.id === event.entryId
+        ? this.lookahead.result
+        : readTarget(event, record, signal);
+    this.lookahead = undefined;
+    this.prefetch(record, signal);
+    return read;
+  }
 
   get length(): number {
     return this.items.length;

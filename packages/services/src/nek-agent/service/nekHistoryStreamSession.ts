@@ -9,64 +9,9 @@ import { prepareHistoryPage } from "./nekHistoryAnchors.js";
 import { NEK_LIFECYCLE_EVENTS } from "./nekSessionEventRouting.js";
 import { NekHistoryBacklog } from "./nekHistoryBacklog.js";
 import type { NekSessionRecord } from "./types.js";
-import {
-  historyResult,
-  HISTORY_RPC_MAX_BYTES,
-  historyTargetQuery,
-  requireHistoryPages,
-} from "./nekHistoryRpc.js";
+import { historyResult, HISTORY_RPC_MAX_BYTES, requireHistoryPages } from "./nekHistoryRpc.js";
 
-/** Input is admitted only with coherent writable history; explicit stop/abort has no such gate. */
-export function assertNekHistoryInputReady(record: NekSessionRecord): void {
-  if (!record.readonly && !record.historyStream?.inputReady)
-    throw new Error(
-      "nek live history is unavailable; retry history synchronization before sending new input",
-    );
-}
-
-interface StreamRuntime {
-  cancel(): void;
-  reconcile(): void;
-  logger?: { warn: (...args: unknown[]) => void };
-}
-
-/** Attach exactly one transport owner to the existing process record. */
-export function attachNekHistoryStream(
-  record: NekSessionRecord,
-  process: NekRpcProcess,
-  route: (event: NekRpcEvent, project?: () => void) => void,
-  runtime: StreamRuntime,
-): void {
-  record.projector?.resetHistoryProcessSeeds();
-  record.readonly = false;
-  record.readonlyIssuer = undefined;
-  const stream = new NekHistoryStreamSession(record, process, route, runtime);
-  record.historyStream = stream;
-  record.detachEvents = process.client.onAnyEvent((event) => stream.accept(event));
-}
-
-/** Bootstrap/recovery wraps the existing source loader, never a second snapshot implementation. */
-export async function loadNekHistoryStream(
-  record: NekSessionRecord,
-  load: () => Promise<void>,
-): Promise<void> {
-  const stream = record.historyStream;
-  const repairing = stream?.failed;
-  try {
-    if (repairing) {
-      await stream.negotiate();
-      await stream.requireRecoveryBoundary();
-    } else await stream?.pause();
-    stream?.assertHealthy();
-    await load();
-    stream?.resume();
-    await stream?.drain();
-    stream?.assertHealthy();
-  } catch (error) {
-    stream?.fail(error);
-    throw error;
-  }
-}
+import { NekHistoryRecovery, type StreamRuntime } from "./nekHistoryRecovery.js";
 
 type FreshSessionReset = Extract<NekHistoryStreamEvent, { type: "history_stream_reset" }>;
 
@@ -79,16 +24,13 @@ type ExpectedPlanSession = {
 export class NekHistoryStreamSession {
   private readonly decoder: NekHistoryStreamDecoder;
   private queue = new NekHistoryBacklog();
-  private targetInFlight?: string;
-  private lookahead?: { id: string; result: ReturnType<NekHistoryStreamSession["readTarget"]> };
   private generation = 0;
   private ready = false;
   private fault?: Error;
-  private probe?: ReturnType<typeof setTimeout>;
+  private readonly recovery: NekHistoryRecovery;
   private disposed = false;
   private pumping?: Promise<void>;
   private negotiating?: Promise<void>;
-  private recovery?: Promise<void>;
   private boundaryDirty = false;
   private readonly seen = new Set<string>();
   private reads = new AbortController();
@@ -103,6 +45,7 @@ export class NekHistoryStreamSession {
     private readonly route: (event: NekRpcEvent, project?: () => void) => void,
     private readonly runtime?: StreamRuntime,
   ) {
+    this.recovery = new NekHistoryRecovery(record, process, runtime);
     this.decoder = new NekHistoryStreamDecoder({
       event: (event) => {
         if (this.fault) return this.routeLifecycle(event);
@@ -134,7 +77,7 @@ export class NekHistoryStreamSession {
   get inputReady(): boolean {
     return (
       this.active &&
-      !this.recovery &&
+      !this.recovery.pending &&
       this.record.projector?.snapshot().control.lastError?.code !== "fault.historyProjection"
     );
   }
@@ -161,69 +104,13 @@ export class NekHistoryStreamSession {
       this.record.projector?.reportHistoryFailure(this.fault);
     }
     // After a wire gap no further envelope is trustworthy. Poll only for liveness, never input.
-    if (this.runtime && this.decoder.isFailed && !this.probe) this.scheduleProbe();
-  }
-  private scheduleProbe(): void {
-    const generation = this.generation;
-    this.probe = setTimeout(async () => {
-      const epoch = this.record.stateEpoch;
-      try {
-        const state = await this.process.client.call({ type: "get_state" });
-        if (generation !== this.generation || epoch !== this.record.stateEpoch) return;
-        this.assertOwner();
-        this.reconcile(state);
-      } catch (error) {
-        this.runtime?.logger?.warn("nek history liveness probe failed", error);
-      } finally {
-        if (
-          generation === this.generation &&
-          this.failed &&
-          !this.disposed &&
-          (this.record.state?.isStreaming ||
-            this.record.state?.isCompacting ||
-            this.record.compactReserved)
-        )
-          this.scheduleProbe();
-      }
-    }, 2000);
-    this.probe.unref();
-  }
-  private reconcile(state: NonNullable<NekSessionRecord["state"]>): void {
-    if (state.sessionId !== this.record.sessionId)
-      throw new NekHistoryStreamError("OWNER", "nek history session changed");
-    this.record.state = state;
-    this.record.compactReserved = false;
-    this.runtime?.reconcile();
+    if (this.decoder.isFailed) this.recovery.watch();
   }
   get active(): boolean {
     return this.ready && !this.failed && !this.disposed;
   }
   async recover(load: () => Promise<void>, projectionFailed = false): Promise<void> {
-    if (this.recovery) return await this.recovery;
-    if (!this.failed && !projectionFailed) return;
-    this.runtime?.cancel();
-    const projector = this.record.projector;
-    projector?.holdHistoryPublication(true);
-    const flight = Promise.resolve()
-      .then(load)
-      .then(() => {
-        this.assertHealthy();
-        if (
-          !this.active ||
-          projector?.snapshot().control.lastError?.code === "fault.historyProjection"
-        )
-          throw new NekHistoryStreamError("RECOVERY", "live history was not restored; retry");
-      })
-      .catch((error) => {
-        this.fail(error);
-        throw error;
-      })
-      .finally(() => {
-        this.recovery = undefined;
-        projector?.holdHistoryPublication(false);
-      });
-    this.recovery = flight;
-    return await flight;
+    return this.recovery.run(this, load, projectionFailed);
   }
   async negotiate(): Promise<void> {
     if (this.negotiating) return await this.negotiating;
@@ -244,8 +131,7 @@ export class NekHistoryStreamSession {
       );
     this.ready = false;
     this.fault = undefined;
-    clearTimeout(this.probe);
-    this.probe = undefined;
+    this.recovery.reset();
     this.generation += 1;
     this.clearQueue();
     this.reads.abort(new Error("history stream renegotiated"));
@@ -320,7 +206,7 @@ export class NekHistoryStreamSession {
   }
   dispose(): void {
     this.disposed = true;
-    clearTimeout(this.probe);
+    this.recovery.reset();
     this.clearExpectedPlanSession();
     this.generation += 1;
     this.reads.abort(new Error("history process retired"));
@@ -333,17 +219,7 @@ export class NekHistoryStreamSession {
   }
   /** Lost semantics cannot be paired across an ongoing response without producer entry IDs. */
   async requireRecoveryBoundary(): Promise<void> {
-    const state = await this.process.client.call(
-      { type: "get_state" },
-      { signal: this.reads.signal },
-    );
-    this.assertHealthy();
-    this.reconcile(state);
-    if (state.isStreaming || state.isCompacting)
-      throw new NekHistoryStreamError(
-        "RECOVERY_ACTIVE",
-        "history transport lost semantic events; the model/compaction is still running unchanged; explicitly retry history after it settles (no input was replayed)",
-      );
+    await this.recovery.requireBoundary(this, this.reads.signal);
   }
   async refreshState(): Promise<void> {
     const generation = this.generation;
@@ -412,7 +288,7 @@ export class NekHistoryStreamSession {
     if (
       event.type === "history_entry_appended" &&
       (this.seen.has(event.entryId) ||
-        this.targetInFlight === event.entryId ||
+        this.queue.targetInFlight === event.entryId ||
         this.queue.records.some(
           (item) =>
             item.event.type === "history_entry_appended" && item.event.entryId === event.entryId,
@@ -430,7 +306,8 @@ export class NekHistoryStreamSession {
       this.routeLifecycle(event);
       return;
     }
-    if (this.targetInFlight && event.type === "history_entry_appended") this.prefetch();
+    if (this.active && event.type === "history_entry_appended")
+      this.queue.prefetch(this.record, this.reads.signal);
     this.pump();
   }
   private pump(): void {
@@ -444,35 +321,6 @@ export class NekHistoryStreamSession {
         this.pumping = undefined;
         if (this.active && this.queue.length) this.pump();
       });
-  }
-  private async readTarget(
-    event: Extract<DecodedHistoryEvent, { type: "history_entry_appended" }>,
-  ) {
-    if (
-      event.sessionId !== this.record.sessionId ||
-      (this.record.path && event.sessionPath !== this.record.path) ||
-      event.ref.command !== "read_history_page" ||
-      event.ref.sessionPath !== event.sessionPath ||
-      event.ref.aroundEntryId !== event.entryId
-    )
-      throw new NekHistoryStreamError("LOCATOR", "foreign or malformed persisted locator");
-    return historyResult(
-      await this.process.client.call(historyTargetQuery(event.entryId), {
-        signal: this.reads.signal,
-      }),
-    );
-  }
-  /** One speculative read only. Validate ownership before I/O, consume results strictly in order. */
-  private prefetch(): void {
-    if (!this.active || this.lookahead) return;
-    const next = this.queue.records.find(
-      (item) => item.event.type === "history_entry_appended",
-    )?.event;
-    if (next?.type !== "history_entry_appended") return;
-    const result = this.readTarget(next);
-    // Keep the original rejection for the ordered consumer, even if the current read is slower.
-    void result.catch(() => {});
-    this.lookahead = { id: next.entryId, result };
   }
   private async run(generation: number): Promise<void> {
     let boundary = false;
@@ -493,12 +341,7 @@ export class NekHistoryStreamSession {
         );
       } else if (event.type === "history_entry_appended") {
         const signal = this.reads.signal;
-        this.targetInFlight = event.entryId;
-        const read =
-          this.lookahead?.id === event.entryId ? this.lookahead.result : this.readTarget(event);
-        this.lookahead = undefined;
-        this.prefetch();
-        const page = await read;
+        const page = await this.queue.target(event, this.record, signal);
         if (!this.current(generation)) return;
         if (page.view !== "target" || page.sessionId !== this.record.sessionId)
           throw new NekHistoryStreamError(
@@ -522,7 +365,7 @@ export class NekHistoryStreamSession {
             expected.started();
           }
         }
-        this.targetInFlight = undefined;
+        this.queue.targetInFlight = undefined;
         boundary = true;
         this.seen.add(event.entryId);
         if (this.seen.size > 4096) this.seen.delete(this.seen.values().next().value!);
@@ -548,8 +391,6 @@ export class NekHistoryStreamSession {
   }
   private clearQueue(): void {
     this.queue = new NekHistoryBacklog();
-    this.lookahead = undefined;
-    this.targetInFlight = undefined;
     this.boundaryDirty = false;
   }
 }
