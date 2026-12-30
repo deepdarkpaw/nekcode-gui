@@ -23,7 +23,8 @@ export function performHandshake(
   timeoutMs = 10_000,
 ): Promise<HandshakeResult> {
   return new Promise((resolve, reject) => {
-    let buffer = "";
+    let buffer = Buffer.alloc(0);
+    let closeDisposable: { dispose(): void } | undefined;
     let stdoutText = "";
     let stderrText = "";
     let settled = false;
@@ -50,55 +51,62 @@ export function performHandshake(
     }, timeoutMs);
 
     const onData = (chunk: Buffer) => {
-      const text = chunk.toString("utf-8");
-      buffer += text;
-      stdoutText = appendLimited(stdoutText, text);
+      // The next record can already be binary RPC. Decode only complete hello lines.
+      buffer = Buffer.concat([buffer, chunk]);
 
       // Process line by line
       while (true) {
         const newlineIdx = buffer.indexOf("\n");
+        if ((newlineIdx === -1 ? buffer.length : newlineIdx) > 65536)
+          return rejectWithDiagnostics("Remote hello line exceeds 64 KB");
         if (newlineIdx === -1) break;
 
-        const line = buffer.slice(0, newlineIdx).trim();
-        buffer = buffer.slice(newlineIdx + 1);
+        const line = buffer.toString("utf8", 0, newlineIdx).trim();
+        stdoutText = appendLimited(stdoutText, line);
+        buffer = buffer.subarray(newlineIdx + 1);
 
         // Try to parse as hello message
         if (line.startsWith("{")) {
+          let rawValue: unknown;
           try {
-            const rawValue = JSON.parse(line);
-            const result = helloMessageSchema.safeParse(rawValue);
-            if (result.success) {
-              if (settled) {
-                return;
-              }
-              settled = true;
-              cleanup();
-
-              // Send ack
-              const ack: HelloAckMessage = {
-                type: "zcode-hello-ack",
-                version: ZCODE_VERSION,
-                clientId,
-              };
-              stream.stdin.write(JSON.stringify(ack) + "\n");
-
-              resolve({
-                hello: result.data as HelloMessage,
-                remaining: buffer.length > 0 ? Buffer.from(buffer, "utf-8") : null,
-              });
-              return;
-            }
-            if (
-              rawValue &&
-              typeof rawValue === "object" &&
-              "type" in rawValue &&
-              (rawValue as { type?: unknown }).type === "zcode-hello"
-            ) {
-              rejectWithDiagnostics(`Invalid zcode-hello: ${formatZodError(result.error)}`);
-              return;
-            }
+            rawValue = JSON.parse(line);
           } catch {
-            // Not JSON, skip (SSH banner line)
+            continue;
+          }
+          const result = helloMessageSchema.safeParse(rawValue);
+          if (result.success) {
+            if (settled) {
+              return;
+            }
+            // Pause until both the framing and RPC listeners are installed.
+            stream.stdout.pause();
+            const ack: HelloAckMessage = {
+              type: "zcode-hello-ack",
+              version: ZCODE_VERSION,
+              clientId,
+            };
+            try {
+              stream.stdin.write(JSON.stringify(ack) + "\n");
+            } catch (error) {
+              return rejectWithDiagnostics(`Remote hello ACK failed: ${String(error)}`);
+            }
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve({
+              hello: result.data as HelloMessage,
+              remaining: buffer.length > 0 ? buffer : null,
+            });
+            return;
+          }
+          if (
+            rawValue &&
+            typeof rawValue === "object" &&
+            "type" in rawValue &&
+            (rawValue as { type?: unknown }).type === "zcode-hello"
+          ) {
+            rejectWithDiagnostics(`Invalid zcode-hello: ${formatZodError(result.error)}`);
+            return;
           }
         }
         // Non-JSON lines are treated as SSH banner/motd — skip
@@ -109,19 +117,27 @@ export function performHandshake(
       stderrText = appendLimited(stderrText, chunk.toString("utf-8"));
     };
 
-    stream.stdout.on("data", onData);
-    stream.stderr.on("data", onStderrData);
-
-    const closeDisposable = stream.onClose((code) => {
-      rejectWithDiagnostics("Stream closed before handshake completed", code);
-    });
-
+    const onError = (error: Error) =>
+      rejectWithDiagnostics(`Handshake stream failed: ${error.message}`);
+    const onEnd = () => rejectWithDiagnostics("Stream ended before handshake completed");
     const cleanup = () => {
       clearTimeout(timeout);
       stream.stdout.removeListener("data", onData);
       stream.stderr.removeListener("data", onStderrData);
-      closeDisposable.dispose();
+      stream.stdin.removeListener("error", onError);
+      stream.stdout.removeListener("error", onError);
+      stream.stdout.removeListener("end", onEnd);
+      closeDisposable?.dispose();
     };
+    closeDisposable = stream.onClose((code) =>
+      rejectWithDiagnostics("Stream closed before handshake completed", code),
+    );
+    if (settled) return closeDisposable.dispose();
+    stream.stdin.once("error", onError);
+    stream.stdout.once("error", onError);
+    stream.stdout.once("end", onEnd);
+    stream.stderr.on("data", onStderrData);
+    stream.stdout.on("data", onData);
   });
 }
 

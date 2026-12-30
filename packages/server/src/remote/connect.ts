@@ -1,4 +1,5 @@
 import { safeLogArgs } from "@zcode/shared";
+import { helloMessageSchema as rpcHelloSchema } from "@zcode/shared/zcode-protocol-v4";
 import { createRemoteDiagnosticConsumer } from "./diagnosticStream.js";
 import { SocketProtocol, ChannelClient } from "@zcode/rpc";
 import type { IServiceAccessor } from "@zcode/services";
@@ -30,6 +31,8 @@ export interface ConnectOptions extends DeployOptions {
   clientId?: string;
   /** Handshake timeout in ms (default: 10000) */
   handshakeTimeout?: number;
+  rpcInitializeTimeout?: number;
+  rpcProbeTimeout?: number;
   /** Skip deploy step (assume server is already deployed) */
   skipDeploy?: boolean;
   /** 桌面 app 版本；用于透传给远端 agent，让模型请求 header 能标识发起方版本 */
@@ -205,10 +208,60 @@ async function connectRemoteUnchecked(
     }),
   );
 
-  // 4. Handshake
+  // Own close from before hello through RPC readiness. No unobserved await gap.
+  let resolveLost!: (code: number) => void;
+  const lost = new Promise<number>((resolve) => {
+    resolveLost = resolve;
+  });
+  let exitCode: number | undefined;
+  let publishClose: ((code: number) => void) | undefined;
+  const disconnect = (code: number) => {
+    if (exitCode !== undefined) return;
+    exitCode = code;
+    resolveLost(code);
+    publishClose?.(code);
+  };
+  const streamCloseDisposable = stream.onClose(disconnect);
+  const backendDisconnectDisposable = backend.onDidDisconnect?.(() =>
+    disconnect(BACKEND_DISCONNECT_EXIT_CODE),
+  );
+  const abort = () => disconnect(BACKEND_DISCONNECT_EXIT_CODE);
+  options?.signal?.addEventListener("abort", abort, { once: true });
+  const releaseStartup = () => options?.signal?.removeEventListener("abort", abort);
+  async function stage<T>(work: Promise<T>, label: string, timeoutMs?: number): Promise<T> {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const deadlines: Promise<never>[] = [
+        lost.then((code) => {
+          throw new Error(`Remote closed during ${label} (${code})`);
+        }),
+      ];
+      if (timeoutMs !== undefined)
+        deadlines.push(
+          new Promise((_, reject) => {
+            timeout = setTimeout(() => reject(new Error(`Remote ${label} timeout`)), timeoutMs);
+          }),
+        );
+      const result = await Promise.race([work, ...deadlines]);
+      if (exitCode !== undefined) throw new Error(`Remote closed during ${label} (${exitCode})`);
+      return result;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  const cleanupStartup = () => {
+    releaseStartup();
+    streamCloseDisposable.dispose();
+    backendDisconnectDisposable?.dispose();
+  };
   log("performing handshake...");
-  const { hello, remaining } = await performHandshake(stream, clientId, options?.handshakeTimeout);
-  throwIfRemoteConnectAborted(options?.signal);
+  const { hello, remaining } = await stage(
+    performHandshake(stream, clientId, options?.handshakeTimeout),
+    "handshake",
+  ).catch((error) => {
+    cleanupStartup();
+    throw error;
+  });
   log("handshake done, server version:", hello.version);
 
   // 5. Wrap into RPC channel
@@ -225,38 +278,44 @@ async function connectRemoteUnchecked(
   // 单条流失败不等于 SSH 断开，不终结 ChannelClient。
   client.onDidSubscriptionError((failure) => log("[rpc:subscription] failed", failure.error));
   const services = new RemoteServiceAccess(client);
-  let hasReportedRemoteClose = false;
-  let hasStreamClosed = false;
-  let resolveStreamClosed!: () => void;
-  const streamClosed = new Promise<void>((resolve) => {
-    resolveStreamClosed = resolve;
-  });
-  const reportRemoteClose = (code: number) => {
-    if (hasReportedRemoteClose) {
-      return;
-    }
-    hasReportedRemoteClose = true;
-    options?.onDidRemoteClose?.({ code });
-  };
-
-  const backendDisconnectDisposable = backend.onDidDisconnect?.((event) => {
-    // SSH keepalive 发现半开连接时，远端 server stdio channel 未必立刻 close。
-    // 这里把 backend 断连并入同一条关闭上报链路，让 host/main/UI 复用既有 session-close 收口。
-    const errorMessage = event.error?.message;
-    log(
-      errorMessage
-        ? `remote backend disconnected: ${event.reason}: ${errorMessage}`
-        : `remote backend disconnected: ${event.reason}`,
-    );
-    reportRemoteClose(BACKEND_DISCONNECT_EXIT_CODE);
-  });
-  const streamCloseDisposable = stream.onClose((code) => {
-    hasStreamClosed = true;
-    resolveStreamClosed();
-    reportRemoteClose(code);
-  });
-
   let disposalStarted = false;
+  const socketClose = socket.onClose(() => {
+    if (!disposalStarted) disconnect(BACKEND_DISCONNECT_EXIT_CODE);
+  });
+  try {
+    // Initialize is separate from hello. A read-only round trip also validates the fresh remote
+    // protocol and capabilities; never replay a previous connection's calls to check readiness.
+    const initialized = new Promise<void>((resolve) => client.onDidInitialize(resolve));
+    stream.stdout.resume();
+    await stage(initialized, "RPC initialization", options?.rpcInitializeTimeout ?? 30_000);
+    const identity = rpcHelloSchema.parse(
+      await stage(
+        services.zcodeAgentService.helloConversationV4(),
+        "RPC probe",
+        options?.rpcProbeTimeout ?? 15_000,
+      ),
+    );
+    if (
+      identity.clientMode !== "desktop-continuous" ||
+      !identity.connectionId ||
+      exitCode !== undefined
+    )
+      throw new Error("Invalid or retired remote RPC connection");
+    throwIfRemoteConnectAborted(options?.signal);
+  } catch (error) {
+    cleanupStartup();
+    socketClose.dispose();
+    client.dispose();
+    protocol.dispose();
+    socket.dispose();
+    throw error;
+  }
+  releaseStartup();
+  publishClose = (code) => {
+    client.dispose(new Error(`Remote RPC connection closed (${code})`));
+    protocol.dispose();
+    if (!disposalStarted) options?.onDidRemoteClose?.({ code });
+  };
   let backendDisposed = false;
   let disposeAndWaitInFlight: Promise<void> | null = null;
   const beginDisposal = () => {
@@ -264,6 +323,7 @@ async function connectRemoteUnchecked(
       return;
     }
     disposalStarted = true;
+    socketClose.dispose();
     backendDisconnectDisposable?.dispose();
     client.dispose();
     protocol.dispose();
@@ -303,7 +363,7 @@ async function connectRemoteUnchecked(
         return disposeAndWaitInFlight;
       }
       beginDisposal();
-      if (backendDisposed || hasStreamClosed) {
+      if (backendDisposed || exitCode !== undefined) {
         disposeBackend();
         return Promise.resolve();
       }
@@ -314,7 +374,7 @@ async function connectRemoteUnchecked(
         const deadline = new Promise<"timed-out">((resolve) => {
           timeout = setTimeout(() => resolve("timed-out"), timeoutMs);
         });
-        const result = await Promise.race([streamClosed.then(() => "closed" as const), deadline]);
+        const result = await Promise.race([lost.then(() => "closed" as const), deadline]);
         if (timeout) {
           clearTimeout(timeout);
         }

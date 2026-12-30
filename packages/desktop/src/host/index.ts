@@ -822,7 +822,10 @@ async function createWindowRemoteConnectionHandle(params: {
     throw new Error("远程连接已取消");
   }
   const closeListeners = new Set<(event: WindowRemoteConnectionCloseEvent) => void>();
+  let closed: WindowRemoteConnectionCloseEvent | undefined;
   const notifyClose = (event: WindowRemoteConnectionCloseEvent) => {
+    if (closed) return;
+    closed = event;
     for (const listener of closeListeners) {
       listener(event);
     }
@@ -909,6 +912,11 @@ async function createWindowRemoteConnectionHandle(params: {
       "backend" in connection && remoteMediaPreviewFactory ? { remoteMediaPreviewFactory } : {},
     onDidClose(listener) {
       closeListeners.add(listener);
+      const event = closed;
+      if (event)
+        queueMicrotask(() => {
+          if (!disposed && closeListeners.has(listener)) listener(event);
+        });
       return { dispose: () => closeListeners.delete(listener) };
     },
     async dispose() {
