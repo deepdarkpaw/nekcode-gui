@@ -41,6 +41,49 @@ function decode(
   return complete.frame;
 }
 
+test("a large single turn survives slow fragments; a failed stream publishes only one recovery copy", async () => {
+  const content = "猫".repeat(5700000);
+  const h = harness({ entries: [{ ...entry, message: { ...entry.message, content } }] });
+  const frames: ConversationTopicWireCandidate[] = [];
+  h.adapter.onDynamicConversationFrame(target)((frame) => frames.push(frame));
+  try {
+    const { ack } = await h.adapter.subscribeConversationV4(params);
+    const wire = frames.splice(0);
+    assert.ok(wire.length > 6);
+    const assembler = new TopicWireFrameAssembler(conversationTopicFrameSchema);
+    const events = wire.flatMap((frame, i) => assembler.accept(frame, i * 6000));
+    assert.equal(events.length, 1);
+    const event = events[0]!;
+    if (event.kind !== "complete" || event.frame.payload.kind !== "snapshot")
+      throw new Error("incomplete turn");
+    assert.equal(
+      event.frame.payload.snapshot.rows.window.find((row) => row.kind === "userInput")?.text,
+      content,
+    );
+    const stalled = new TopicWireFrameAssembler(conversationTopicFrameSchema);
+    stalled.accept(wire[0]!, 0);
+    stalled.accept(wire[0]!, 29000);
+    assert.equal(stalled.expire(30000)[0]?.kind, "fault");
+    const session = h.sessions[0]!;
+    session.emit({
+      type: "history_stream_error",
+      version: 1,
+      epoch: "fixture:1",
+      seq: 2,
+      code: "STREAM_LIMIT",
+      message: "lost",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    frames.length = 0;
+    await h.adapter.resyncConversationV4({ ...params, subscriptionId: ack.subscriptionId });
+    assert.ok(frames.length > 6);
+    assert.ok(frames.every((f) => f.deliveryKind === "recovery"));
+    assert.equal(new Set(frames.map((f) => f.logicalFrameOrdinal)).size, 1);
+  } finally {
+    await h.adapter.dispose();
+  }
+});
+
 for (const locked of [false, true]) {
   test(`S1/S2: large CLI history survives initial and recovery delivery (locked=${locked})`, async () => {
     const h = harness({

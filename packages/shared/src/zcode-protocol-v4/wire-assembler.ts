@@ -43,7 +43,8 @@ interface FragmentAssembly {
   fragments: Array<Uint8Array | undefined>;
   receivedCount: number;
   decodedBytes: number;
-  firstSeenAt: number;
+  lastProgressAt: number;
+  deadline: number;
 }
 
 interface SettledLogicalFrame {
@@ -383,7 +384,10 @@ export class TopicWireFrameAssembler<F> {
         ),
         receivedCount: 0,
         decodedBytes: 0,
-        firstSeenAt: now,
+        lastProgressAt: now,
+        // Independent total ceiling: allow 64 KB/s in addition to the initial stall allowance.
+        deadline:
+          now + this.timeoutMs + Math.min(900_000, Math.ceil(wire.logicalBytes / 65536) * 1000),
       };
       this.assemblies.set(key, assembly);
     }
@@ -409,6 +413,7 @@ export class TopicWireFrameAssembler<F> {
       events.push(this.fault(wire, "proto.frameAssemblyLengthMismatch"));
       return events;
     }
+    if (decoded.byteLength > 0) assembly.lastProgressAt = now;
     assembly.fragments[wire.fragmentIndex] = decoded;
     assembly.receivedCount += 1;
     assembly.decodedBytes += decoded.byteLength;
@@ -472,7 +477,7 @@ export class TopicWireFrameAssembler<F> {
   expire(now = Date.now()): TopicWireAssemblyEvent<F>[] {
     const events: TopicWireAssemblyEvent<F>[] = [];
     for (const [key, assembly] of this.assemblies) {
-      if (now - assembly.firstSeenAt < this.timeoutMs) continue;
+      if (now < assembly.deadline && now - assembly.lastProgressAt < this.timeoutMs) continue;
       this.release(key, assembly);
       this.settle(key, assembly);
       events.push(this.fault(assembly, "proto.frameAssemblyTimedOut"));
@@ -509,7 +514,7 @@ export class TopicWireFrameAssembler<F> {
   get nextExpiryAt(): number | null {
     let next: number | null = null;
     for (const assembly of this.assemblies.values()) {
-      const expiresAt = assembly.firstSeenAt + this.timeoutMs;
+      const expiresAt = Math.min(assembly.deadline, assembly.lastProgressAt + this.timeoutMs);
       if (next === null || expiresAt < next) next = expiresAt;
     }
     return next;

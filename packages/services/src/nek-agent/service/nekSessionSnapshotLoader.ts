@@ -86,6 +86,8 @@ export async function initializeSessionState(
     const state = await process.client.call({ type: "get_state" });
     if ((record.stateEpoch ?? 0) !== epoch) continue;
     assertSnapshotTarget(record, process);
+    if (record.path && state.sessionId !== record.sessionId)
+      throw new NekSnapshotStaleError("nek reopened a different session; retry from the task list");
     record.state = state;
     record.sessionId = state.sessionId || record.sessionId;
     record.path = state.sessionFile ?? record.path;
@@ -140,8 +142,20 @@ export async function reloadSessionSnapshot(
         }),
       ),
     );
-    if (metadata.sessionId !== page.sessionId || page.sessionId !== state.sessionId)
+    if (
+      metadata.sessionId !== page.sessionId ||
+      page.sessionId !== state.sessionId ||
+      state.sessionId !== record.sessionId
+    )
       throw new NekSnapshotStaleError("nek history snapshot session mismatch");
+    const previous = record.historyMetadata?.watermark;
+    if (
+      metadata.watermark.entryId < page.watermark.entryId ||
+      (previous && metadata.watermark.entryId < previous.entryId)
+    )
+      throw new NekSnapshotStaleError(
+        "nek persisted history watermark regressed; reopen the session",
+      );
     // Registry must not predate the persisted spawn facts used to reconstruct child rows.
     const extension = await measureNekOpenRequest(openTiming, () =>
       process.client.call({

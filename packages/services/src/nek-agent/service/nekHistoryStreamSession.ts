@@ -266,8 +266,8 @@ export class NekHistoryStreamSession {
    * observed source past entries already marked seen. Later frames stay queued until resume().
    */
   async pause(): Promise<void> {
-    this.ready = false;
     await this.drain();
+    this.ready = false;
   }
   /** Bootstrap/resync is the only full bounded load; queued facts then resume in wire order. */
   resume(): void {

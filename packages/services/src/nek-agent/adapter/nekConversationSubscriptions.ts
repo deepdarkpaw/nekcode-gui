@@ -31,6 +31,7 @@ interface ConversationSubscription {
   topic: string;
   /** 实时帧与恢复帧共用；客户端丢弃不大于已处理最大序号的帧。 */
   ordinal: number;
+  recovery?: Promise<V4ConversationResyncResult>;
   detach: () => void;
 }
 
@@ -73,6 +74,13 @@ export class NekConversationSubscriptions {
     let initialDelivery: ConversationDeliveryTiming | undefined;
     let initialError: unknown;
     subscription.detach = await this.service.subscribeConversation(binding.sessionKey, (frame) => {
+      // This subscriber gets the same rebuilt snapshot as recovery. Other observers still need online.
+      if (
+        subscription.recovery &&
+        frame.payload.kind === "snapshot" &&
+        frame.payload.snapshot.control.lastError?.code !== "fault.historyProjection"
+      )
+        return;
       const deliveryKind = firstFrame ? "online" : "initial";
       firstFrame ??= frame;
       try {
@@ -116,8 +124,22 @@ export class NekConversationSubscriptions {
   async resync(input: NekConversationResyncParams): Promise<V4ConversationResyncResult> {
     const subscription = this.subscriptions.get(input.subscriptionId);
     if (!subscription) throw new Error(`unknown conversation subscription ${input.subscriptionId}`);
+    if (subscription.workspaceKey !== workspaceKey(input))
+      throw new Error("fault.subscription.notOwned");
+    return await (subscription.recovery ??= this.recover(subscription).finally(() => {
+      subscription.recovery = undefined;
+    }));
+  }
+
+  private async recover(
+    subscription: ConversationSubscription,
+  ): Promise<V4ConversationResyncResult> {
     await this.service.recoverHistoryStream(subscription.sessionKey);
+    if (this.subscriptions.get(subscription.id) !== subscription)
+      throw new Error("fault.subscription.notOwned");
     const snapshot = this.service.conversationSnapshot(subscription.sessionKey);
+    if (snapshot.control.lastError?.code === "fault.historyProjection")
+      throw new Error(snapshot.control.lastError.message);
     const frame: ConversationTopicFrame = {
       topic: subscription.topic,
       subscriptionId: subscription.id,
