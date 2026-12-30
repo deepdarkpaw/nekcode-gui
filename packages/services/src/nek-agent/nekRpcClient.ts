@@ -1,5 +1,6 @@
 import type { Readable, Writable } from "node:stream";
 import { NekHistoryPageTransfer } from "./nekHistoryPageTransfer.js";
+import { acceptNekResponse, type PendingCall } from "./nekRpcResponses.js";
 import type {
   NekModelReadContext,
   NekHistoryResult,
@@ -20,7 +21,6 @@ import { NekExtensionUiRouter } from "./nekExtensionUiRouter.js";
 import { attachNekJsonlReader, serializeNekJsonLine } from "./jsonl.js";
 import {
   NekRpcClosedError,
-  nekCommandFailure,
   NekRpcProcessExitedError,
   NekRpcTimeoutError,
   NekRpcWriteError,
@@ -86,15 +86,6 @@ export interface NekRpcClientOptions {
 }
 
 export type NekRpcClientState = "open" | "closing" | "closed";
-
-interface PendingCall {
-  command: string;
-  page?: NekHistoryPageTransfer;
-  timer: ReturnType<typeof setTimeout>;
-  detach: () => void;
-  resolve: (data: unknown) => void;
-  reject: (error: Error) => void;
-}
 
 const DEFAULT_CLOSE_GRACE_MS = 1500;
 
@@ -375,22 +366,8 @@ export class NekRpcClient {
       this.options.logger?.warn("nek stdout record without a type", record);
       return;
     }
-    if (record.type === "history_page_chunk") {
-      if (typeof record.id !== "string") return;
-      const pending = this.pending.get(record.id);
-      if (!pending?.page) return; // A retired read cannot feed live history or another request.
-      try {
-        pending.page.push(record);
-      } catch (error) {
-        this.pending.delete(record.id);
-        clearTimeout(pending.timer);
-        pending.detach();
-        pending.reject(error instanceof Error ? error : new Error(String(error)));
-      }
-      return;
-    }
-    if (record.type === "response") {
-      this.handleResponse(record);
+    if (record.type === "history_page_chunk" || record.type === "response") {
+      acceptNekResponse(this.pending, record, this.options.logger);
       return;
     }
     const event = record as unknown as NekRpcEvent;
@@ -400,35 +377,6 @@ export class NekRpcClient {
       this.uiRouter.cancel(event.id);
     }
     this.dispatch(event);
-  }
-
-  private handleResponse(record: Record<string, unknown>): void {
-    const id = typeof record.id === "string" ? record.id : undefined;
-    if (id === undefined) {
-      this.options.logger?.warn("nek response without id", record.command);
-      return;
-    }
-    const pending = this.pending.get(id);
-    if (!pending) {
-      // 超时后才到的响应：上行已经以超时结束，这里只记录，不再 resolve 两次。
-      this.options.logger?.debug?.(`nek response for unknown request ${id}`, record.command);
-      return;
-    }
-    this.pending.delete(id);
-    clearTimeout(pending.timer);
-    pending.detach();
-    if (record.success === true) {
-      try {
-        if (pending.page && record.command !== pending.command)
-          throw new Error("History response identity mismatch");
-        pending.resolve(pending.page ? pending.page.finish(record.data) : record.data);
-      } catch (error) {
-        pending.reject(error instanceof Error ? error : new Error(String(error)));
-      }
-      return;
-    }
-    const detail = typeof record.error === "string" ? record.error : "unknown error";
-    pending.reject(nekCommandFailure(pending.command, detail, id));
   }
 
   private dispatch(event: NekRpcEvent): void {
