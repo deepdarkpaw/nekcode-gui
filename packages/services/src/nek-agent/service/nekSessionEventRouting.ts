@@ -14,8 +14,7 @@ interface NekSessionEventTarget {
   /** 推进生命周期世代：异步快照据此判定自己是否已经过时。 */
   bumpStateEpoch: (record: NekSessionRecord) => void;
   setPhase: (record: NekSessionRecord, phase: NekSessionPhase) => void;
-  beginTurn: (sessionKey: string) => void;
-  endTurn: (sessionKey: string) => void;
+  reconcileBusy: (record: NekSessionRecord) => void;
   settlePendingInputs: (record: NekSessionRecord) => void;
   cancelPendingInputs: (record: NekSessionRecord, reason: Error) => void;
   /** `agent_settled` 后用 get_state 校准事实（失败只记日志，不改状态）。 */
@@ -23,7 +22,7 @@ interface NekSessionEventTarget {
 }
 
 /** 会改变"能否接纳输入 / 是否在跑"的事件：必须推进生命周期世代。 */
-const NEK_LIFECYCLE_EVENTS = new Set<NekRpcEvent["type"]>([
+export const NEK_LIFECYCLE_EVENTS = new Set<NekRpcEvent["type"]>([
   "agent_start",
   "agent_settled",
   "compaction_start",
@@ -50,10 +49,10 @@ export function applyNekSessionEvent(input: NekSessionEventTarget, event: NekRpc
   const { record } = input;
   if (NEK_LIFECYCLE_EVENTS.has(event.type)) input.bumpStateEpoch(record);
   applySessionState(record, event);
+  if (NEK_LIFECYCLE_EVENTS.has(event.type)) input.reconcileBusy(record);
   switch (event.type) {
     case "agent_start":
       record.lastOutcome = undefined;
-      input.beginTurn(record.key);
       input.setPhase(record, "running");
       return;
     case "compaction_start":
@@ -63,7 +62,7 @@ export function applyNekSessionEvent(input: NekSessionEventTarget, event: NekRpc
       if (!record.state?.isCompacting)
         input.setPhase(record, record.state?.isStreaming ? "running" : "idle");
       // 用户取消压缩：待发送输入可见失败（草稿回到输入框），不能在取消之后补发。
-      if (event.aborted)
+      if (event.aborted !== false || !record.historyStream?.inputReady)
         input.cancelPendingInputs(
           record,
           new NekPendingInputCancelledError("压缩已取消，消息没有发送；草稿已保留，可重试"),
@@ -77,10 +76,9 @@ export function applyNekSessionEvent(input: NekSessionEventTarget, event: NekRpc
           : event.outcome === "completed" || event.outcome === "error"
             ? event.outcome
             : undefined;
-      input.endTurn(record.key);
       // 压缩跨过 agent_settled：中断旧 run 的收口事件不能把压缩状态一起清掉。
       input.setPhase(record, record.state?.isCompacting ? "running" : "idle");
-      input.refreshSnapshot(record);
+      if (record.historyStream?.active) input.refreshSnapshot(record);
       return;
     case "entry_appended":
       // Refresh only the latest bounded source window/cursors after a consumed user boundary.

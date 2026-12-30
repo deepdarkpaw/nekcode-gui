@@ -51,6 +51,7 @@ export class NekSnapshotStaleError extends Error {
 function assertSnapshotTarget(record: NekSessionRecord, process: NekRpcProcess): void {
   if (record.closing)
     throw new NekSnapshotStaleError(`nek session ${record.key} is closing; snapshot discarded`);
+  record.historyStream?.assertHealthy();
   if (record.process !== process)
     throw new NekSnapshotStaleError(
       `nek session ${record.key} process changed; snapshot discarded`,
@@ -61,7 +62,7 @@ export interface NekSessionSnapshotContext {
   record: NekSessionRecord;
   createProjector: (record: NekSessionRecord) => NekConversationProjector;
   setPhase: (record: NekSessionRecord, phase: NekSessionPhase) => void;
-  settlePendingInputs: (record: NekSessionRecord) => void;
+  reconcileBusy: (record: NekSessionRecord) => void;
   /** 会话文件路径可能随 fork/恢复变化，落地时同步更新路径索引。 */
   bindPath: (record: NekSessionRecord) => void;
   logger?: { warn: (...args: unknown[]) => void };
@@ -178,8 +179,8 @@ export async function reloadSessionSnapshot(
       record.historyGeneration = (record.historyGeneration ?? 0) + 1;
     projector.flushNow();
     context.setPhase(record, state.isStreaming || state.isCompacting ? "running" : "idle");
-    // 快照是权威事实：压缩已经收口（或从未开始）时，把 GUI 暂存的输入放行。
-    context.settlePendingInputs(record);
+    // Idle proves liveness, not a successful compaction. A read never authorizes a send.
+    context.reconcileBusy(record);
     return;
   }
   throw new NekSnapshotStaleError(

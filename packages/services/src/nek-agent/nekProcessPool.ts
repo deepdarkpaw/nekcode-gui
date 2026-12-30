@@ -263,7 +263,8 @@ export class NekProcessPool<H extends NekPooledProcess = NekPooledProcess> {
   beginTurn(sessionKey: string): void {
     const entry = this.sessions.get(sessionKey);
     if (!entry) return;
-    entry.busyCount += 1;
+    // One CLI owns one foreground run. A snapshot and its queued start can describe the same run.
+    entry.busyCount = 1;
     entry.lastUsedAt = this.now();
   }
 
@@ -271,7 +272,7 @@ export class NekProcessPool<H extends NekPooledProcess = NekPooledProcess> {
   endTurn(sessionKey: string): void {
     const entry = this.sessions.get(sessionKey);
     if (!entry) return;
-    entry.busyCount = Math.max(0, entry.busyCount - 1);
+    entry.busyCount = 0;
     entry.lastUsedAt = this.now();
   }
 

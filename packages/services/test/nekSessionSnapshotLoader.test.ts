@@ -74,7 +74,7 @@ function harness(overrides: Partial<NekSessionRecord> = {}): Harness {
       phases.push(phase);
       target.phase = phase;
     },
-    settlePendingInputs: () => {
+    reconcileBusy: () => {
       settleCount += 1;
     },
     bindPath: () => {

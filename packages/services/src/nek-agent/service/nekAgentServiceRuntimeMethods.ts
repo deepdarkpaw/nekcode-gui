@@ -268,13 +268,19 @@ export abstract class NekAgentServiceRuntimeBase {
     return await this.withReadyLease(record, run);
   }
 
-  /** 快照装载需要的上下文：投影器工厂、phase、待发输入收口与路径索引。 */
+  private reconcileBusy(record: NekSessionRecord): void {
+    if (record.process !== this.pool.getSession(record.key)) return;
+    if (record.state?.isStreaming || record.state?.isCompacting) this.pool.beginTurn(record.key);
+    else this.pool.endTurn(record.key);
+  }
+
+  /** 快照装载只更新投影、运行事实与路径索引，不接纳消息。 */
   private snapshotContext(record: NekSessionRecord): NekSessionSnapshotContext {
     return {
       record,
       createProjector: (target) => this.createProjector(target),
       setPhase: (target, phase) => this.setPhase(target, phase),
-      settlePendingInputs: (target) => this.pendingInputs.settle(target),
+      reconcileBusy: (target) => this.reconcileBusy(target),
       bindPath: (target) => {
         if (target.path) this.byPath.set(target.path, target);
       },
@@ -286,8 +292,25 @@ export abstract class NekAgentServiceRuntimeBase {
     if (record.process === process) return;
     this.detachProcess(record);
     record.process = process;
-    attachNekHistoryStream(record, process, (event, project) =>
-      this.handleEvent(record, event, project),
+    attachNekHistoryStream(
+      record,
+      process,
+      (event, project) => this.handleEvent(record, event, project),
+      {
+        cancel: () =>
+          this.pendingInputs.cancel(
+            record,
+            new NekPendingInputCancelledError("历史同步中断，消息没有发送；草稿已保留，可重试"),
+          ),
+        reconcile: () => {
+          this.reconcileBusy(record);
+          this.setPhase(
+            record,
+            record.state?.isStreaming || record.state?.isCompacting ? "running" : "idle",
+          );
+        },
+        logger: this.logger,
+      },
     );
     record.detachExit = process.client.onExit((exit) => this.handleProcessExit(record, exit));
     // 进程可用性升级为公开事实：workspace runtime 生命周期与 sessions-index 都只认这一条
@@ -347,8 +370,7 @@ export abstract class NekAgentServiceRuntimeBase {
         record,
         bumpStateEpoch: (target) => bumpStateEpoch(target),
         setPhase: (target, phase) => this.setPhase(target, phase),
-        beginTurn: (sessionKey) => this.pool.beginTurn(sessionKey),
-        endTurn: (sessionKey) => this.pool.endTurn(sessionKey),
+        reconcileBusy: (target) => this.reconcileBusy(target),
         settlePendingInputs: (target) => this.pendingInputs.settle(target),
         cancelPendingInputs: (target, reason) => this.pendingInputs.cancel(target, reason),
         refreshSnapshot: (target) => void target.historyStream?.refreshState(),
