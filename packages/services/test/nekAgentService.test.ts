@@ -1252,6 +1252,53 @@ test("lists, renames and deletes sessions through the control process", async ()
   await harness.service.dispose();
 });
 
+test("a second overflow rejects recovery; verified settlement releases the pool even while projection is offline", async () => {
+  const session = fakeProcess("session", "/tmp/session.jsonl");
+  let now = 0;
+  const pool = new NekProcessPool<NekRpcProcess>({
+    maxSessions: 1,
+    idleTimeoutMs: 10000,
+    now: () => now,
+    createControlProcess: async () => fakeProcess("control").process,
+    createSessionProcess: async () => session.process,
+  });
+  const service = new NekAgentService({
+    guiInfo,
+    processPool: pool,
+    askProjectTrust: () => "trust",
+  });
+  try {
+    const { sessionKey } = await service.createSession({ cwd: "/workspace" });
+    session.emit({ type: "agent_start" });
+    const overflow = () => {
+      for (let i = 0; i < 6; i++)
+        session.emit({ type: "queue_update", steering: ["x".repeat(600000)], followUp: [] });
+    };
+    overflow();
+    session.emit({ type: "agent_settled", outcome: "completed" });
+    assert.equal(service.getSession(sessionKey)?.phase, "idle");
+    const held = holdCommandReplies(session, "read_history_page");
+    const rejected = assert.rejects(service.recoverHistoryStream(sessionKey), /QUEUE_LIMIT/);
+    await tick();
+    overflow();
+    held.release();
+    await rejected;
+    held.restore();
+    assert.equal(
+      service.conversationSnapshot(sessionKey).control.lastError?.code,
+      "fault.historyProjection",
+    );
+    await assert.rejects(service.sendPrompt({ sessionKey, message: "blocked" }), /unavailable/);
+    await service.recoverHistoryStream(sessionKey);
+    assert.equal(service.conversationSnapshot(sessionKey).control.lastError?.code, undefined);
+    now += 20000;
+    await pool.sweep();
+    assert.equal(pool.getSession(sessionKey), undefined);
+  } finally {
+    await service.dispose();
+  }
+});
+
 test("reopens a session process reclaimed by the idle sweep", async () => {
   const control = fakeProcess("control");
   control.setSnapshotLocked(false); // the retired writer released its lock

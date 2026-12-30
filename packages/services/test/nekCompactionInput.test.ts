@@ -170,6 +170,43 @@ test("压缩中连发两条：顺序不变、各提交一次", async () => {
   }
 });
 
+test("a failed stream cancels waiting V4 drafts and blocks startNow before any model write or abort", async () => {
+  const h = harness();
+  try {
+    const { ack } = await h.adapter.subscribeConversationV4(params);
+    const session = h.sessions[0]!;
+    const submit = (commandId: string) =>
+      h.adapter.sendNekConversationCommandV4({
+        target,
+        envelope: {
+          ...command,
+          commandId,
+          payload: {
+            text: "unsent",
+            requestedDelivery: "startNow",
+            modelSelection: { providerId: "acme", modelId: "acme-1" },
+          },
+        },
+      });
+    session.emit({ type: "agent_start" });
+    session.emit({ type: "compaction_start", reason: "manual" });
+    const cancelled = assert.rejects(submit("draft"), { name: "NekPendingInputCancelledError" });
+    await tick();
+    const update = { type: "queue_update", steering: ["x".repeat(600000)], followUp: [] };
+    for (let i = 0; i < 6; i++) session.emit(update);
+    session.emit({ ...compactionEnd, aborted: true });
+    await cancelled;
+    await assert.rejects(submit("replace"), /history is unavailable/);
+    session.emit({ type: "agent_settled", outcome: "aborted" });
+    await h.adapter.resyncConversationV4({ ...params, subscriptionId: ack.subscriptionId });
+    assert.deepEqual(sentTypes(session.commands), []);
+    assert.ok(!session.commands.some((c) => c.type === "abort" || c.type === "set_model"));
+    assert.equal((await submit("user-retry")).status, "accepted");
+  } finally {
+    await h.adapter.dispose();
+  }
+});
+
 test("压缩被取消时 ACK 失败而不是假装接纳", async () => {
   const h = harness();
   try {

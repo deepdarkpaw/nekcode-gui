@@ -662,11 +662,38 @@ test("LS5/LS6/LS8: 130 rounds retain older loaded rows; metadata-only cursors re
   }
 });
 
+test("66 deltas in one burst or two batches preserve text and do not bypass scheduled flush", async () => {
+  for (const batch of [66, 33, 1]) {
+    const h = await integration();
+    try {
+      h.event({ type: "message_start", message: { role: "assistant", timestamp: 1 } }, body);
+      await h.stream.drain();
+      const count = h.frames.length;
+      for (let i = 0; i < 66; i++) {
+        h.event({
+          type: "message_update",
+          assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "猫" },
+        });
+        if ((i + 1) % batch === 0) await h.stream.drain();
+      }
+      assert.equal(h.stream.active, true);
+      assert.ok(h.frames.length - count <= 1);
+      h.projector.flushNow();
+      assert.equal(
+        h.rendered().rows.window.find((row) => row.kind === "assistantText")?.text,
+        "猫".repeat(66),
+      );
+    } finally {
+      await h.close();
+    }
+  }
+});
+
 test("LS2/LS7: bounded pre-bootstrap backlog fails visibly while normal RPC replies stay live", async () => {
   const h = await integration();
   try {
     await h.stream.negotiate(); // Pause for an explicit bounded bootstrap.
-    for (let i = 1; i <= 65; i++)
+    for (let i = 1; i <= 2048; i++)
       h.transport.emit({
         type: "history_event",
         version: 1,
