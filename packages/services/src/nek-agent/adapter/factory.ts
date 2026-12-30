@@ -1,4 +1,6 @@
 import type { IZCodeAgentService } from "../../zcode-agent/zcodeAgent.js";
+import { DEFAULT_GUI_RUNTIME_CONFIG } from "@zcode/shared/guiRuntimeConfig";
+import { buildNekClientOptions } from "../service/nekAgentServiceWiring.js";
 import { NekLocator } from "../nekLocator.js";
 import { NekAgentServiceAdapter } from "./nekAgentServiceAdapter.js";
 import type { NekAgentServiceAdapterOptions } from "./types.js";
@@ -12,6 +14,7 @@ export function createNekAgentServiceAdapter(
   options: NekAgentServiceAdapterOptions & { locator?: NekLocator },
 ): NekAgentServiceAdapter {
   const { locator, ...serviceOptions } = options;
+  const config = serviceOptions.runtimeConfig ?? DEFAULT_GUI_RUNTIME_CONFIG;
   let infoPromise = serviceOptions.guiInfo ? Promise.resolve(serviceOptions.guiInfo) : undefined;
   const locate = async () => {
     infoPromise ??= (locator ?? new NekLocator()).locate().then((result) => result.info);
@@ -32,6 +35,8 @@ export function createNekAgentServiceAdapter(
           guiInfo: await locate(),
           cwd: serviceOptions.cwd ?? process.cwd(),
           control: true,
+          client: buildNekClientOptions({ config, extensionUi: serviceOptions.extensionUi }),
+          logger: serviceOptions.logger,
         })),
     createSessionProcess:
       serviceOptions.createSessionProcess ??
@@ -41,7 +46,8 @@ export function createNekAgentServiceAdapter(
           cwd: request.cwd,
           sessionPath: request.sessionPath,
           approve: request.approve,
-          client: request.extensionUi ? { extensionUi: request.extensionUi } : undefined,
+          client: buildNekClientOptions({ config, extensionUi: request.extensionUi }),
+          logger: serviceOptions.logger,
         })),
   });
 }

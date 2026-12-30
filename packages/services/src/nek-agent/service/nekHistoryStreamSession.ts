@@ -7,6 +7,7 @@ import {
 import type { NekRpcProcess } from "../nekRpcProcess.js";
 import { prepareHistoryPage } from "./nekHistoryAnchors.js";
 import { NEK_LIFECYCLE_EVENTS } from "./nekSessionEventRouting.js";
+import { NekHistoryBacklog } from "./nekHistoryBacklog.js";
 import type { NekSessionRecord } from "./types.js";
 import {
   historyResult,
@@ -77,8 +78,9 @@ type ExpectedPlanSession = {
 /** Process lease owns transport order only; accepted rows and source watermarks live in the projector. */
 export class NekHistoryStreamSession {
   private readonly decoder: NekHistoryStreamDecoder;
-  private readonly queue: Array<{ event: DecodedHistoryEvent; bytes: number }> = [];
-  private queuedBytes = 0;
+  private queue = new NekHistoryBacklog();
+  private targetInFlight?: string;
+  private lookahead?: { id: string; result: ReturnType<NekHistoryStreamSession["readTarget"]> };
   private generation = 0;
   private ready = false;
   private fault?: Error;
@@ -153,7 +155,7 @@ export class NekHistoryStreamSession {
       this.clearExpectedPlanSession();
       this.generation += 1;
       this.reads.abort(this.fault);
-      for (const item of this.queue) this.routeLifecycle(item.event);
+      for (const item of this.queue.records) this.routeLifecycle(item.event);
       this.clearQueue();
       this.record.historyGeneration = (this.record.historyGeneration ?? 0) + 1;
       this.record.projector?.reportHistoryFailure(this.fault);
@@ -410,20 +412,25 @@ export class NekHistoryStreamSession {
     if (
       event.type === "history_entry_appended" &&
       (this.seen.has(event.entryId) ||
-        this.queue.some(
+        this.targetInFlight === event.entryId ||
+        this.queue.records.some(
           (item) =>
             item.event.type === "history_entry_appended" && item.event.entryId === event.entryId,
         ))
     )
       return;
-    const bytes = Buffer.byteLength(JSON.stringify(event), "utf8");
-    if (this.queue.length >= 64 || this.queuedBytes + bytes > 2 * HISTORY_RPC_MAX_BYTES)
-      throw new NekHistoryStreamError(
-        "QUEUE_LIMIT",
-        "live projection backlog exceeds bounded admission; explicitly reload history",
+    if (!this.queue.admit(event)) {
+      this.runtime?.logger?.warn("nek history admission failed", this.queue.diagnostics(event));
+      this.fail(
+        new NekHistoryStreamError(
+          "QUEUE_LIMIT",
+          "live projection backlog exceeds bounded admission; explicitly reload history",
+        ),
       );
-    this.queue.push({ event, bytes });
-    this.queuedBytes += bytes;
+      this.routeLifecycle(event);
+      return;
+    }
+    if (this.targetInFlight && event.type === "history_entry_appended") this.prefetch();
     this.pump();
   }
   private pump(): void {
@@ -438,13 +445,45 @@ export class NekHistoryStreamSession {
         if (this.active && this.queue.length) this.pump();
       });
   }
+  private async readTarget(
+    event: Extract<DecodedHistoryEvent, { type: "history_entry_appended" }>,
+  ) {
+    if (
+      event.sessionId !== this.record.sessionId ||
+      (this.record.path && event.sessionPath !== this.record.path) ||
+      event.ref.command !== "read_history_page" ||
+      event.ref.sessionPath !== event.sessionPath ||
+      event.ref.aroundEntryId !== event.entryId
+    )
+      throw new NekHistoryStreamError("LOCATOR", "foreign or malformed persisted locator");
+    return historyResult(
+      await this.process.client.call(historyTargetQuery(event.entryId), {
+        signal: this.reads.signal,
+      }),
+    );
+  }
+  /** One speculative read only. Validate ownership before I/O, consume results strictly in order. */
+  private prefetch(): void {
+    if (!this.active || this.lookahead) return;
+    const next = this.queue.records.find(
+      (item) => item.event.type === "history_entry_appended",
+    )?.event;
+    if (next?.type !== "history_entry_appended") return;
+    const result = this.readTarget(next);
+    // Keep the original rejection for the ordered consumer, even if the current read is slower.
+    void result.catch(() => {});
+    this.lookahead = { id: next.entryId, result };
+  }
   private async run(generation: number): Promise<void> {
+    let boundary = false;
     while (this.current(generation) && this.queue.length) {
-      const next = this.queue.shift()!;
-      this.queuedBytes -= next.bytes;
-      const event = next.event;
+      const event = this.queue.shift();
       if (event.type === "event") {
         const semantic = event.event as unknown as NekRpcEvent;
+        boundary ||=
+          NEK_LIFECYCLE_EVENTS.has(semantic.type) ||
+          semantic.type === "message_start" ||
+          semantic.type === "message_end";
         this.route(semantic, () =>
           this.record.projector!.handleHistoryEvent(
             event.event,
@@ -453,18 +492,13 @@ export class NekHistoryStreamSession {
           ),
         );
       } else if (event.type === "history_entry_appended") {
-        if (
-          event.sessionId !== this.record.sessionId ||
-          (this.record.path && event.sessionPath !== this.record.path) ||
-          event.ref.command !== "read_history_page" ||
-          event.ref.sessionPath !== event.sessionPath ||
-          event.ref.aroundEntryId !== event.entryId
-        )
-          throw new NekHistoryStreamError("LOCATOR", "foreign or malformed persisted locator");
         const signal = this.reads.signal;
-        const page = historyResult(
-          await this.process.client.call(historyTargetQuery(event.entryId), { signal }),
-        );
+        this.targetInFlight = event.entryId;
+        const read =
+          this.lookahead?.id === event.entryId ? this.lookahead.result : this.readTarget(event);
+        this.lookahead = undefined;
+        this.prefetch();
+        const page = await read;
         if (!this.current(generation)) return;
         if (page.view !== "target" || page.sessionId !== this.record.sessionId)
           throw new NekHistoryStreamError(
@@ -488,14 +522,16 @@ export class NekHistoryStreamSession {
             expected.started();
           }
         }
+        this.targetInFlight = undefined;
+        boundary = true;
         this.seen.add(event.entryId);
         if (this.seen.size > 4096) this.seen.delete(this.seen.values().next().value!);
         this.boundaryDirty = true;
       }
     }
-    if (this.current(generation)) {
+    if (boundary && this.current(generation)) {
       await this.refreshBoundary();
-      this.record.projector!.flushNow();
+      if (this.current(generation)) this.record.projector!.flushNow();
     }
   }
   private current(generation: number): boolean {
@@ -511,8 +547,9 @@ export class NekHistoryStreamSession {
       throw new NekHistoryStreamError("OWNER", "live history process retired; retry");
   }
   private clearQueue(): void {
-    this.queue.length = 0;
-    this.queuedBytes = 0;
+    this.queue = new NekHistoryBacklog();
+    this.lookahead = undefined;
+    this.targetInFlight = undefined;
     this.boundaryDirty = false;
   }
 }
