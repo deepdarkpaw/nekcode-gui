@@ -63,10 +63,11 @@ export type DeliveryProfileName = keyof typeof DELIVERY_PROFILES;
 // 常量与限额（初始值，实测调参）。
 export const PROTOCOL_V4_LIMITS = {
   maxFrameBytes: 1024 * 1024,
-  logicalFrameAssemblyMaxBytes: 16 * 1024 * 1024,
+  // Match the renderer history window. Physical records remain capped at 1 MB.
+  logicalFrameAssemblyMaxBytes: 48 * 1024 * 1024,
   logicalFrameAssemblyMaxFragments: 1024,
   logicalFrameAssemblyMaxConcurrent: 32,
-  logicalFrameAssemblyMaxStagedBytes: 32 * 1024 * 1024,
+  logicalFrameAssemblyMaxStagedBytes: 64 * 1024 * 1024,
   logicalFrameAssemblyTimeoutMs: 30_000,
   transportEnvelopeIdMaxChars: 256,
   subscriberBufferMaxOps: 500,

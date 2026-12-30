@@ -1,4 +1,5 @@
 import type { NekGuiInfo, NekHistoryResult } from "@zcode/shared/nek-protocol";
+import { PROTOCOL_V4_LIMITS } from "@zcode/shared/zcode-protocol-v4";
 import { isNekSessionLockHolder } from "./types.js";
 
 export const HISTORY_RPC_MAX_BYTES = 1024 * 1024;
@@ -17,8 +18,10 @@ export function historyTargetQuery(aroundEntryId: string) {
     maxBytes: HISTORY_PAGE_MAX_BYTES,
   } as const;
 }
-/** Projected page bound, below the 16 MB host window that also receives the initial page. */
+/** Keep normal page selection small. Reserve room for control, history metadata and wire envelope. */
 export const HISTORY_RENDER_MAX_BYTES = 15 * 1024 * 1024;
+export const HISTORY_TURN_MAX_BYTES =
+  PROTOCOL_V4_LIMITS.logicalFrameAssemblyMaxBytes - 4 * 1024 * 1024;
 export function requireHistoryPages(info: Pick<NekGuiInfo, "capabilities">): void {
   if (info.capabilities?.historyPages !== 2)
     throw new Error(
@@ -59,11 +62,16 @@ export function historyResultBytes(result: unknown): number {
   return Buffer.byteLength(JSON.stringify(result), "utf8");
 }
 /** Measure the actual encoded public result; an over-budget single turn fails visibly. */
-export function boundHistoryResult<T>(result: T, bytes = historyResultBytes(result)): T {
-  if (bytes > HISTORY_RENDER_MAX_BYTES)
+export function boundHistoryResult<T>(
+  result: T,
+  bytes = historyResultBytes(result),
+  turns?: number,
+): T {
+  const limit = turns === 1 ? HISTORY_TURN_MAX_BYTES : HISTORY_RENDER_MAX_BYTES;
+  if (bytes > limit)
     throw new NekHistoryReadError(
       "RESPONSE_LIMIT",
-      "nek history projection exceeds 15 MB even for one complete turn",
+      `nek history projection exceeds ${limit / HISTORY_RPC_MAX_BYTES} MB; no partial turn was returned`,
     );
   return result;
 }

@@ -168,7 +168,7 @@ export class NekProjectorHistory {
           Math.max(1, Math.floor((turns * store.windowRowLimit) / rows.length)),
         ),
       );
-    boundHistoryResult(rows, bytes);
+    boundHistoryResult(rows, bytes, turns);
     if (rows.length > store.windowRowLimit)
       throw new Error("nek history projected row limit exceeded; request a smaller source page");
     if (live) rows = mergeStreamingHistory(rows, live);

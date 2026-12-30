@@ -119,7 +119,7 @@ export function createNekHistoryMethods(owner: NekAgentServiceAdapterLegacyTarge
             turnLimit = smallerHistoryTurnLimit(page.turns.length, bytes);
             continue;
           }
-          boundHistoryResult(result, bytes);
+          boundHistoryResult(result, bytes, page.turns.length);
           context.projector.rememberHistoryAnchors(
             scope,
             `${page.branchRevision}:${page.entries[0]?.position}:${page.entries.at(-1)?.position}`,

@@ -44,13 +44,17 @@ export function createNekSubagentConversationReader(
               : status === "aborted"
                 ? "completedInterrupted"
                 : "completedSuccess";
-      const result = boundHistoryResult({
-        rows,
-        history: historyMetadata(page),
-        totalCount: rows.length,
-        status,
-        ...context.watermark,
-      } satisfies Awaited<ReturnType<IZCodeAgentService["getSubagentConversation"]>>);
+      const result = boundHistoryResult(
+        {
+          rows,
+          history: historyMetadata(page),
+          totalCount: rows.length,
+          status,
+          ...context.watermark,
+        } satisfies Awaited<ReturnType<IZCodeAgentService["getSubagentConversation"]>>,
+        undefined,
+        page.turns.length,
+      );
       context.projector.rememberHistoryAnchors(
         scope,
         `${page.branchRevision}:${page.entries[0]?.position}:${page.entries.at(-1)?.position}`,
