@@ -365,25 +365,26 @@ test("HT5: 16 MB host eviction removes all rows of the oldest inactive turn, nev
   assert.equal(owner.findRowId("oldest"), undefined);
   assert.equal(owner.findRowId("oldest:tail"), undefined);
   assert.throws(
-    () => owner.appendStream(8, "text", "x".repeat(11 * 1024 * 1024)),
-    /live turn exceeds 16 MB/,
+    () => owner.appendStream(8, "text", "x".repeat(39 * 1024 * 1024)),
+    /live turn exceeds 44 MB/,
   );
   assert.equal(owner.window.filter((row) => row.turnId === "active").length, 3);
 });
 
-test("HT5: the active live turn alone exceeding 16 MB fails visibly instead of folding any body", () => {
+test("HT5: a single active turn may grow past 16 MB but fails visibly at its hard limit", () => {
   const owner = store();
   for (const row of turnRows("active", 1, 8 * 1024 * 1024, true)) owner.add(row);
   owner.update(3, (row) =>
     row.kind === "assistantText" ? { ...row, text: "x".repeat(7 * 1024 * 1024) } : row,
   );
+  owner.appendStream(3, "text", "x".repeat(2 * 1024 * 1024));
   assert.throws(
-    () => owner.appendStream(3, "text", "x".repeat(2 * 1024 * 1024)),
-    /live turn exceeds 16 MB/,
+    () => owner.appendStream(3, "text", "x".repeat(28 * 1024 * 1024)),
+    /live turn exceeds 44 MB/,
   );
   assert.equal(owner.window.length, 3);
   const body = owner.getRow(3);
-  assert.equal(body?.kind === "assistantText" && body.text.length, 7 * 1024 * 1024);
+  assert.equal(body?.kind === "assistantText" && body.text.length, 9 * 1024 * 1024);
 });
 
 test("HT5: row-count eviction also removes whole turns and pins every row of a running turn", () => {

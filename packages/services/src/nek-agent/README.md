@@ -7,14 +7,17 @@
 - `nekHistoryService.ts` holds the process lease, admits at most 16 reads, captures the
   projector watermark and rejects retired session/process/branch owners. Metadata,
   summary, directory and child metadata reads use 1 MB; every entries/target page uses
-  12 MB. A source RESPONSE_LIMIT is a visible, retryable `NekHistoryReadError`.
+  12 MB for ordinary selection. `historyPageChunks=1` permits a single complete anchor
+  (up to 40 MB, 4096 entries) as ordered 32 KB chunks, with at most two transfers per
+  process and a final byte count and SHA-256 receipt. A source RESPONSE_LIMIT is visible.
 - `nekHistoryProjection.ts` derives sparse identities from source position + block slot.
   Each entries page contains up to 20 complete turns. There are no deferred row bodies,
   raw content capabilities or turn continuation APIs. A projected response is bounded
-  to 15 MB, with no folding/truncation to make it fit; a multi-turn page that projects
+  to 15 MB for multiple turns, with no folding/truncation to make it fit; a multi-turn page that projects
   beyond it is reread with proportionally fewer whole turns.
 - The projector owns the current source window and live tail, bounded by row count and
-  16 MB rendered bodies. Eviction removes whole oldest inactive turns and their indexes;
+  16 MB rendered bodies normally. A single oversized turn may use 44 MB of the 48 MB
+  frame budget. Eviction removes whole oldest inactive turns and their indexes;
   a running row pins its entire turn. An active turn exceeding the budget fails visibly.
   Rebuilds retain the epoch on compatible append and rotate it for incompatible branches.
   Metadata, not the latest 20 bodies, supplies cumulative usage and accepted selection.

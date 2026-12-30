@@ -16,7 +16,9 @@ export function replaceRowByteLedger(
   });
   const total = sizes.reduce((sum, size) => sum + size, 0);
   if (total > maxBytes)
-    throw new Error("nek rendered history exceeds 16 MB; request fewer complete turns");
+    throw new Error(
+      `nek rendered history exceeds ${maxBytes / 1048576} MB; request fewer complete turns`,
+    );
   ledger.clear();
   rows.forEach((row, index) => ledger.set(row.rowId, sizes[index]!));
   return total;

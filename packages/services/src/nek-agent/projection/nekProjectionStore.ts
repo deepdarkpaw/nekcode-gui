@@ -14,6 +14,7 @@ import type {
 } from "@zcode/shared/zcode-protocol-v4";
 import { appendConversationRowStream } from "@zcode/shared/zcode-protocol-v4";
 import { NekQueueImages } from "./nekQueueImages.js";
+import { HISTORY_TURN_MAX_BYTES } from "../service/nekHistoryRpc.js";
 import { replaceRowByteLedger, streamAppendJsonBytes } from "./nekProjectionBytes.js";
 import { buildControlProjection, buildConversationSnapshot } from "./nekProjectionSnapshot.js";
 
@@ -390,7 +391,9 @@ export class NekProjectionStore {
     this.renderedBytes = replaceRowByteLedger(
       rows,
       this.maxWindowRows,
-      this.maxWindowBytes,
+      rows.every((row) => row.turnId === rows[0]?.turnId)
+        ? HISTORY_TURN_MAX_BYTES
+        : this.maxWindowBytes,
       this.rowBytes,
       previous,
     );
@@ -410,11 +413,13 @@ export class NekProjectionStore {
   private reserveRow(row: ConversationRow, encodedBytes?: number): void {
     const bytes = encodedBytes ?? Buffer.byteLength(JSON.stringify(row), "utf8");
     const previous = this.rowBytes.get(row.rowId) ?? 0;
-    if (bytes > this.maxWindowBytes)
-      throw new Error("nek live turn exceeds 16 MB; retry after reducing the source page");
-    while (this.renderedBytes - previous + bytes > this.maxWindowBytes)
-      if (!this.evictInactiveTurn(row.turnId))
-        throw new Error("nek live turn exceeds 16 MB; retry after reducing the source page");
+    if (bytes > HISTORY_TURN_MAX_BYTES) throw new Error("nek live turn exceeds 44 MB");
+    while (this.renderedBytes - previous + bytes > this.maxWindowBytes) {
+      if (this.evictInactiveTurn(row.turnId)) continue;
+      if (this.renderedBytes - previous + bytes > HISTORY_TURN_MAX_BYTES)
+        throw new Error("nek live turn exceeds 44 MB");
+      break;
+    }
     this.rowBytes.set(row.rowId, bytes);
     this.renderedBytes += bytes - previous;
   }
