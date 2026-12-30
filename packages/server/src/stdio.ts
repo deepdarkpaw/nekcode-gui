@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { Emitter, VSBuffer, SocketProtocol, ChannelServer, type ISocket } from "@zcode/rpc";
+import { SocketProtocol, ChannelServer, type ISocket } from "@zcode/rpc";
+import { createStdioSocket } from "./remote/stdio-socket.js";
 import {
   IZCodeAgentService,
   createZCodeAgentConnectionScope,
@@ -12,51 +13,15 @@ import {
  * All logging must go through stderr.
  */
 export function wrapStdio(): ISocket {
-  const onData = new Emitter<VSBuffer>();
-  const onClose = new Emitter<void>();
-  const onEnd = new Emitter<void>();
-
-  process.stdin.on("data", (chunk: Buffer) => {
-    onData.fire(VSBuffer.wrap(new Uint8Array(chunk)));
-  });
-  process.stdin.on("end", () => {
-    onClose.fire();
-    onEnd.fire();
-  });
-  process.stdin.on("error", () => {
-    onClose.fire();
-    onEnd.fire();
-  });
-
-  return {
-    onData: onData.event,
-    onClose: onClose.event,
-    onEnd: onEnd.event,
-    write(buffer: VSBuffer) {
-      process.stdout.write(Buffer.from(buffer.buffer));
-    },
-    end() {
-      process.stdout.end();
-    },
-    drain() {
-      return new Promise<void>((resolve) => {
-        if (process.stdout.writableNeedDrain) {
-          process.stdout.once("drain", resolve);
-        } else {
-          resolve();
-        }
-      });
-    },
-    dispose() {
-      process.stdin.destroy();
-    },
-  };
+  const socket = createStdioSocket(process.stdin, process.stdout);
+  socket.onClose(() => process.stdin.destroy());
+  return socket;
 }
 
 export function createStdioServer(services: ServiceCollection) {
   const socket = wrapStdio();
   const protocol = new SocketProtocol(socket);
-  const channelServer = new ChannelServer(protocol, "stdio");
+  const channelServer = new ChannelServer(protocol, "stdio", 1000, true);
   const agentService = services.getOptional(IZCodeAgentService);
   const connectionScope = agentService
     ? createZCodeAgentConnectionScope(agentService, {
@@ -71,6 +36,8 @@ export function createStdioServer(services: ServiceCollection) {
       ? new Map([[IZCodeAgentService.channelName, connectionScope.service]])
       : new Map(),
   );
+  // Only advertise Initialize once the first read-only capability probe can be answered.
+  channelServer.ready();
   let stopPromise: Promise<void> | undefined;
   const stop = (): Promise<void> => {
     if (stopPromise) {
