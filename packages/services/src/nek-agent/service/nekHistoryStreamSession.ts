@@ -6,6 +6,7 @@ import {
 } from "../nekHistoryStreamDecoder.js";
 import type { NekRpcProcess } from "../nekRpcProcess.js";
 import { prepareHistoryPage } from "./nekHistoryAnchors.js";
+import { NEK_LIFECYCLE_EVENTS } from "./nekSessionEventRouting.js";
 import type { NekSessionRecord } from "./types.js";
 import {
   historyResult,
@@ -16,10 +17,16 @@ import {
 
 /** Input is admitted only with coherent writable history; explicit stop/abort has no such gate. */
 export function assertNekHistoryInputReady(record: NekSessionRecord): void {
-  if (!record.readonly && !record.historyStream?.active)
+  if (!record.readonly && !record.historyStream?.inputReady)
     throw new Error(
       "nek live history is unavailable; retry history synchronization before sending new input",
     );
+}
+
+interface StreamRuntime {
+  cancel(): void;
+  reconcile(): void;
+  logger?: { warn: (...args: unknown[]) => void };
 }
 
 /** Attach exactly one transport owner to the existing process record. */
@@ -27,11 +34,12 @@ export function attachNekHistoryStream(
   record: NekSessionRecord,
   process: NekRpcProcess,
   route: (event: NekRpcEvent, project?: () => void) => void,
+  runtime: StreamRuntime,
 ): void {
   record.projector?.resetHistoryProcessSeeds();
   record.readonly = false;
   record.readonlyIssuer = undefined;
-  const stream = new NekHistoryStreamSession(record, process, route);
+  const stream = new NekHistoryStreamSession(record, process, route, runtime);
   record.historyStream = stream;
   record.detachEvents = process.client.onAnyEvent((event) => stream.accept(event));
 }
@@ -48,8 +56,11 @@ export async function loadNekHistoryStream(
       await stream.negotiate();
       await stream.requireRecoveryBoundary();
     } else await stream?.pause();
+    stream?.assertHealthy();
     await load();
     stream?.resume();
+    await stream?.drain();
+    stream?.assertHealthy();
   } catch (error) {
     stream?.fail(error);
     throw error;
@@ -70,6 +81,8 @@ export class NekHistoryStreamSession {
   private queuedBytes = 0;
   private generation = 0;
   private ready = false;
+  private fault?: Error;
+  private probe?: ReturnType<typeof setTimeout>;
   private disposed = false;
   private pumping?: Promise<void>;
   private negotiating?: Promise<void>;
@@ -86,18 +99,17 @@ export class NekHistoryStreamSession {
     private readonly record: NekSessionRecord,
     private readonly process: NekRpcProcess,
     private readonly route: (event: NekRpcEvent, project?: () => void) => void,
+    private readonly runtime?: StreamRuntime,
   ) {
     this.decoder = new NekHistoryStreamDecoder({
-      event: (event) => this.enqueue(event),
-      preview: (preview) => record.projector?.applyHistoryPreview(preview),
-      error: (error) => {
-        this.clearExpectedPlanSession();
-        this.generation += 1;
-        this.reads.abort(error);
-        this.clearQueue();
-        record.historyGeneration = (record.historyGeneration ?? 0) + 1;
-        record.projector?.reportHistoryFailure(error);
+      event: (event) => {
+        if (this.fault) return this.routeLifecycle(event);
+        this.enqueue(event);
       },
+      preview: (preview) => {
+        if (!this.fault) record.projector?.applyHistoryPreview(preview);
+      },
+      error: (error) => this.fail(error),
     });
     this.detachDisconnect = process.client.onExit(() => {
       if (!record.closing && process.client.state === "open")
@@ -110,10 +122,76 @@ export class NekHistoryStreamSession {
     });
   }
   get failed(): boolean {
-    return this.decoder.isFailed;
+    return !!this.fault || this.decoder.isFailed;
+  }
+  assertHealthy(): void {
+    this.assertOwner();
+    if (this.fault) throw this.fault;
+    if (this.decoder.isFailed) throw new NekHistoryStreamError("STREAM", "history stream failed");
+  }
+  get inputReady(): boolean {
+    return (
+      this.active &&
+      !this.recovery &&
+      this.record.projector?.snapshot().control.lastError?.code !== "fault.historyProjection"
+    );
+  }
+  /** A projection backlog does not invalidate transport order. Keep receiving verified controls. */
+  private routeLifecycle(event: DecodedHistoryEvent): void {
+    if (
+      event.type !== "event" ||
+      !NEK_LIFECYCLE_EVENTS.has(event.event.type as NekRpcEvent["type"])
+    )
+      return;
+    this.route(event.event as unknown as NekRpcEvent, () => {});
   }
   fail(error: unknown): void {
-    this.decoder.fail(error);
+    if (this.disposed || this.record.process !== this.process || this.record.closing) return;
+    if (!this.fault) {
+      this.fault = error instanceof Error ? error : new Error(String(error));
+      this.runtime?.cancel();
+      this.clearExpectedPlanSession();
+      this.generation += 1;
+      this.reads.abort(this.fault);
+      for (const item of this.queue) this.routeLifecycle(item.event);
+      this.clearQueue();
+      this.record.historyGeneration = (this.record.historyGeneration ?? 0) + 1;
+      this.record.projector?.reportHistoryFailure(this.fault);
+    }
+    // After a wire gap no further envelope is trustworthy. Poll only for liveness, never input.
+    if (this.runtime && this.decoder.isFailed && !this.probe) this.scheduleProbe();
+  }
+  private scheduleProbe(): void {
+    const generation = this.generation;
+    this.probe = setTimeout(async () => {
+      const epoch = this.record.stateEpoch;
+      try {
+        const state = await this.process.client.call({ type: "get_state" });
+        if (generation !== this.generation || epoch !== this.record.stateEpoch) return;
+        this.assertOwner();
+        this.reconcile(state);
+      } catch (error) {
+        this.runtime?.logger?.warn("nek history liveness probe failed", error);
+      } finally {
+        if (
+          generation === this.generation &&
+          this.failed &&
+          !this.disposed &&
+          (this.record.state?.isStreaming ||
+            this.record.state?.isCompacting ||
+            this.record.compactReserved)
+        )
+          this.scheduleProbe();
+      }
+    }, 2000);
+    this.probe.unref();
+  }
+  private reconcile(state: NonNullable<NekSessionRecord["state"]>): void {
+    if (state.sessionId !== this.record.sessionId)
+      throw new NekHistoryStreamError("OWNER", "nek history session changed");
+    this.record.state = state;
+    this.record.compactReserved = false;
+    this.runtime?.reconcile();
   }
   get active(): boolean {
     return this.ready && !this.failed && !this.disposed;
@@ -121,13 +199,29 @@ export class NekHistoryStreamSession {
   async recover(load: () => Promise<void>, projectionFailed = false): Promise<void> {
     if (this.recovery) return await this.recovery;
     if (!this.failed && !projectionFailed) return;
-    const flight = load();
+    this.runtime?.cancel();
+    const projector = this.record.projector;
+    projector?.holdHistoryPublication(true);
+    const flight = Promise.resolve()
+      .then(load)
+      .then(() => {
+        this.assertHealthy();
+        if (
+          !this.active ||
+          projector?.snapshot().control.lastError?.code === "fault.historyProjection"
+        )
+          throw new NekHistoryStreamError("RECOVERY", "live history was not restored; retry");
+      })
+      .catch((error) => {
+        this.fail(error);
+        throw error;
+      })
+      .finally(() => {
+        this.recovery = undefined;
+        projector?.holdHistoryPublication(false);
+      });
     this.recovery = flight;
-    try {
-      await flight;
-    } finally {
-      if (this.recovery === flight) this.recovery = undefined;
-    }
+    return await flight;
   }
   async negotiate(): Promise<void> {
     if (this.negotiating) return await this.negotiating;
@@ -147,6 +241,9 @@ export class NekHistoryStreamSession {
         "nek historyStream=1 is required for writable sessions; update nek on the execution target (including Remote SSH)",
       );
     this.ready = false;
+    this.fault = undefined;
+    clearTimeout(this.probe);
+    this.probe = undefined;
     this.generation += 1;
     this.clearQueue();
     this.reads.abort(new Error("history stream renegotiated"));
@@ -172,7 +269,7 @@ export class NekHistoryStreamSession {
   }
   /** Bootstrap/resync is the only full bounded load; queued facts then resume in wire order. */
   resume(): void {
-    this.assertOwner();
+    this.assertHealthy();
     this.ready = true;
     this.record.projector?.applyHistoryPreview(null);
     this.pump();
@@ -221,6 +318,7 @@ export class NekHistoryStreamSession {
   }
   dispose(): void {
     this.disposed = true;
+    clearTimeout(this.probe);
     this.clearExpectedPlanSession();
     this.generation += 1;
     this.reads.abort(new Error("history process retired"));
@@ -237,7 +335,8 @@ export class NekHistoryStreamSession {
       { type: "get_state" },
       { signal: this.reads.signal },
     );
-    this.assertOwner();
+    this.assertHealthy();
+    this.reconcile(state);
     if (state.isStreaming || state.isCompacting)
       throw new NekHistoryStreamError(
         "RECOVERY_ACTIVE",
@@ -249,7 +348,7 @@ export class NekHistoryStreamSession {
     try {
       await this.readState();
     } catch (error) {
-      if (generation === this.generation) this.decoder.fail(error);
+      if (generation === this.generation) this.fail(error);
     }
   }
   private async readState(): Promise<void> {
@@ -332,7 +431,7 @@ export class NekHistoryStreamSession {
     const generation = this.generation;
     this.pumping = this.run(generation)
       .catch((error) => {
-        if (generation === this.generation) this.decoder.fail(error);
+        if (generation === this.generation) this.fail(error);
       })
       .finally(() => {
         this.pumping = undefined;

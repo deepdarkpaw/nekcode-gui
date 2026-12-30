@@ -404,6 +404,14 @@ export class NekConversationProjector {
   // 内部
   // --------------------------------------------------------------------------
 
+  private recoveringHistory = false;
+
+  /** Don't expose a cleared fault before the queued tail and its boundary have been verified. */
+  holdHistoryPublication(hold: boolean): void {
+    this.recoveringHistory = hold;
+    if (!hold && !this.disposed) this.emitSnapshotToAll();
+  }
+
   /** Unsafe live bytes are never represented as a successful complete row. */
   private historyFault(error: unknown): void {
     const message = error instanceof Error ? error.message : String(error);
@@ -469,6 +477,7 @@ export class NekConversationProjector {
   }
 
   private emitFrame(frame: ConversationTopicFrame): void {
+    if (this.recoveringHistory) return;
     for (const listener of Array.from(this.listeners)) {
       try {
         listener(frame);
