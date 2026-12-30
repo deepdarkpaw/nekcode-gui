@@ -607,7 +607,7 @@ test("手动压缩在首个 await 之前预约压缩中，同 tick 的输入不�
   }
 });
 
-test("压缩失败的 compact 请求撤掉预约并把待发输入正常发出去", async () => {
+test("压缩命令结果不明，撤回已等待的草稿，允许用户重新发送", async () => {
   const harness = serviceHarness();
   const service = harness.service;
   try {
@@ -615,11 +615,19 @@ test("压缩失败的 compact 请求撤掉预约并把待发输入正常发出�
     const process = harness.sessions[0]!;
     // CLI 拒绝这次压缩：预约必须撤销，待发输入不能永远挂着。
     const originalCall = process.process.client.call.bind(process.process.client);
+    const held = Promise.withResolvers<void>();
     process.process.client.call = (async (command: NekRpcCommand) => {
-      if (command.type === "compact") throw new Error("compact rejected");
+      if (command.type === "compact") await held.promise;
       return await originalCall(command);
     }) as typeof process.process.client.call;
-    await assert.rejects(service.compact({ sessionKey }), /compact rejected/u);
+    const compact = assert.rejects(service.compact({ sessionKey }), /compact rejected/u);
+    const draft = assert.rejects(service.sendPrompt({ sessionKey, message: "waiting" }), {
+      name: "NekPendingInputCancelledError",
+    });
+    await tick();
+    held.reject(new Error("compact rejected"));
+    await Promise.all([compact, draft]);
+    assert.deepEqual(sendCommands(process), []);
     assert.equal(service.isCompacting(sessionKey), false);
     process.process.client.call = originalCall as typeof process.process.client.call;
 

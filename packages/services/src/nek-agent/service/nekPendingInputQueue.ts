@@ -232,6 +232,14 @@ export class NekPendingInputController {
     this.drainIfPossible(record);
   }
 
+  /** A rejected or timed-out compact command cannot stand in for compaction_end. */
+  cancelUnconfirmed(record: NekSessionRecord): void {
+    this.cancel(
+      record,
+      new NekPendingInputCancelledError("无法确认压缩结果，消息没有发送；草稿已保留，可重试"),
+    );
+  }
+
   /** 撤回该会话的待发送输入：可见失败，绝不迟到重发。已在提交的条目不受影响。 */
   cancel(record: NekSessionRecord, reason: Error): void {
     record.inputCancellation = (record.inputCancellation ?? 0) + 1;

@@ -153,10 +153,10 @@ export class NekAgentService extends NekPlanSessionBase implements Methods {
         async () => await commands.compact(this.commandContext(), input),
       );
     } catch (error) {
-      // 压缩根本没开始：撤掉预约，把待发输入按正常顺序放行，错误照常上报。
+      // 命令失败不能证明压缩正常结束；只有明确的结束事件可以放行待发消息。
       record.compactReserved = false;
       bumpStateEpoch(record);
-      this.pendingInputs.settle(record);
+      this.pendingInputs.cancelUnconfirmed(record);
       throw error;
     }
   };
