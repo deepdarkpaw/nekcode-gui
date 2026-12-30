@@ -1,7 +1,7 @@
 import type { NekExtensionUiResponse, NekInteractionFrame } from "@zcode/shared/nek-protocol";
 import type { NekRpcProcess } from "../nekRpcProcess.js";
 import type { NekAgentCommandTarget } from "./nekAgentServiceCommands.js";
-import { assertNekHistoryInputReady } from "./nekHistoryStreamSession.js";
+import { assertNekHistoryInputReady } from "./nekHistorySync.js";
 import { NekAgentSessionResumeBase } from "./nekAgentSessionResume.js";
 import {
   buildNekPlanCommand,

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { assertNekHistoryInputReady } from "./nekHistoryStreamSession.js";
+import { assertNekHistoryInputReady, admitNekInput } from "./nekHistorySync.js";
 import type { NekImageContent, NekSessionSummary } from "@zcode/shared/nek-protocol";
 import type { NekAgentServiceCommandMethods as Methods } from "./nekAgentServiceCommandMethods.js";
 import * as commands from "./nekAgentServiceCommands.js";
@@ -69,14 +69,12 @@ export class NekAgentService extends NekPlanSessionBase implements Methods {
    * 压缩被取消/断线/关闭时这次发送可见失败，草稿回到输入框。
    */
   readonly sendPrompt: Methods["sendPrompt"] = async (input) => {
-    const record = await this.readyForInput(input.sessionKey);
     // 经过 GUI 待发队列的输入在提交时可能已经有一轮在跑（前一条待发输入起了新回合）：
     // 用户那次"发送"默认按排队投递，不把它变成准入错误；显式投递方式始终优先。
-    const delivery = (queued: boolean) =>
-      queued && input.streamingBehavior === undefined
-        ? { ...input, streamingBehavior: "followUp" as const }
-        : input;
-    return this.pendingInputs.defer(record, (queued) => this.submitAdmittedInput(delivery(queued)));
+    return this.deferInput(input.sessionKey, (queued) => {
+      const streamingBehavior = input.streamingBehavior ?? (queued ? "followUp" : undefined);
+      return this.submitAdmittedInput({ ...input, streamingBehavior });
+    });
   };
 
   /**
@@ -99,10 +97,8 @@ export class NekAgentService extends NekPlanSessionBase implements Methods {
       );
     });
   }
-  readonly abort: Methods["abort"] = async (sessionKey) => this.stop(sessionKey, false);
-
   /** Only a user stop may interrupt work when new input cannot be admitted. */
-  async stop(sessionKey: string, forReplacement: boolean): Promise<void> {
+  readonly abort = async (sessionKey: string, forReplacement = false): Promise<void> => {
     const record = this.requireRecord(sessionKey);
     if (forReplacement) assertNekHistoryInputReady(record);
     // 停止是用户明确取消：压缩中的待发输入不能在他停止之后补发。
@@ -115,7 +111,7 @@ export class NekAgentService extends NekPlanSessionBase implements Methods {
       if (forReplacement) assertNekHistoryInputReady(record);
       await commands.abort(this.commandContext(), sessionKey);
     });
-  }
+  };
   readonly bash: Methods["bash"] = this.forInput(commands.bash);
   readonly abortBash: Methods["abortBash"] = this.forKey(commands.abortBash);
   readonly clearQueue: Methods["clearQueue"] = this.forKey(commands.clearQueue);
@@ -127,24 +123,9 @@ export class NekAgentService extends NekPlanSessionBase implements Methods {
    * 适配层用它避免压缩期间预提交 setModel/thinking/mode：这些配置写入要么被 nek 拒绝，
    * 要么把本次输入框的选择错写到另一半；附件解析也留到真正接纳之前。
    */
-  async deferInput<T>(sessionKey: string, run: () => Promise<T>): Promise<T> {
-    const record = await this.readyForInput(sessionKey);
-    return await this.pendingInputs.defer(record, () => {
-      assertNekHistoryInputReady(record);
-      return run();
-    });
-  }
-
-  private async readyForInput(sessionKey: string): Promise<NekSessionRecord> {
+  async deferInput<T>(sessionKey: string, run: (queued: boolean) => Promise<T>): Promise<T> {
     const record = this.requireRecord(sessionKey);
-    const cancellation = record.inputCancellation;
-    if (!record.process) await this.readyRecord(record);
-    assertNekHistoryInputReady(record);
-    await record.historyStream?.drain();
-    if (record.inputCancellation !== cancellation)
-      throw new NekPendingInputCancelledError("等待期间已取消，消息没有发送；草稿已保留");
-    assertNekHistoryInputReady(record);
-    return record;
+    return admitNekInput(record, () => this.readyRecord(record), this.pendingInputs, run);
   }
 
   /** 会话是否在压缩（含 GUI 预约）；适配层据此判断能否预提交配置。 */

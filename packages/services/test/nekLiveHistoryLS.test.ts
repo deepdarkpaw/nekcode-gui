@@ -17,10 +17,8 @@ import {
   NekHistoryStreamDecoder,
   LIVE_EVENT_BYTES,
 } from "../src/nek-agent/nekHistoryStreamDecoder.js";
-import {
-  loadNekHistoryStream,
-  NekHistoryStreamSession,
-} from "../src/nek-agent/service/nekHistoryStreamSession.js";
+import { loadNekHistoryStream } from "../src/nek-agent/service/nekHistorySync.js";
+import { NekHistoryStreamSession } from "../src/nek-agent/service/nekHistoryStreamSession.js";
 import { NekConversationProjector } from "../src/nek-agent/nekConversationProjector.js";
 import type { NekSessionRecord } from "../src/nek-agent/service/types.js";
 import { fixtureHistory, historySummary } from "./nekHistoryFixture.js";

@@ -238,7 +238,7 @@ async function prepareDelivery(
     !service.isCompacting(sessionKey) &&
     !service.isAwaitingPlanReview(sessionKey)
   )
-    await service.stop(sessionKey, true);
+    await service.abort(sessionKey, true);
   return "steer";
 }
 
