@@ -3,7 +3,7 @@
  * 内置预设只读，可复制为用户预设。Agent 页显示全部，项目页只显示项目预设。
  */
 import { useState } from "react";
-import { CopyPlusIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { CopyPlusIcon, PencilIcon, PlusIcon, Settings2Icon, Trash2Icon } from "lucide-react";
 import type {
   NekAgentPresetEntry,
   NekCatalogModel,
@@ -22,12 +22,14 @@ import { AgentFileOpenButton } from "./AgentFileOpenButton.js";
 import { AgentPresetDialog } from "./AgentPresetDialog.js";
 
 type FilePreset = Extract<NekAgentPresetEntry, { path: string }>;
+type BuiltinPreset = Extract<NekAgentPresetEntry, { source: "builtin" }>;
 
 type Dialog =
   | { kind: "none" }
   | { kind: "new" }
   | { kind: "edit"; entry: FilePreset }
-  | { kind: "copy"; entry: NekAgentPresetEntry };
+  | { kind: "copy"; entry: NekAgentPresetEntry }
+  | { kind: "configureModel"; entry: BuiltinPreset; target?: FilePreset };
 
 function scopeOf(entry: NekAgentPresetEntry): NekConfigScope {
   return entry.source === "project" ? "project" : "global";
@@ -160,6 +162,25 @@ export function AgentPresetsSection({
                         })}
                       </span>
                     </div>
+                    {entry.source === "builtin" && entry.preset.name === "explorer" ? (
+                      <IconButton
+                        size="icon-sm"
+                        label={t("settings.nek.agent.preset.configureModel")}
+                        onClick={() =>
+                          setDialog({
+                            kind: "configureModel",
+                            entry,
+                            target: entries.find(
+                              (candidate): candidate is FilePreset =>
+                                candidate.source === "user" &&
+                                candidate.preset.name === entry.preset.name,
+                            ),
+                          })
+                        }
+                      >
+                        <Settings2Icon />
+                      </IconButton>
+                    ) : null}
                     {entry.source !== "builtin" ? (
                       <IconButton
                         size="icon-sm"
@@ -195,7 +216,8 @@ export function AgentPresetsSection({
       </DocumentGate>
       <AgentPresetDialog
         documents={[doc]}
-        editing={dialog.kind === "edit"}
+        editing={dialog.kind === "edit" || dialog.kind === "configureModel"}
+        modelOnly={dialog.kind === "configureModel"}
         open={dialog.kind !== "none"}
         onOpenChange={(open) => !open && setDialog({ kind: "none" })}
         initial={
@@ -203,19 +225,31 @@ export function AgentPresetsSection({
             ? (edited || dialog.entry).preset
             : dialog.kind === "copy"
               ? { ...dialog.entry.preset, name: `${dialog.entry.preset.name}-copy` }
-              : undefined
+              : dialog.kind === "configureModel"
+                ? (dialog.target?.preset ?? dialog.entry.preset)
+                : undefined
         }
         scope={
           dialog.kind === "edit"
             ? scopeOf(dialog.entry)
-            : sources.includes("project") && !sources.includes("user")
-              ? "project"
-              : undefined
+            : dialog.kind === "configureModel"
+              ? "global"
+              : sources.includes("project") && !sources.includes("user")
+                ? "project"
+                : undefined
         }
         allowProjectScope={allowProjectScope}
         models={models}
         onSave={(scope, preset) =>
-          doc.savePreset(scope, preset, dialog.kind === "edit" ? dialog.entry.path : undefined)
+          doc.savePreset(
+            scope,
+            preset,
+            dialog.kind === "edit"
+              ? dialog.entry.path
+              : dialog.kind === "configureModel"
+                ? dialog.target?.path
+                : undefined,
+          )
         }
       />
     </SettingSection>

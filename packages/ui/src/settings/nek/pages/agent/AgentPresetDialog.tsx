@@ -61,10 +61,13 @@ export function AgentPresetDialog({
   models,
   onSave,
   editing,
+  modelOnly = false,
   documents,
 }: {
   /** 编辑已有预设（否则为新建 / 复制）。 */
   editing: boolean;
+  /** 只编辑模型字段，用于给内置 explorer 创建同名全局覆盖。 */
+  modelOnly?: boolean;
   documents?: ReadonlyArray<
     Pick<NekDocument<NekDraftRevision>, "setDirty" | "resetToken"> | undefined
   >;
@@ -107,7 +110,7 @@ export function AgentPresetDialog({
     preset.description.trim() === ""
       ? t("settings.nek.agent.preset.error.descriptionRequired")
       : undefined;
-  const valid = !nameError && !descriptionError && draft.contextValid;
+  const valid = modelOnly || (!nameError && !descriptionError && draft.contextValid);
   const savedPreset = presetFromDraft(draft);
   const effectiveTools = effectiveAgentPresetTools(savedPreset);
   const id = (field: string) => `${baseId}-${field}`;
@@ -118,18 +121,31 @@ export function AgentPresetDialog({
       onOpenChange={onOpenChange}
       variant="drawer"
       title={t(
-        editing ? "settings.nek.agent.preset.editTitle" : "settings.nek.agent.preset.addTitle",
+        modelOnly
+          ? "settings.nek.agent.preset.configureExplorerTitle"
+          : editing
+            ? "settings.nek.agent.preset.editTitle"
+            : "settings.nek.agent.preset.addTitle",
       )}
+      description={
+        modelOnly ? t("settings.nek.agent.preset.configureExplorerDescription") : undefined
+      }
       dirty={JSON.stringify(draft) !== JSON.stringify(start)}
       valid={valid}
-      saveLabel={t(editing ? "settings.nek.agent.preset.save" : "settings.nek.agent.preset.create")}
+      saveLabel={t(
+        modelOnly
+          ? "settings.nek.agent.preset.saveModel"
+          : editing
+            ? "settings.nek.agent.preset.save"
+            : "settings.nek.agent.preset.create",
+      )}
       onSave={() => onSave(draft.scope, savedPreset)}
       documents={documents}
       onReset={resetDraft}
     >
       {({ attempted }) => (
         <>
-          {!editing && allowProjectScope ? (
+          {!modelOnly && !editing && allowProjectScope ? (
             <Field label={t("settings.nek.agent.preset.scope")}>
               <Segmented<NekConfigScope>
                 ariaLabel={t("settings.nek.agent.preset.scope")}
@@ -142,36 +158,40 @@ export function AgentPresetDialog({
               />
             </Field>
           ) : null}
-          <Field
-            label={t("settings.nek.agent.preset.name")}
-            htmlFor={id("name")}
-            required
-            error={attempted || name ? nameError : undefined}
-          >
-            <Input
-              {...TECHNICAL_INPUT_ATTRIBUTES}
-              id={id("name")}
-              required
-              value={preset.name}
-              className="font-mono"
-              {...invalidProps(id("name"), attempted || name ? nameError : undefined)}
-              onChange={(event) => update({ name: event.target.value })}
-            />
-          </Field>
-          <Field
-            label={t("settings.nek.agent.preset.description")}
-            htmlFor={id("description")}
-            required
-            error={attempted ? descriptionError : undefined}
-          >
-            <Input
-              id={id("description")}
-              required
-              value={preset.description}
-              {...invalidProps(id("description"), attempted ? descriptionError : undefined)}
-              onChange={(event) => update({ description: event.target.value })}
-            />
-          </Field>
+          {!modelOnly ? (
+            <>
+              <Field
+                label={t("settings.nek.agent.preset.name")}
+                htmlFor={id("name")}
+                required
+                error={attempted || name ? nameError : undefined}
+              >
+                <Input
+                  {...TECHNICAL_INPUT_ATTRIBUTES}
+                  id={id("name")}
+                  required
+                  value={preset.name}
+                  className="font-mono"
+                  {...invalidProps(id("name"), attempted || name ? nameError : undefined)}
+                  onChange={(event) => update({ name: event.target.value })}
+                />
+              </Field>
+              <Field
+                label={t("settings.nek.agent.preset.description")}
+                htmlFor={id("description")}
+                required
+                error={attempted ? descriptionError : undefined}
+              >
+                <Input
+                  id={id("description")}
+                  required
+                  value={preset.description}
+                  {...invalidProps(id("description"), attempted ? descriptionError : undefined)}
+                  onChange={(event) => update({ description: event.target.value })}
+                />
+              </Field>
+            </>
+          ) : null}
           <Field label={t("settings.nek.agent.preset.model")}>
             <ModelSelect
               ariaLabel={t("settings.nek.agent.preset.model")}
@@ -181,89 +201,99 @@ export function AgentPresetDialog({
               onChange={(model) => update({ model })}
             />
           </Field>
-          <Field label={t("settings.nek.agent.preset.thinking")}>
-            <ThinkingLevelSelect
-              ariaLabel={t("settings.nek.agent.preset.thinking")}
-              value={preset.thinking}
-              levels={NEK_THINKING_LEVELS}
-              unsetLabel={t("settings.nek.agent.preset.inherit")}
-              onChange={(thinking) => update({ thinking })}
-            />
-          </Field>
-          <Field
-            label={t("settings.nek.agent.preset.contextWindow")}
-            htmlFor={id("ctx")}
-            hint={t("settings.nek.modelEditor.tokensHint")}
-          >
-            <TokenCountInput
-              id={id("ctx")}
-              value={preset.contextWindow}
-              onChange={(contextWindow, contextValid) =>
-                setDraft((current) => ({
-                  ...current,
-                  contextValid,
-                  preset: { ...current.preset, contextWindow },
-                }))
-              }
-            />
-          </Field>
-          <Field
-            label={t("settings.nek.agent.preset.tools")}
-            htmlFor={id("tools")}
-            hint={t("settings.nek.agent.preset.toolsHint")}
-          >
-            <Input
-              {...TECHNICAL_INPUT_ATTRIBUTES}
-              id={id("tools")}
-              value={draft.tools}
-              className="font-mono"
-              placeholder="read, grep, find"
-              onChange={(event) =>
-                setDraft((current) => ({ ...current, tools: event.target.value }))
-              }
-            />
-          </Field>
-          <Field label={t("settings.nek.agent.preset.disallowedTools")} htmlFor={id("disallowed")}>
-            <Input
-              {...TECHNICAL_INPUT_ATTRIBUTES}
-              id={id("disallowed")}
-              value={draft.disallowed}
-              className="font-mono"
-              placeholder="bash, write"
-              onChange={(event) =>
-                setDraft((current) => ({ ...current, disallowed: event.target.value }))
-              }
-            />
-          </Field>
-          <p className="break-all text-ui-sm text-foreground-subtle">
-            {t("settings.nek.agent.preset.effectiveTools", {
-              tools: effectiveTools.join(", ") || t("settings.nek.agent.preset.noTools"),
-            })}
-          </p>
-          {(["readonly", "isBackground", "autonomous"] as const).map((flag) => (
-            <label key={flag} className="flex items-center justify-between gap-4">
-              <span className="flex flex-col">
-                <span className="text-ui-sm font-medium">
-                  {t(`settings.nek.agent.preset.${flag}`)}
-                </span>
-                <span className="text-ui-sm text-foreground-subtle">
-                  {t(`settings.nek.agent.preset.${flag}Hint`)}
-                </span>
-              </span>
-              <Switch
-                checked={preset[flag] === true}
-                onCheckedChange={(checked) => update({ [flag]: checked })}
-              />
-            </label>
-          ))}
-          <Field label={t("settings.nek.agent.preset.instructions")} htmlFor={id("instructions")}>
-            <Textarea
-              id={id("instructions")}
-              value={preset.instructions ?? ""}
-              className="min-h-40 font-mono"
-              onChange={(event) => update({ instructions: event.target.value })}
-            />
-          </Field>
+          {!modelOnly ? (
+            <>
+              <Field label={t("settings.nek.agent.preset.thinking")}>
+                <ThinkingLevelSelect
+                  ariaLabel={t("settings.nek.agent.preset.thinking")}
+                  value={preset.thinking}
+                  levels={NEK_THINKING_LEVELS}
+                  unsetLabel={t("settings.nek.agent.preset.inherit")}
+                  onChange={(thinking) => update({ thinking })}
+                />
+              </Field>
+              <Field
+                label={t("settings.nek.agent.preset.contextWindow")}
+                htmlFor={id("ctx")}
+                hint={t("settings.nek.modelEditor.tokensHint")}
+              >
+                <TokenCountInput
+                  id={id("ctx")}
+                  value={preset.contextWindow}
+                  onChange={(contextWindow, contextValid) =>
+                    setDraft((current) => ({
+                      ...current,
+                      contextValid,
+                      preset: { ...current.preset, contextWindow },
+                    }))
+                  }
+                />
+              </Field>
+              <Field
+                label={t("settings.nek.agent.preset.tools")}
+                htmlFor={id("tools")}
+                hint={t("settings.nek.agent.preset.toolsHint")}
+              >
+                <Input
+                  {...TECHNICAL_INPUT_ATTRIBUTES}
+                  id={id("tools")}
+                  value={draft.tools}
+                  className="font-mono"
+                  placeholder="read, grep, find"
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, tools: event.target.value }))
+                  }
+                />
+              </Field>
+              <Field
+                label={t("settings.nek.agent.preset.disallowedTools")}
+                htmlFor={id("disallowed")}
+              >
+                <Input
+                  {...TECHNICAL_INPUT_ATTRIBUTES}
+                  id={id("disallowed")}
+                  value={draft.disallowed}
+                  className="font-mono"
+                  placeholder="bash, write"
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, disallowed: event.target.value }))
+                  }
+                />
+              </Field>
+              <p className="break-all text-ui-sm text-foreground-subtle">
+                {t("settings.nek.agent.preset.effectiveTools", {
+                  tools: effectiveTools.join(", ") || t("settings.nek.agent.preset.noTools"),
+                })}
+              </p>
+              {(["readonly", "isBackground", "autonomous"] as const).map((flag) => (
+                <label key={flag} className="flex items-center justify-between gap-4">
+                  <span className="flex flex-col">
+                    <span className="text-ui-sm font-medium">
+                      {t(`settings.nek.agent.preset.${flag}`)}
+                    </span>
+                    <span className="text-ui-sm text-foreground-subtle">
+                      {t(`settings.nek.agent.preset.${flag}Hint`)}
+                    </span>
+                  </span>
+                  <Switch
+                    checked={preset[flag] === true}
+                    onCheckedChange={(checked) => update({ [flag]: checked })}
+                  />
+                </label>
+              ))}
+              <Field
+                label={t("settings.nek.agent.preset.instructions")}
+                htmlFor={id("instructions")}
+              >
+                <Textarea
+                  id={id("instructions")}
+                  value={preset.instructions ?? ""}
+                  className="min-h-40 font-mono"
+                  onChange={(event) => update({ instructions: event.target.value })}
+                />
+              </Field>
+            </>
+          ) : null}
         </>
       )}
     </NekFormDialog>
