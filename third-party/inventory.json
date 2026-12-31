@@ -224,7 +224,7 @@
     ".agents/skills/react-best-practices/rules/server-parallel-nested-fetching.md": "4d9c44e579e1286013acf5cb5f65b04297d2b68909f44f8163804656514a78ff",
     ".agents/skills/react-best-practices/rules/server-serialization.md": "4d025c42043c56e6355196a2e885d168cdb15248d0797146c9db838a57b34946",
     ".agents/skills/react-best-practices/SKILL.md": "b7d246acb440bee224ab33614979a5b8debe5fdb13d0304967aa19358eb69d9f",
-    "package.json": "7c21e02d2a13ee93624293d8f7c2fa5ef07321e99a02b43450f5399b3ff67fbd",
+    "package.json": "dcc29c603b2b2fd94373ce9828e1ce0b0572f280f73774f36e3f2422255d875f",
     "packages/client/package.json": "e76f441549130dc3e5e68072a36b6cb9044e19a6625f1e813f19a4def2b1b689",
     "packages/desktop/package.json": "a9cbf9ab4b5832ee595f59559cf479aac3adb7e9dc9cf30433a29e7e0ddc1132",
     "packages/desktop/src/renderer/public/material-icons/3d.svg": "9527b849f0fba57ca7640e2717b3a19cb5f5e046712cbbd8b75d73af338c68fb",
@@ -1461,7 +1461,7 @@
     "packages/ui/src/components/ui/button.tsx": "e406b217c876e9a50c4105edc3348cbfc5a04ee58fa50e3d9abd18089695898e",
     "packages/ui/src/components/ui/card.tsx": "cdfb5121c2647a4b496a377609acb05d14513f7975858482b911a3873c3695b3",
     "packages/ui/src/components/ui/checkbox.tsx": "5b3cb5612ed7654218e1cdd86fc41c7b490475721948d50a603996133245bace",
-    "packages/ui/src/components/ui/code-viewer.tsx": "dfccd2feaccc62af84f3e92dc5b8e25e7025b6c64cbd16f177586b1dc763affe",
+    "packages/ui/src/components/ui/code-viewer.tsx": "e9f70c43c07e7c8e89f7641c61bd97c2ae66faaa8c40e8705670db0a182bd233",
     "packages/ui/src/components/ui/collapsible.tsx": "e00f7ad26cc4c168f8c6b20e6078512807ddca05e375e47b6c9dbbd50fcbef52",
     "packages/ui/src/components/ui/command.tsx": "7c754bc80704163ce505d08d961a5a4b3e57107e7d53ea319483a896d448cbdb",
     "packages/ui/src/components/ui/context-menu.tsx": "3820461fd68ca7a345fc919ab356bdefbbead23abb3ac0f4e8d46898f7522a6f",
@@ -1469,7 +1469,7 @@
     "packages/ui/src/components/ui/dialog.tsx": "3d2a75f1879e333386c73f518a3dff66be407e684073d8f039bb04feeb276a98",
     "packages/ui/src/components/ui/diff-viewer.tsx": "f02208b316e6dc4043ed1794455422bc74cdd521285fcac5a2c0d589c2eb9af2",
     "packages/ui/src/components/ui/dropdown-menu.tsx": "34c5b79489756aa3467ec26d2b44587f3d47eafcb2cb16402686aac15e4debdb",
-    "packages/ui/src/components/ui/flip-metric-value.tsx": "ce2d6cf063003e1023191b0fa4e3eb9b365e04a14eb0d498b897326600bf4071",
+    "packages/ui/src/components/ui/flip-metric-value.tsx": "e14063853759a7e137ccf21a3e1b9c71af61c536596dead8e487ee0192f401f4",
     "packages/ui/src/components/ui/fold.test.tsx": "a47e69f5eba4cf0306f44e1e0381dcd42707777e4cfaaf6a50a814dab7e85b5a",
     "packages/ui/src/components/ui/fold.tsx": "30374827835d57b0000e109ed113ffd95398945964561c0fceb8523232e8029e",
     "packages/ui/src/components/ui/GlmMonochromeIcon.tsx": "f1691224d23be4359e1a79bcd81b9dd5ee19c0177b3a4bf750332c620b98ae5c",
@@ -1500,11 +1500,11 @@
     "packages/ui/src/components/ui/tabs.tsx": "adc59a0469c80118e9d60c08bf0222d55664ef95e6c522496b5c201011b347f0",
     "packages/ui/src/components/ui/textarea.tsx": "a839574ce1301fbaa9ba917fdb980900eb9118bffa7c6c4e469f3293b122ed30",
     "packages/ui/src/components/ui/toast.tsx": "719155d179178159ea952b1b1ce66c5445b1ca8211c2183a9bbce1eae7175b89",
-    "packages/ui/src/components/ui/tooltip.tsx": "301dbf3a6f8b1bc496f9bdc6fbc5fe6202ed373182897f39cd1ecd19b00fdfbe",
+    "packages/ui/src/components/ui/tooltip.tsx": "a3d927be97443cad17664c76cdaa36b2fd52b7bbb0fc15cbc126feafe6834772",
     "packages/ui/src/components/ui/undo-toast.ts": "ecc5dd82a027ca14566d127e3b99be7afbd6c64fdf801050944eb94c7cf4bab6",
     "packages/ui/src/components/ui/usePdfZoomOverlay.ts": "c8c91b003ce2fded32c7a2369dc6eac43aa4b9dc9c830a0f5ceccb21d366b610",
     "packages/ui/src/components/ui/ZCodeAboutLogo.tsx": "eec214b0887d125b4af10d807db9fb2c57139fb0fa04d5c2233233cb4e6135d0",
-    "packages/ui/src/styles.css": "310332390435bcc66319d90c32754e9f0d210e19f35d5aca7004d7fab20a871b",
+    "packages/ui/src/styles.css": "bdc46a0954c3b390996493a7e032fbdaabfab09647fd96ec843512fb245e55f0",
     "packages/zcode-server-cli/package.json": "6e294c4409cb90863d85b2e3d60f92766b156ccee577ebfeaffcb85e94194004",
     "pnpm-lock.yaml": "a0720b3cfb7a2164cdf4ed5613e90a52fc29032bf8098cf3eea3b829363ef3cf",
     "pnpm-workspace.yaml": "fab4e5ab85b0823a5c6616f7977ca5c7be4f9aa9cbd00ea56bd7d184d5c00735",
@@ -13869,7 +13869,7 @@
         },
         {
           "file": "packages/ui/src/components/ui/code-viewer.tsx",
-          "sha256": "dfccd2feaccc62af84f3e92dc5b8e25e7025b6c64cbd16f177586b1dc763affe"
+          "sha256": "e9f70c43c07e7c8e89f7641c61bd97c2ae66faaa8c40e8705670db0a182bd233"
         },
         {
           "file": "packages/ui/src/components/ui/collapsible.tsx",
@@ -13901,7 +13901,7 @@
         },
         {
           "file": "packages/ui/src/components/ui/flip-metric-value.tsx",
-          "sha256": "ce2d6cf063003e1023191b0fa4e3eb9b365e04a14eb0d498b897326600bf4071"
+          "sha256": "e14063853759a7e137ccf21a3e1b9c71af61c536596dead8e487ee0192f401f4"
         },
         {
           "file": "packages/ui/src/components/ui/fold.test.tsx",
@@ -14017,7 +14017,7 @@
         },
         {
           "file": "packages/ui/src/components/ui/tooltip.tsx",
-          "sha256": "301dbf3a6f8b1bc496f9bdc6fbc5fe6202ed373182897f39cd1ecd19b00fdfbe"
+          "sha256": "a3d927be97443cad17664c76cdaa36b2fd52b7bbb0fc15cbc126feafe6834772"
         },
         {
           "file": "packages/ui/src/components/ui/undo-toast.ts",
@@ -14029,7 +14029,7 @@
         },
         {
           "file": "packages/ui/src/styles.css",
-          "sha256": "310332390435bcc66319d90c32754e9f0d210e19f35d5aca7004d7fab20a871b"
+          "sha256": "bdc46a0954c3b390996493a7e032fbdaabfab09647fd96ec843512fb245e55f0"
         }
       ]
     },
