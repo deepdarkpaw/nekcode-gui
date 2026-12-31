@@ -62,6 +62,16 @@ export function acceptedCommand(
   };
 }
 
+/** 没有执行的命令：带原因返回，由界面说明，不当成传输故障。 */
+export function rejectedCommand(
+  envelope: NekSessionCommandEnvelope,
+  revisionAtDecision: number,
+  status: "stale" | "noop" | "rejected",
+  reasonCode: string,
+): CommandAck {
+  return { commandId: envelope.commandId, status, reasonCode, revisionAtDecision };
+}
+
 export function unsupportedCommand(envelope: NekSessionCommandEnvelope, message: string): never {
   throw new Error(`nek command ${envelope.type} is unavailable: ${message}`);
 }

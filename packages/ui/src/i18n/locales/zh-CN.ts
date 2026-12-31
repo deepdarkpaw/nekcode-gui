@@ -1,6 +1,12 @@
 /** 中文翻译 */
 const zhCN: Record<string, string> = {
   "nek.conversation.forkUser": "从此消息之前分叉",
+  "nek.conversation.editUser": "编辑并重新生成（之后的回复会被替换，已改动的文件不会还原）",
+  "nek.conversation.editFailed": "没能修改这条消息，任务内容没有变化。",
+  "nek.conversation.editNotSent": "已回到这条消息之前，但修改后的内容没有发出；内容已放回输入框。",
+  "nek.conversation.editStale": "任务内容已更新，请重新打开编辑再提交。",
+  "nek.conversation.editWhileQueued": "还有排队的消息，请先取回或清空，再编辑之前的消息。",
+  "nek.conversation.editWhileCompacting": "正在压缩上下文，完成后再编辑。",
   "nek.conversation.forkFailed": "无法分叉此任务。",
   "nek.conversation.forkDraftFailed": "无法保存分叉返回的编辑文本。分叉已创建，但尚未打开。",
   "nek.conversation.forkDraftTooLarge": "分叉未打开：编辑文本超出草稿上限。",
@@ -1771,6 +1777,7 @@ const zhCN: Record<string, string> = {
   // compact 队列项曾单独显示“立即执行”，与同一队列中的即时动作文案不一致。
   "chat.queue.runNow": "立即",
   "chat.queue.edit": "编辑",
+  "chat.queue.takeBack": "取回输入框编辑",
   "chat.queue.editDraftConflict": "请先发送或清空当前草稿，再编辑队列消息。",
   "chat.queue.editRestoreFailed": "未能把队列消息退回输入框，请重试。",
   "chat.queue.remove": "移除待发送消息",
@@ -1996,6 +2003,8 @@ const zhCN: Record<string, string> = {
   "chat.toolCall.readGroup.count": "共 {count} 次",
   "chat.toolCall.execute.terminal": "终端",
   "chat.toolCall.execute.noOutput": "没有输出。",
+  "chat.toolCall.execute.stop": "停止这条命令",
+  "chat.toolCall.execute.stop.short": "停止",
   "chat.toolCall.executeGroup.command.one": "{count} 个命令",
   "chat.toolCall.executeGroup.command.other": "{count} 个命令",
   "chat.toolCall.executeGroup.failed": "{count} 个失败",

@@ -7,6 +7,8 @@ import { SquareTerminalIcon } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { ToolSnapshotFieldNotice } from "@/ToolCallBlocks/ToolSnapshotFieldNotice.js";
+import { useFoldState } from "@/components/ui/fold.js";
+import { CommandSummaryRow, StopCommandButton } from "../StopCommandButton.js";
 import { ToolLayout } from "../ToolLayout.js";
 import type { ToolCallBlockRenderContext } from "../shared.js";
 
@@ -269,6 +271,8 @@ export function ExecuteToolCallBlock(context: ToolCallBlockRenderContext) {
   const { intl } = useZCodeIntl();
   const { toolCallNode, isRunning, statusLabel, errorText, isOfficeMode = false } = context;
   const { toolCall } = toolCallNode;
+  // 与 ToolLayout 读同一份折叠状态：展开时停止按钮在命令框右下角，收起时在摘要行末尾。
+  const [isOpen] = useFoldState(toolCall.toolId, "toolOutput", false);
   const secondaryText = getExecuteSecondaryText(toolCall.input);
   const contentParts = getExecuteContentParts(toolCall.input);
   const outputText = extractExecuteResultText(toolCall.output);
@@ -322,48 +326,61 @@ export function ExecuteToolCallBlock(context: ToolCallBlockRenderContext) {
             </div>
           )
         )}
+        <div className="flex justify-end empty:hidden">
+          <StopCommandButton toolCall={toolCall} />
+        </div>
       </div>
     ),
-    [contentParts.executionCommand, failureVisibleText, intl, isRunning, resultText, outputPreview],
+    [
+      contentParts.executionCommand,
+      failureVisibleText,
+      intl,
+      isRunning,
+      resultText,
+      outputPreview,
+      toolCall,
+    ],
   );
 
   return (
     <>
-      <ToolLayout
-        toolId={toolCall.toolId}
-        icon={EXECUTE_TOOL_ICON}
-        showIcon={context.showIcon !== false}
-        canToggle={!isOfficeMode && (context.canToggle ?? true)}
-        forceOpen={!isOfficeMode && (context.forceOpen ?? false)}
-        hideSecondaryTextWhenOpen
-        kindLabel={
-          (isOfficeMode
-            ? intl.formatMessage({
-                id: isRunning
-                  ? "chat.toolCall.execute.running"
-                  : "chat.toolCall.execute.conciseCompleted",
-              })
-            : context.kindLabelOverride) ??
-          intl.formatMessage({
-            id: isRunning ? "chat.toolCall.execute.running" : "chat.toolCall.kind.terminal",
-          })
-        }
-        sourceLabel={context.sourceLabel}
-        primaryText={
-          isOfficeMode || secondaryText
-            ? null
-            : (toolCall.title ??
-              toolCall.kind ??
-              intl.formatMessage({ id: "chat.toolCall.execute.execute" }))
-        }
-        secondaryText={isOfficeMode ? undefined : secondaryTextNode}
-        statusLabel={statusLabel}
-        statusTooltip={isOfficeMode ? undefined : failureVisibleText}
-        showFailureStatus={toolCall.status === "failed"}
-        isRunning={isRunning}
-        title={isOfficeMode ? undefined : toolCall.title}
-        renderContent={renderContent}
-      />
+      <CommandSummaryRow action={isOpen ? null : <StopCommandButton toolCall={toolCall} inline />}>
+        <ToolLayout
+          toolId={toolCall.toolId}
+          icon={EXECUTE_TOOL_ICON}
+          showIcon={context.showIcon !== false}
+          canToggle={!isOfficeMode && (context.canToggle ?? true)}
+          forceOpen={!isOfficeMode && (context.forceOpen ?? false)}
+          hideSecondaryTextWhenOpen
+          kindLabel={
+            (isOfficeMode
+              ? intl.formatMessage({
+                  id: isRunning
+                    ? "chat.toolCall.execute.running"
+                    : "chat.toolCall.execute.conciseCompleted",
+                })
+              : context.kindLabelOverride) ??
+            intl.formatMessage({
+              id: isRunning ? "chat.toolCall.execute.running" : "chat.toolCall.kind.terminal",
+            })
+          }
+          sourceLabel={context.sourceLabel}
+          primaryText={
+            isOfficeMode || secondaryText
+              ? null
+              : (toolCall.title ??
+                toolCall.kind ??
+                intl.formatMessage({ id: "chat.toolCall.execute.execute" }))
+          }
+          secondaryText={isOfficeMode ? undefined : secondaryTextNode}
+          statusLabel={statusLabel}
+          statusTooltip={isOfficeMode ? undefined : failureVisibleText}
+          showFailureStatus={toolCall.status === "failed"}
+          isRunning={isRunning}
+          title={isOfficeMode ? undefined : toolCall.title}
+          renderContent={renderContent}
+        />
+      </CommandSummaryRow>
       {!isOfficeMode ? (
         <ToolSnapshotFieldNotice
           refs={toolCall.snapshotRefs ?? []}

@@ -111,6 +111,7 @@ export function createNekConversationProjector(options: {
       Math.floor(1000 / options.config.events.streamFlushPerSecond),
     ),
     maxWindowRows: options.config.events.eventBufferEntries,
+    capabilities: () => options.record.process?.guiInfo.capabilities,
     logger: options.logger,
   });
 }

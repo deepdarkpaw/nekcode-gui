@@ -155,6 +155,14 @@ export class NekHistoryStreamSession {
     await this.drain();
     this.ready = false;
   }
+  /**
+   * Once the leaf moves, a read still in flight may describe either branch and would look like
+   * history moving backwards. Its result is dropped; the reload that follows reads the new branch.
+   */
+  async suspendForBranch(): Promise<void> {
+    await this.pause();
+    this.generation += 1;
+  }
   /** Bootstrap/resync is the only full bounded load; queued facts then resume in wire order. */
   resume(): void {
     this.assertHealthy();

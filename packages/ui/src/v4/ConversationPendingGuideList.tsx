@@ -8,6 +8,8 @@ interface ConversationPendingGuideListProps {
   context: ConversationRowRenderContext;
   items: readonly QueueItem[];
   turnId: string;
+  /** 把这一条取回输入框；只读会话或执行端 nek 不支持单条撤回时缺省。 */
+  onTakeBack?: (queueItemId: string) => void;
 }
 
 function pendingGuideRow(item: QueueItem, turnId: string): UserInputRow {
@@ -31,6 +33,7 @@ function ConversationPendingGuideListImpl({
   context,
   items,
   turnId,
+  onTakeBack,
 }: ConversationPendingGuideListProps) {
   const { intl } = useZCodeIntl();
   const rows = useMemo(() => items.map((item) => pendingGuideRow(item, turnId)), [items, turnId]);
@@ -45,6 +48,7 @@ function ConversationPendingGuideListImpl({
           row={row}
           context={context}
           userInputStatus={status}
+          onTakeBackQueued={onTakeBack}
         />
       ))}
     </div>

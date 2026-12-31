@@ -15,8 +15,14 @@ const MAX_PREVIEW_BYTES =
   NEK_PROMPT_ATTACHMENT_LIMITS.maxImageBytes * NEK_PROMPT_ATTACHMENT_LIMITS.maxCount;
 const MAX_STAGED = 64;
 
-/** nek 的 queue_update 只包含两个 FIFO 的文本。保留本进程提交的图片，绝不把字节或路径放进帧。 */
+/**
+ * nek 的 queue_update 只包含两个 FIFO 的文本。这里延续每一条的身份，并保留本进程提交的图片，
+ * 绝不把字节或路径放进帧。
+ */
 export class NekQueueImages {
+  /** 正在撤回的条目：它会从队列中间离开，不能按“队首消费”对齐。 */
+  private readonly withdrawing = new Set<string>();
+  private serial = 0;
   private readonly staged: Submission[] = [];
   private readonly images = new Map<string, NekImageContent>();
   private bytes = 0;
@@ -48,20 +54,44 @@ export class NekQueueImages {
     };
   }
 
-  /** 队首消费、队尾追加；同文输入按位置保留，两个队列独立，不能按正文做全局查找。 */
+  /** 撤回前登记；没有撤回成功时调用返回值取消。 */
+  expectWithdrawal(queueItemId: string): () => void {
+    this.withdrawing.add(queueItemId);
+    return () => this.withdrawing.delete(queueItemId);
+  }
+
+  /** 两次更新之间留下来的条目；正文对不上（例如整队重投）时没有可延续的条目。 */
+  private retained(before: readonly QueueItem[], after: readonly QueueItem[]) {
+    const kept = before.filter((item) => !this.withdrawing.has(item.queueItemId));
+    // 登记后、撤回生效前也可能有别的更新，所以仍要按原队列再比一次。
+    for (const items of kept.length < before.length ? [kept, before] : [before]) {
+      const tail = items.slice(Math.max(0, items.length - after.length));
+      if (tail.every((item, i) => item.text === after[i]?.text)) return tail;
+    }
+    return undefined;
+  }
+
+  /** 队首消费、队尾追加、中间撤回；同文输入按位置保留，两个队列独立，不能按正文做全局查找。 */
   reconcile(previous: readonly QueueItem[], next: QueueItem[]) {
     for (const lane of ["guide", "queue"] as const) {
       const before = previous.filter((item) => item.delivery.admitted === lane);
       const after = next.filter((item) => item.delivery.admitted === lane);
-      const consumed = Math.max(0, before.length - after.length);
-      const retained = before.slice(consumed);
-      const aligned = retained.every((item, i) => item.text === after[i]?.text);
-      for (const item of before.slice(0, aligned ? consumed : before.length))
+      const retained = this.retained(before, after);
+      for (const item of before) {
+        if (retained?.includes(item)) continue;
+        this.withdrawing.delete(item.queueItemId);
         this.release(item.attachments);
-      if (!aligned) continue;
-      retained.forEach((item, i) => {
-        after[i]!.attachments = item.attachments;
+      }
+      after.forEach((item, i) => {
+        const known = retained?.[i];
+        const id = known?.queueItemId ?? `nek-queue:${++this.serial}`;
+        item.queueItemId = id;
+        item.sourceCommandId = id;
+        if (!known) return;
+        item.attachments = known.attachments;
+        item.admittedAt = known.admittedAt;
       });
+      if (!retained) continue;
       for (const item of after.slice(retained.length)) {
         const index = this.staged.findIndex((entry) => entry.lane === lane);
         const entry = this.staged[index];
@@ -81,6 +111,7 @@ export class NekQueueImages {
 
   clear() {
     this.images.clear();
+    this.withdrawing.clear();
     this.staged.length = 0;
     this.bytes = 0;
   }

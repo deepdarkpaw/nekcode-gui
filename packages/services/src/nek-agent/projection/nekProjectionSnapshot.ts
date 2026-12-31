@@ -16,6 +16,7 @@ import type {
 import { NEK_COMPACTING_INPUT_REASON } from "@zcode/shared/nek-protocol";
 import type {
   NekAssistantMessage,
+  NekGuiInfo,
   NekPlanSummary,
   NekRpcSessionState,
   NekSessionEntry,
@@ -220,7 +221,17 @@ export function buildControlState(
 
 const ALLOWED: ActionAvailability = { allowed: true };
 
-export function buildAvailability(compacting = false): SessionActionAvailability {
+type NekCapabilities = NekGuiInfo["capabilities"];
+
+/** 执行端（本机或远端 nek）没有声明的能力不展示入口，而不是点了才失败。 */
+function supported(capability: 1 | undefined): ActionAvailability {
+  return capability === 1 ? ALLOWED : { allowed: false, reasonCode: "nek_upgrade_required" };
+}
+
+export function buildAvailability(
+  compacting = false,
+  capabilities?: NekCapabilities,
+): SessionActionAvailability {
   const compactLock = compacting
     ? { allowed: false as const, reasonCode: "compactOperationLock" }
     : ALLOWED;
@@ -229,14 +240,16 @@ export function buildAvailability(compacting = false): SessionActionAvailability
     compact: compactLock,
     switchModelConfig: ALLOWED,
     setFollowupMode: { allowed: false, reasonCode: "nek_settings_only" },
-    queueEdit: ALLOWED,
+    queueEdit: supported(capabilities?.removeQueuedInput),
     sendQueuedNow: compactLock,
+    stopToolCall: supported(capabilities?.abortToolCall),
   };
 }
 
 /** Snapshot and live state patches derive admission from the same accepted control facts. */
 export function buildControlProjection(
   control: SessionControl,
+  capabilities?: NekCapabilities,
 ): Pick<ConversationSnapshot, "availability" | "inputRouting"> {
   const compacting = control.activeWorks.some((work) => work.kind === "compact");
   return {
@@ -247,7 +260,7 @@ export function buildControlProjection(
             { allowed: false, reasonCode: "guard.sessionLocked" },
           ]),
         ) as SessionActionAvailability)
-      : buildAvailability(compacting),
+      : buildAvailability(compacting, capabilities),
     inputRouting: control.readOnly
       ? { mode: "reject", reasonCode: "guard.sessionLocked" }
       : compacting
@@ -256,7 +269,11 @@ export function buildControlProjection(
   };
 }
 
-/** `queue_update` 的字符串队列 → v4 queue item（id 由位置合成，nek 没有队列项 id）。 */
+/**
+ * `queue_update` 的字符串队列 → v4 queue item。
+ *
+ * nek 没有队列项 id，这里先按位置给出；跨更新的稳定身份由 `NekQueueImages.reconcile` 延续。
+ */
 export function buildQueueItems(
   steering: readonly string[],
   followUp: readonly string[],
@@ -302,6 +319,7 @@ export function buildConversationSnapshot(args: {
   plan: { items: PlanItem[]; updatedAt: number } | null;
   control: SessionControl;
   queue: { items: QueueItem[]; autoDrain: boolean };
+  capabilities?: NekCapabilities;
 }): ConversationSnapshot {
   return {
     protocolVersion: 1,
@@ -310,7 +328,7 @@ export function buildConversationSnapshot(args: {
     seq: args.seq,
     revision: args.revision,
     control: args.control,
-    ...buildControlProjection(args.control),
+    ...buildControlProjection(args.control, args.capabilities),
     meta: { title: args.title, titleSource: args.title === "" ? "default" : "custom" },
     config: args.config,
     modelTransition: null,

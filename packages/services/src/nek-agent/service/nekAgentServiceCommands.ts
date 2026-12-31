@@ -23,7 +23,7 @@ import type { NekConversationProjector } from "../nekConversationProjector.js";
 import { historyChildDirectory, historyChildPreview } from "./nekHistoryChildren.js";
 import { requireHistoryPages } from "./nekHistoryRpc.js";
 import { isNekState, type NekMode, type NekPromptInput, type NekThoughtLevel } from "./types.js";
-export { clearQueue, retrieveQueue, requeueQueue } from "./nekQueueCommands.js";
+export { clearQueue, removeQueuedInput, retrieveQueue, requeueQueue } from "./nekQueueCommands.js";
 
 export interface NekAgentCommandTarget {
   client: NekRpcClient;
@@ -110,6 +110,18 @@ export async function abort(context: NekAgentCommandContext, sessionKey: string)
   const target = context.writableTarget(sessionKey);
   await target.client.call({ type: "abort" });
   target.setPhase("idle");
+}
+
+/** 只停止一次工具调用，回合带着它的结果继续；false 表示它没有在运行。 */
+export async function abortToolCall(
+  context: NekAgentCommandContext,
+  input: { sessionKey: string; toolCallId: string },
+): Promise<boolean> {
+  const target = context.writableTarget(input.sessionKey);
+  if (target.capabilities?.abortToolCall !== 1)
+    throw new Error("当前 nek 不支持停止单条命令，请更新 nek；Remote SSH 会话需要更新远端 nek");
+  const { toolCallId } = input;
+  return (await target.client.call({ type: "abort_tool_call", toolCallId })).aborted;
 }
 
 export async function bash(

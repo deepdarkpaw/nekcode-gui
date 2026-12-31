@@ -1,3 +1,4 @@
+import type { NekGuiInfo } from "@zcode/shared/nek-protocol";
 import type {
   ConversationDelta,
   ConversationRow,
@@ -45,6 +46,8 @@ export interface NekProjectionStoreOptions {
   initialState: NekProjectionState;
   /** 行窗口上限（有界内存）；默认 5000。超出后淘汰最旧的非活动完整轮。 */
   maxWindowRows?: number;
+  /** 当前执行端声明的能力；进程可以更换，所以每次现读。 */
+  capabilities?: () => NekGuiInfo["capabilities"];
   /** 沿用已存在的行身份（增量刷新时用）。 */
   existing?: { rows: ConversationRow[]; byEntity: Map<string, number>; nextRowId: number };
 }
@@ -126,7 +129,11 @@ export class NekProjectionStore {
       changed.meta = { title: patch.title, titleSource: patch.title === "" ? "default" : "custom" };
       next.title = patch.title;
     }
-    if (changed.control) Object.assign(changed, buildControlProjection(changed.control));
+    if (changed.control)
+      Object.assign(
+        changed,
+        buildControlProjection(changed.control, this.options.capabilities?.()),
+      );
     if (Object.keys(changed).length === 0) return;
     this.stateValue = next;
     this.pendingState = { ...this.pendingState, ...changed };
@@ -344,6 +351,7 @@ export class NekProjectionStore {
       plan: this.state.plan,
       control: this.state.control,
       queue: this.state.queue,
+      capabilities: this.options.capabilities?.(),
     });
   }
 

@@ -348,6 +348,7 @@ export class NekAgentServiceAdapter implements IZCodeAgentService, NekAgentServi
     return await sendConversationCommand(
       {
         service: this.service,
+        attachments: this.attachments,
         createSession: async (request) => await this.createNekSession(request),
         bindSession: (target, result) => {
           this.bindings.bind(target, result);

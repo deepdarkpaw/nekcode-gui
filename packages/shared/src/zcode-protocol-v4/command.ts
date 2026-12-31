@@ -108,6 +108,8 @@ export const commandPayloadSchemas = {
     // 来自 activeWorks；CLI 用它拒绝会误杀后续无关执行的迟到 Stop。
     expectedForegroundExecutionId: z.string().min(1).optional(),
   }),
+  // 只停止一次工具调用（命令框里的停止按钮），回合带着它的结果继续；停整轮用 stop。
+  stopToolCall: z.object({ toolCallId: z.string().min(1) }).strict(),
   // compact 是输入型维护命令：idle 时立即执行，busy/held 时进入 FIFO。
   // 因为 admission 与当前 revision 无关，不走 CAS；sourceCommandId 提供幂等边界。
   compact: z.object({ instructions: z.string().optional() }),
@@ -124,6 +126,10 @@ export const commandPayloadSchemas = {
     attachments: z.array(attachmentRefSchema).optional(),
     // 缺省 preserve：仅切 conversation branch；rewind 会先安全恢复该轮文件。
     workspaceMode: z.enum(["preserve", "rewind"]).optional(),
+    // 重新生成沿用输入框当前的模型与模式；缺省保持会话现有设置。
+    modelSelection: modelSelectionSchema.optional(),
+    mode: submissionModeSchema.optional(),
+    planEnabled: z.boolean().optional(),
   }),
   retryTurn: z.object({ target: conversationRowTargetSchema }),
   sendQueuedNow: z.object({ queueItemId: z.string() }),
@@ -291,6 +297,8 @@ export const commandResultSchema = z.discriminatedUnion("type", [
     sessionId: z.string(),
     text: z.string(),
   }),
+  // 撤回的正文由调用方持有；附件换成可直接再次提交的引用。
+  z.object({ type: z.literal("deleteQueueItem"), attachments: z.array(attachmentRefSchema) }),
   z.object({ type: z.literal("executeNekPlan"), sessionId: z.string().optional() }),
   z.object({ type: z.literal("readLastAssistantText"), text: z.string().nullable() }),
   z.object({ type: z.literal("cycleNekModel"), selection: modelSelectionSchema.nullable() }),

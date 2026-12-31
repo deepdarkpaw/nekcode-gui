@@ -1,4 +1,4 @@
-import type { ConversationSnapshot } from "@zcode/shared/zcode-protocol-v4";
+import type { ConversationSnapshot, QueueItem } from "@zcode/shared/zcode-protocol-v4";
 import type {
   NekBashResult,
   NekCompactionResult,
@@ -30,6 +30,8 @@ export interface NekAgentServiceCommandMethods {
   /** 空闲时发 `prompt`；运行中按 `streamingBehavior` 发 `steer` 或 `follow_up`。 */
   sendPrompt(input: NekPromptInput): Promise<{ disposition: string }>;
   abort(sessionKey: string): Promise<void>;
+  /** `abort_tool_call`：只停止一次工具调用，回合继续；false 表示它没有在运行。 */
+  abortToolCall(input: { sessionKey: string; toolCallId: string }): Promise<boolean>;
   bash(input: {
     sessionKey: string;
     command: string;
@@ -40,6 +42,11 @@ export interface NekAgentServiceCommandMethods {
   clearQueue(sessionKey: string): Promise<NekQueueSnapshot>;
   /** `clear_queue` 的别名，语义与 `clearQueue` 相同。 */
   retrieveQueue(sessionKey: string): Promise<NekQueueSnapshot>;
+  /** `remove_queued_input`：只撤回一条；false 表示它已经进入对话或位置已变。 */
+  withdrawQueueItem(
+    sessionKey: string,
+    item: Pick<QueueItem, "queueItemId" | "text" | "delivery">,
+  ): Promise<boolean>;
   compact(input: { sessionKey: string; instructions?: string }): Promise<NekCompactionResult>;
   setModel(input: { sessionKey: string; provider: string; modelId: string }): Promise<NekModel>;
   cycleModel(sessionKey: string): Promise<NekCycleModelResult | null>;

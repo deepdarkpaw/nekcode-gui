@@ -184,7 +184,16 @@ export type NekSessionRpcCommand =
       attachments?: NekPromptAttachment[];
     }
   | { id?: string; type: "abort" }
+  | { id?: string; type: "abort_tool_call"; toolCallId: string }
   | { id?: string; type: "clear_queue"; includeAttachments?: boolean }
+  | {
+      id?: string;
+      type: "remove_queued_input";
+      behavior: "steer" | "followUp";
+      /** 该条在最近一次 `queue_update` 对应列表里的位置；正文不符时 nek 不撤回。 */
+      index: number;
+      text: string;
+    }
   | { id?: string; type: "new_session"; parentSession?: string }
   // State
   | { id?: string; type: "get_state" }
@@ -271,6 +280,10 @@ export interface NekRpcResponseDataMap extends NekHistoryResponseData {
   steer: { disposition: NekQueuedInputDisposition };
   follow_up: { disposition: NekQueuedInputDisposition };
   abort: undefined;
+  /** false：调用还没开始，或已经结束。 */
+  abort_tool_call: { aborted: boolean };
+  /** false：该位置已不是这条消息，或它已经进入对话。 */
+  remove_queued_input: { removed: boolean };
   clear_queue: NekStatusQueue;
   new_session: { cancelled: boolean };
   get_state: NekRpcSessionState;

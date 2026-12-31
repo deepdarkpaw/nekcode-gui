@@ -225,6 +225,8 @@ interface ConversationRowViewProps {
   reasoningContentVariant?: "default" | "nested";
   /** renderer-only 提交状态；不写入协议 row，也不冒充已 drain 的历史事实。 */
   userInputStatus?: string;
+  /** 仍在排队的消息：取回输入框编辑（`entityId` 即 queueItemId）。 */
+  onTakeBackQueued?: (queueItemId: string) => void;
   /**
    * 一轮对用户是一个回复：非最后一段 text 不显示任何
    * action（复制/fork 都没有），入口只在轮尾段。
@@ -821,6 +823,7 @@ const UserInputRowView = memo(function UserInputRowView({
   onEdit,
   editWorkspaceRewindAvailability,
   status,
+  onTakeBackQueued,
 }: {
   row: UserInputRow;
   context: ConversationRowRenderContext;
@@ -828,6 +831,7 @@ const UserInputRowView = memo(function UserInputRowView({
   onEdit?: UserInputEditHandler;
   editWorkspaceRewindAvailability?: EditWorkspaceRewindAvailability;
   status?: string;
+  onTakeBackQueued?: (queueItemId: string) => void;
 }) {
   const { intl } = useZCodeIntl();
   // 引擎尾注折叠：正文只到 epilogueStart，
@@ -874,12 +878,6 @@ const UserInputRowView = memo(function UserInputRowView({
   const rewindWorkspaceTooltipTitle = intl.formatMessage({
     id: "chat.edit.resetConversationAndFiles.tooltip",
   });
-  const rewindWorkspaceTooltipDescription =
-    editWorkspaceRewindAvailability?.reason === "available"
-      ? undefined
-      : intl.formatMessage({
-          id: `chat.edit.resetConversationAndFiles.${editWorkspaceRewindAvailability?.reason ?? "noFiles"}`,
-        });
   const visibleText = parsedShareContext.visibleContent;
   const codeCommentContexts = parsedPrompt.codeComments;
   const conversationSelections = parsedPrompt.conversationSelections;
@@ -982,13 +980,12 @@ const UserInputRowView = memo(function UserInputRowView({
     },
     [editAttachments, editContextCount, editPromptContexts, onEdit, row.entityId, row.rowId],
   );
-  const rewindWorkspaceDisabled = submitting || editWorkspaceRewindAvailability?.enabled !== true;
   const rewindWorkspaceButton = (
     <Button
       type="button"
       variant="outline"
       size="icon-md"
-      disabled={rewindWorkspaceDisabled}
+      disabled={submitting}
       data-testid={testId(TID_V4_EDIT_REWIND_WORKSPACE, String(row.rowId))}
       aria-label={rewindWorkspaceLabel}
       onClick={() => {
@@ -1076,20 +1073,12 @@ const UserInputRowView = memo(function UserInputRowView({
           submitTestId={testId(TID_V4_EDIT_SUBMIT, String(row.rowId))}
           cancelTestId={testId(TID_V4_EDIT_CANCEL, String(row.rowId))}
           betweenCancelAndSubmitAction={
-            <ControlHintTooltip
-              title={rewindWorkspaceTooltipTitle}
-              description={rewindWorkspaceTooltipDescription}
-            >
-              {rewindWorkspaceDisabled ? (
-                // Button disabled 会应用 pointer-events-none，TooltipTrigger 直接落在
-                // 按钮上时收不到 hover。禁用态用外层 span 承接 hover，实际按钮仍保持 disabled。
-                <span className="inline-flex" data-disabled-tooltip-trigger="true">
-                  {rewindWorkspaceButton}
-                </span>
-              ) : (
-                rewindWorkspaceButton
-              )}
-            </ControlHintTooltip>
+            // nek 没有文件检查点：不能还原文件时不展示这个入口，而不是留一个永远禁用的按钮。
+            editWorkspaceRewindAvailability?.enabled ? (
+              <ControlHintTooltip title={rewindWorkspaceTooltipTitle}>
+                {rewindWorkspaceButton}
+              </ControlHintTooltip>
+            ) : null
           }
           className="w-full max-w-xl"
           shellClassName="min-h-32"
@@ -1196,7 +1185,9 @@ const UserInputRowView = memo(function UserInputRowView({
       <MessageActions
         className={cn(
           "mt-1",
-          "opacity-0 transition-opacity group-hover/user-row:opacity-100 focus-within:opacity-100",
+          // 排队消息随时会进入对话，取回入口不能等悬停才出现。
+          !status &&
+            "opacity-0 transition-opacity group-hover/user-row:opacity-100 focus-within:opacity-100",
         )}
       >
         <CopyRowAction
@@ -1215,10 +1206,20 @@ const UserInputRowView = memo(function UserInputRowView({
             <TrendingUpDownIcon className="size-3.5" />
           </MessageAction>
         ) : null}
+        {onTakeBackQueued && row.entityId ? (
+          <MessageAction
+            label={intl.formatMessage({ id: "chat.queue.takeBack" })}
+            tooltip={intl.formatMessage({ id: "chat.queue.takeBack" })}
+            data-testid={`v4-queue-take-back-${row.entityId}`}
+            onClick={() => onTakeBackQueued(row.entityId!)}
+          >
+            <PencilIcon className="size-3.5" />
+          </MessageAction>
+        ) : null}
         {onEdit && row.entityId ? (
           <MessageAction
             label={intl.formatMessage({ id: "chat.message.edit" })}
-            tooltip={intl.formatMessage({ id: "chat.message.edit" })}
+            tooltip={intl.formatMessage({ id: "nek.conversation.editUser" })}
             data-testid={testId(TID_V4_EDIT, String(row.rowId))}
             onClick={handleOpenEdit}
           >
@@ -1756,6 +1757,7 @@ function ConversationRowViewImpl({
   reasoningParts,
   reasoningContentVariant,
   userInputStatus,
+  onTakeBackQueued,
 }: ConversationRowViewProps) {
   switch (row.kind) {
     case "userInput":
@@ -1767,6 +1769,7 @@ function ConversationRowViewImpl({
           editWorkspaceRewindAvailability={editWorkspaceRewindAvailability}
           onFork={onFork}
           status={userInputStatus}
+          onTakeBackQueued={onTakeBackQueued}
         />
       );
     case "assistantText":

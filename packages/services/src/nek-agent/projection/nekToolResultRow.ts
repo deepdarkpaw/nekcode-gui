@@ -37,6 +37,15 @@ export function bashResultRow(
   });
 }
 
+/** 用户单独停止的调用：nek 标 `details.stopped`，正文最后一块是写给模型的说明，不展示。 */
+function stoppedToolText(result: unknown): string | undefined {
+  if (typeof result !== "object" || result === null) return undefined;
+  const { details, content } = result as { details?: unknown; content?: unknown };
+  if ((details as { stopped?: unknown } | undefined)?.stopped !== true || !Array.isArray(content))
+    return undefined;
+  return toolResultText({ content: content.slice(0, -1) });
+}
+
 /** 结果只更新执行字段；同一工具行的输入、归属、时间与 response 身份不重新构造。 */
 export function mergeToolResultRow(
   identity: NekRowIdentity,
@@ -57,13 +66,15 @@ export function mergeToolResultRow(
           toolName: args.toolName,
           status: "inputStreaming",
         });
-  const text = toolResultText(args.result);
+  const stopped = stoppedToolText(args.result);
+  const text = stopped ?? toolResultText(args.result);
+  const failed = args.isError && stopped === undefined;
   return {
     ...row,
     toolName: args.toolName,
-    status: args.isError ? "error" : "success",
+    status: stopped !== undefined ? "cancelled" : failed ? "error" : "success",
     output: { text, display: toolResultDisplay(args.toolName, args.result, text, row.input) },
-    error: args.isError ? { code: "tool_error", message: text.slice(0, 2000) } : undefined,
+    error: failed ? { code: "tool_error", message: text.slice(0, 2000) } : undefined,
     endedAt: args.endedAt,
   };
 }

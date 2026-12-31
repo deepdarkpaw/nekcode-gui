@@ -35,6 +35,7 @@ interface ConversationTurnRowProps {
   reasoningParts?: readonly ReasoningRow[];
   reasoningContentVariant?: "default" | "nested";
   userInputStatus?: string;
+  onTakeBackQueued?: (queueItemId: string) => void;
 }
 
 export function ConversationTurnRow({
@@ -53,6 +54,7 @@ export function ConversationTurnRow({
   reasoningParts,
   reasoningContentVariant,
   userInputStatus,
+  onTakeBackQueued,
 }: ConversationTurnRowProps) {
   return (
     <ConversationRowView
@@ -71,6 +73,7 @@ export function ConversationTurnRow({
       reasoningParts={reasoningParts}
       reasoningContentVariant={reasoningContentVariant}
       userInputStatus={userInputStatus}
+      onTakeBackQueued={onTakeBackQueued}
     />
   );
 }

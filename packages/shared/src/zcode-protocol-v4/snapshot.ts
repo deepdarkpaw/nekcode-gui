@@ -169,6 +169,8 @@ export const sessionActionAvailabilitySchema = z.object({
   setFollowupMode: actionAvailabilitySchema,
   queueEdit: actionAvailabilitySchema,
   sendQueuedNow: actionAvailabilitySchema,
+  // 停止单次工具调用；旧快照缺省表示执行端不支持。
+  stopToolCall: actionAvailabilitySchema.optional(),
   // Read old ZCode snapshots without publishing goal actions for nek sessions.
   pauseGoal: actionAvailabilitySchema.optional(),
   resumeGoal: actionAvailabilitySchema.optional(),

@@ -275,7 +275,10 @@ export function buildUserInputRow(
     text: args.text,
     ...(args.attachments?.length ? { attachments: args.attachments } : {}),
     origin: args.origin ?? "realUser",
-    ...(identity.entityId.startsWith("entry:") ? { actions: { canFork: true as const } } : {}),
+    // 只有已落盘的条目才有 nek 能定位的 entryId：fork 与编辑重发都依赖它。
+    ...(identity.entityId.startsWith("entry:")
+      ? { actions: { canFork: true as const, canEdit: true as const } }
+      : {}),
     ...(args.guided ? { guided: true as const } : {}),
   };
 }

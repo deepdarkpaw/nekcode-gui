@@ -121,6 +121,10 @@ export interface NekGuiInfo {
     historyStream?: 1;
     resources?: 1;
     modelScope?: 1;
+    /** `abort_tool_call`：只停止一次工具调用，回合继续。 */
+    abortToolCall?: 1;
+    /** `remove_queued_input`：只撤回一条排队消息。 */
+    removeQueuedInput?: 1;
   };
   /** nek 自身版本（package.json `nekConfig.version`），例如 "0.4.0"。 */
   nekVersion: string;

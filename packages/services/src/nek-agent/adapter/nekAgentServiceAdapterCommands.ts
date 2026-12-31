@@ -5,12 +5,16 @@ import {
   type CommandsQueryResult,
 } from "@zcode/shared/zcode-protocol-v4";
 import type { NekSessionResult } from "../service/types.js";
-import { toNekPromptAttachments } from "./attachmentInput.js";
+import { toNekPromptAttachments, type NekResolvedAttachments } from "./attachmentInput.js";
+import type { NekAttachmentStaging } from "./nekAttachmentStaging.js";
+import { editUserMessage } from "./nekEditUserMessage.js";
 import { forkUserMessage } from "./nekForkUserMessage.js";
+import { withdrawQueueItem } from "./nekWithdrawQueueItem.js";
 import {
   acceptedCommand,
   asRecord,
   assertNotNekBuiltinPrompt,
+  rejectedCommand,
   readString,
   unsupportedCommand,
   workspaceKey,
@@ -30,6 +34,8 @@ const THOUGHT_LEVELS: readonly NekThinkingLevel[] = [
 
 export interface NekCommandContext {
   service: NekAgentService;
+  /** 撤回的排队图片落成暂存文件，回到草稿后与新粘贴的图片走同一条路。 */
+  attachments: NekAttachmentStaging;
   createSession(input: {
     workspacePath: string;
     model?: { provider: string; modelId: string };
@@ -80,6 +86,19 @@ export async function sendConversationCommand(
   switch (envelope.type) {
     case "forkUserMessage":
       return await forkUserMessage(context, input.target, binding, envelope);
+    case "editUserQuery":
+      return await editUserMessage(context.service, binding, envelope, (edited, attachments) =>
+        sendWhenAdmissible(context, binding.sessionKey, edited, attachments),
+      );
+    case "deleteQueueItem":
+      return await withdrawQueueItem(context, binding, envelope);
+    case "stopToolCall": {
+      const { toolCallId } = commandPayloadSchemas.stopToolCall.parse(payload);
+      const { sessionKey } = binding;
+      if (await context.service.abortToolCall({ sessionKey, toolCallId }))
+        return acceptedCommand(envelope, revision);
+      return rejectedCommand(envelope, revision, "noop", "guard.toolCallNotRunning");
+    }
     case "executeNekPlan": {
       const request = commandPayloadSchemas.executeNekPlan.parse(envelope.payload);
       const fresh = await context.service.executePlan(binding.sessionKey, request);
@@ -252,14 +271,12 @@ async function sendWhenAdmissible(
   context: NekCommandContext,
   sessionKey: string,
   payload: Record<string, unknown>,
+  resolved?: NekResolvedAttachments,
 ): Promise<{ disposition: string; delivery: StreamingBehavior }> {
   return await context.service.deferInput(sessionKey, async () => {
     await applySelection(context.service, sessionKey, payload);
-    const attachments = await toNekPromptAttachments(
-      context.service,
-      sessionKey,
-      payload.attachments,
-    );
+    const attachments =
+      resolved ?? (await toNekPromptAttachments(context.service, sessionKey, payload.attachments));
     const delivery = await prepareDelivery(context.service, sessionKey, payload);
     // 已经在 gate 内：用受控内部提交，不能再走公开 sendPrompt 的二次排队。
     const result = await context.service.submitAdmittedInput({

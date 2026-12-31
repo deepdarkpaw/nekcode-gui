@@ -8,12 +8,18 @@ import type { NekAgentService } from "../service/nekAgentService.js";
 import { toNekImages } from "./attachmentImages.js";
 import { asRecord, readString } from "./frameHelpers.js";
 
+/** 已读出内容、可以直接交给 nek 的附件。 */
+export interface NekResolvedAttachments {
+  attachments?: NekPromptAttachment[];
+  images?: NekImageContent[];
+}
+
 /** 所有发送入口共用：只转换附件描述，快照、类型识别和内容读取均由 nek 接纳。 */
 export async function toNekPromptAttachments(
   service: NekAgentService,
   sessionKey: string,
   value: unknown,
-): Promise<{ attachments?: NekPromptAttachment[]; images?: NekImageContent[] }> {
+): Promise<NekResolvedAttachments> {
   if (value === undefined) return {};
   if (!Array.isArray(value) || value.length > NEK_PROMPT_ATTACHMENT_LIMITS.maxCount)
     throw new Error("附件列表格式不正确或超过 8 个附件");

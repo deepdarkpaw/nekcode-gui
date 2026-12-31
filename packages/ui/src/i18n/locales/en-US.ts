@@ -1,6 +1,16 @@
 /** English translations */
 const enUS: Record<string, string> = {
   "nek.conversation.forkUser": "Fork before this message",
+  "nek.conversation.editUser":
+    "Edit and regenerate (later replies are replaced; changed files are not restored)",
+  "nek.conversation.editFailed": "Could not edit this message. The task is unchanged.",
+  "nek.conversation.editNotSent":
+    "The task went back to before this message, but the edited text was not sent. It is in the composer.",
+  "nek.conversation.editStale": "The task has changed. Open the editor again and resubmit.",
+  "nek.conversation.editWhileQueued":
+    "Messages are still queued. Take them back or clear them before editing an earlier message.",
+  "nek.conversation.editWhileCompacting":
+    "The context is being compacted. Edit the message when it finishes.",
   "nek.conversation.forkFailed": "Could not fork this task.",
   "nek.conversation.forkDraftFailed": "Fork created, editor text not saved; not opened.",
   "nek.conversation.forkDraftTooLarge": "Fork created, editor text too large; not opened.",
@@ -1893,6 +1903,7 @@ const enUS: Record<string, string> = {
   "chat.queue.sendNow": "Steer",
   "chat.queue.runNow": "Run now",
   "chat.queue.edit": "Edit",
+  "chat.queue.takeBack": "Take back to composer",
   "chat.queue.editDraftConflict":
     "Send or clear the current draft before editing a queued message.",
   "chat.queue.editRestoreFailed": "Couldn't return the queued message to the composer. Try again.",
@@ -2125,6 +2136,8 @@ const enUS: Record<string, string> = {
   "chat.toolCall.readGroup.count": "{count} reads",
   "chat.toolCall.execute.terminal": "Terminal",
   "chat.toolCall.execute.noOutput": "No output.",
+  "chat.toolCall.execute.stop": "Stop this command",
+  "chat.toolCall.execute.stop.short": "Stop",
   "chat.toolCall.executeGroup.command.one": "{count} command",
   "chat.toolCall.executeGroup.command.other": "{count} commands",
   "chat.toolCall.executeGroup.failed": "{count} failed",

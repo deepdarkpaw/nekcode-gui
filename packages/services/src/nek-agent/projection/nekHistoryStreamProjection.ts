@@ -167,7 +167,8 @@ export class NekHistoryStreamProjection {
         row.kind === "toolCall"
           ? {
               ...row,
-              status: event.isError ? "error" : "success",
+              // 结果条目先到时已经判定为“用户停止”；这个事件省略了 details，不能改回失败。
+              status: row.status === "cancelled" ? row.status : event.isError ? "error" : "success",
               endedAt: ctx.now(),
               ...(extras && Object.keys(extras).length ? { liveResult: extras } : {}),
             }

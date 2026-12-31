@@ -2,6 +2,8 @@ import { SquareTerminalIcon } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { ToolCallBlock } from "@/ToolCallBlocks.js";
+import { useFoldState } from "@/components/ui/fold.js";
+import { CommandSummaryRow, StopCommandButton } from "@/ToolCallBlocks/StopCommandButton.js";
 import { ToolLayout } from "@/ToolCallBlocks/ToolLayout.js";
 import type { ToolCallBlockRenderContext } from "@/ToolCallBlocks/shared.js";
 import { getExecuteSecondaryText } from "@/ToolCallBlocks/renderers/execute.js";
@@ -47,6 +49,7 @@ export function ExecuteGroupToolCallBlock(context: ToolCallBlockRenderContext) {
   const { intl } = useZCodeIntl();
   const { toolCallNode, isRunning, statusLabel, isOfficeMode = false } = context;
   const { toolCall, childToolCalls } = toolCallNode;
+  const [isOpen] = useFoldState(toolCall.toolId, "toolOutput", false);
   const latestActiveChild = childToolCalls.findLast((child) =>
     ACTIVE_STATUSES.has(child.toolCall.status),
   );
@@ -105,34 +108,45 @@ export function ExecuteGroupToolCallBlock(context: ToolCallBlockRenderContext) {
 
   // 只在 Execute 阶段运行时滚动新增 command；阶段结束必须立即清空旧队列并显示最终统计。
   return (
-    <ToolLayout
-      toolId={toolCall.toolId}
-      icon={EXECUTE_GROUP_ICON}
-      canToggle={!isOfficeMode && (context.canToggle ?? true)}
-      forceOpen={!isOfficeMode && (context.forceOpen ?? false)}
-      kindLabel={intl.formatMessage({ id: "chat.toolCall.executeGroup.label" })}
-      expandedKindLabel={intl.formatMessage({
-        id: "chat.toolCall.executeGroup.label",
-      })}
-      primaryText={isRunning && runningActionLabel ? runningPrimaryText : completedSummary}
-      secondaryText={isRunning ? runningSecondaryText : undefined}
-      summaryContentSeparator="·"
-      expandedPrimaryText={completedSummary}
-      // ToolLayout 默认会在展开态沿用 secondaryText，导致命令数量后残留当前命令。
-      // 父组展开后由子 tool summary 表达当前命令，因此这里必须显式清空。
-      expandedSecondaryText={null}
-      animateSummaryContent={isRunning}
-      disableSummaryContentAnimation={context.disableSummaryContentAnimation}
-      summaryContentKey={
-        isRunning && latestChild
-          ? `execute:${toolCall.toolId}:${latestChild.toolCall.toolId}:${runningActionLabel ?? "running"}:${latestCommand ?? "command"}`
-          : `execute:${toolCall.toolId}:done:${completedSummary}`
+    // 收起时停止的是摘要里正显示的那条命令；展开后每条命令各有自己的按钮。
+    <CommandSummaryRow
+      action={
+        !isOpen && latestActiveChild ? (
+          <StopCommandButton toolCall={latestActiveChild.toolCall} inline />
+        ) : null
       }
-      statusLabel={statusLabel}
-      isRunning={isRunning}
-      title={isOfficeMode ? undefined : isRunning && latestCommand ? latestCommand : toolCall.title}
-      expandedTitle={toolCall.title}
-      renderContent={renderContent}
-    />
+    >
+      <ToolLayout
+        toolId={toolCall.toolId}
+        icon={EXECUTE_GROUP_ICON}
+        canToggle={!isOfficeMode && (context.canToggle ?? true)}
+        forceOpen={!isOfficeMode && (context.forceOpen ?? false)}
+        kindLabel={intl.formatMessage({ id: "chat.toolCall.executeGroup.label" })}
+        expandedKindLabel={intl.formatMessage({
+          id: "chat.toolCall.executeGroup.label",
+        })}
+        primaryText={isRunning && runningActionLabel ? runningPrimaryText : completedSummary}
+        secondaryText={isRunning ? runningSecondaryText : undefined}
+        summaryContentSeparator="·"
+        expandedPrimaryText={completedSummary}
+        // ToolLayout 默认会在展开态沿用 secondaryText，导致命令数量后残留当前命令。
+        // 父组展开后由子 tool summary 表达当前命令，因此这里必须显式清空。
+        expandedSecondaryText={null}
+        animateSummaryContent={isRunning}
+        disableSummaryContentAnimation={context.disableSummaryContentAnimation}
+        summaryContentKey={
+          isRunning && latestChild
+            ? `execute:${toolCall.toolId}:${latestChild.toolCall.toolId}:${runningActionLabel ?? "running"}:${latestCommand ?? "command"}`
+            : `execute:${toolCall.toolId}:done:${completedSummary}`
+        }
+        statusLabel={statusLabel}
+        isRunning={isRunning}
+        title={
+          isOfficeMode ? undefined : isRunning && latestCommand ? latestCommand : toolCall.title
+        }
+        expandedTitle={toolCall.title}
+        renderContent={renderContent}
+      />
+    </CommandSummaryRow>
   );
 }

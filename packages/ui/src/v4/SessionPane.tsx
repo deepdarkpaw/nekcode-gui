@@ -116,6 +116,8 @@ import { SessionHistoryLoading } from "@/v4/SessionHistoryLoading.js";
 import { ConversationHeader, type PaneWorkspaceBadge } from "@/v4/ConversationHeader.js";
 import { ConversationQueuePanel } from "@/v4/ConversationQueuePanel.js";
 import { projectPendingGuideQueue } from "@/v4/pendingGuideProjection.js";
+import { useConversationEdit } from "@/v4/useConversationEdit.js";
+import { StopToolCallProvider } from "@/ToolCallBlocks/StopCommandButton.js";
 import { PendingCommandRecoveryBanner } from "@/v4/PendingCommandRecoveryBanner.js";
 import { useConversationFork } from "@/v4/useConversationFork.js";
 import { ConversationLockedBanner } from "@/v4/ConversationLockedBanner.js";
@@ -2621,39 +2623,33 @@ export function SessionPane({
     onError: setSendSubmissionError,
   });
 
-  const handleEdit = useCallback(
-    async (
-      target: ConversationRowTarget,
-      newText: string,
-      attachments?: readonly AttachmentRef[],
-      workspaceMode: "preserve" | "rewind" = "preserve",
-    ) => {
-      const current = snapshotRef.current;
-      if (!sessionId || current === null) return false;
-      if (!newText.trim() && (!attachments || attachments.length === 0)) {
-        logger.warn("[v4-pane] edit 跳过：行内编辑内容为空且无附件");
-        return false;
-      }
-      const ack = await dispatchCommand(
-        "editUserQuery",
-        {
-          target,
-          newText,
-          workspaceMode,
-          // editUserQuery 的 attachments 缺省表示保留 canonical 原附件；
-          // 只有显式透传 []，CLI 才能区分“用户删除全部”与“调用方未修改附件”。
-          ...(attachments ? { attachments: [...attachments] } : {}),
-        },
-        sessionId,
-        current.revision,
-        current.logEpoch,
-      );
-      if (ack.status !== "accepted" && ack.status !== "duplicate") {
-        logger.warn(`[v4-pane] edit 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
-        return false;
-      }
-      // fork ACK 只做旧协议解码兼容；新 edit 永不导航 child。blocked 由行内冲突弹窗处理。
-      return ack;
+  const returnEditedToComposer = useCallback(
+    (text: string, attachments: readonly AttachmentRef[]) => {
+      if (!sessionId) return;
+      const scopeKey = composerAttachmentScopeKey(workspacePath, workspaceIdentity, sessionId);
+      restoreComposerSessionAttachments(scopeKey, attachments, true);
+      const draft = getComposerText();
+      setComposerText(draft ? `${text}\n\n${draft}` : text);
+      focusComposerAtEnd();
+    },
+    [focusComposerAtEnd, getComposerText, sessionId, setComposerText, workspaceIdentity, workspacePath],
+  );
+  const handleEdit = useConversationEdit({
+    sessionId,
+    snapshotRef,
+    dispatch: dispatchCommand,
+    readSubmission: createSubmissionFromComposer,
+    onResent: focusTimelineToLatest,
+    onNotSent: returnEditedToComposer,
+    onError: setSendSubmissionError,
+  });
+
+  /** 只停止一条命令；noop 表示点击时它已经结束，结果随投影到达，不算失败。 */
+  const handleStopToolCall = useCallback(
+    async (toolCallId: string): Promise<void> => {
+      const ack = await dispatchCommand("stopToolCall", { toolCallId }, sessionId);
+      if (ack.status !== "accepted" && ack.status !== "duplicate" && ack.status !== "noop")
+        throw new Error(ack.message ?? ack.reasonCode ?? ack.status);
     },
     [dispatchCommand, sessionId],
   );
@@ -2738,7 +2734,14 @@ export function SessionPane({
         );
         if (!shouldRestoreQueuedComposerFromAck(ack.status)) {
           logger.warn(`[v4-pane] queue 撤回编辑被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
-          toast(intl.formatMessage({ id: "chat.queue.editRestoreFailed" }));
+          toast(
+            intl.formatMessage({
+              id:
+                ack.reasonCode === "guard.queueItemGone"
+                  ? "nek.status.queue.consumed"
+                  : "chat.queue.editRestoreFailed",
+            }),
+          );
           clearQueueEditOperation();
           return;
         }
@@ -2763,7 +2766,11 @@ export function SessionPane({
           sessionId,
           workspaceKey,
           text: restoreTarget.text,
-          attachments: restoreTarget.attachments,
+          // 排队预览的图片引用随撤回失效，改用服务端返回的可再次提交的引用。
+          attachments:
+            ack.result?.type === "deleteQueueItem"
+              ? ack.result.attachments
+              : restoreTarget.attachments,
           config: restoreTarget.config,
         });
       } catch (error) {
@@ -2773,6 +2780,11 @@ export function SessionPane({
       }
     },
     [clearQueueEditOperation, dispatchCommand, intl, sessionId, workspaceKey],
+  );
+
+  const handleTakeBackQueued = useCallback(
+    (queueItemId: string) => void handleEditQueueItem(queueItemId),
+    [handleEditQueueItem],
   );
 
   const handleSendQueuedNow = useCallback(
@@ -2985,6 +2997,8 @@ export function SessionPane({
   // focused pane 独占 nek 动作：stop / 折叠 / 跳转都作用于明确的 pane。
   // 每个 handler 返回「本次是否真的执行了目标」，没执行时派发器不吞按键。
   const queueHasItems = (snapshot?.queue.items.length ?? 0) > 0;
+  const queueEditAllowed = !readOnly && snapshot?.availability.queueEdit.allowed === true;
+  const stopToolCallAllowed = !readOnly && snapshot?.availability.stopToolCall?.allowed === true;
   const timelineRendered = !(sessionId !== null && projection.status === "error");
   const modelCycle = useNekModelCycleShortcut({
     sessionId: effectiveSessionId,
@@ -3040,7 +3054,7 @@ export function SessionPane({
       "app.message.copy": { run: () => { void runBuiltinSlash({ name: "copy", args: "" }); } },
       "app.message.dequeue": {
         // nek 一次取回全部排队消息；GUI 的输入框只有一份草稿，逐条取回（每次最早一条）。
-        enabled: !readOnly && queueHasItems,
+        enabled: queueEditAllowed && queueHasItems,
         run: () => {
           const next = snapshotRef.current?.queue.items[0];
           if (!next) return false;
@@ -3103,9 +3117,9 @@ export function SessionPane({
   const retryActionsEnabled = !readOnly && !selectionSideChat && Boolean(sessionId);
   // Fork eligibility belongs to the persisted user row; lock admission disables writes.
   const forkActionsEnabled = !readOnly && !sessionLocked && !selectionSideChat && Boolean(sessionId);
-  // editUserQuery 已由 command 层防御 latest real user query，并在 running
-  // 提交时先 stop barrier 再 rewind/rerun；UI 不应再用 completed gate 把入口整轮隐藏。
-  const editActionsEnabled = !readOnly && !selectionSideChat && Boolean(sessionId);
+  // 可编辑的行由投影逐行下发（canEdit）；运行中提交会先停下当前回合再回退重发。
+  const editActionsEnabled =
+    !readOnly && !sessionLocked && !selectionSideChat && Boolean(sessionId);
   const isDraft = sessionId === null;
   // 滚动恢复必须使用与 sessionId 匹配的 lease projection。切换 session 的 render 与
   // passive effect 不在同一时刻，旧 lease 的 rows 若提前交给 timeline，会让新记忆按旧
@@ -4192,6 +4206,7 @@ export function SessionPane({
             onReconnect={handleRetrySubscribe}
           />
         ) : (
+          <StopToolCallProvider value={stopToolCallAllowed ? handleStopToolCall : undefined}>
             <ConversationTimeline
               scrollToBottomActionRef={timelineScrollToBottomRef}
               scrollToTopActionRef={timelineScrollToTopRef}
@@ -4200,6 +4215,7 @@ export function SessionPane({
               selectionPanelLayoutContainerRef={conversationLayoutContainerRef}
               rows={timelineSnapshot?.rows.window ?? []}
               pendingGuides={timelineSnapshot ? pendingGuideProjection?.pendingGuides : []}
+              onTakeBackQueued={queueEditAllowed ? handleTakeBackQueued : undefined}
               apiRetry={timelineSnapshot?.control.apiRetry ?? null}
               totalCount={timelineSnapshot?.rows.totalCount ?? 0}
               sessionKey={sessionId ?? "draft"}
@@ -4233,6 +4249,7 @@ export function SessionPane({
               shareSelection={timelineShareSelection}
               selectionActions={timelineSelectionActions}
             />
+          </StopToolCallProvider>
         )}
       </div>
       </div>
