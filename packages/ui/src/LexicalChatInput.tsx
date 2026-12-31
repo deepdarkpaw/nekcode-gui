@@ -1500,6 +1500,9 @@ export function LexicalChatInput({
       // 在 token 后继续输入文字时会按不同 line box 计算基线；这里显式收口正文行高。
       className="min-h-10 max-h-40 overflow-y-auto text-ui-base leading-5 text-foreground outline-none"
       data-testid={inputTestId}
+      spellCheck={false}
+      autoCorrect="off"
+      autoCapitalize="none"
       onFocus={onFocus}
       {...contentEditableProps}
     />
