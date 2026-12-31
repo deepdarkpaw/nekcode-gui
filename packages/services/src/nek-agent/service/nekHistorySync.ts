@@ -7,7 +7,7 @@ import {
   type NekPendingInputController,
 } from "./nekPendingInputQueue.js";
 import type { NekSessionRecord } from "./types.js";
-import type { NekSessionSnapshotContext } from "./nekSessionSnapshotLoader.js";
+import { bumpStateEpoch, type NekSessionSnapshotContext } from "./nekSessionSnapshotLoader.js";
 
 /** Input is admitted only with coherent writable history; explicit stop/abort has no such gate. */
 export function assertNekHistoryInputReady(record: NekSessionRecord): void {
@@ -98,5 +98,27 @@ export async function loadNekHistoryStream(
   } catch (error) {
     stream?.fail(error);
     throw error;
+  }
+}
+
+/** 移动当前分支并重读历史；没有移动时恢复原来的实时流。 */
+export async function switchNekBranch<T extends { cancelled: boolean }>(
+  record: NekSessionRecord,
+  navigate: () => Promise<T>,
+  reload: () => Promise<void>,
+): Promise<T> {
+  // 在首个 await 之前作废旧分支上的在途快照与历史读取。
+  bumpStateEpoch(record);
+  record.historyGeneration = (record.historyGeneration ?? 0) + 1;
+  const stream = record.historyStream;
+  await stream?.suspendForBranch();
+  let moved = false;
+  try {
+    const result = await navigate();
+    moved = !result.cancelled;
+    if (moved) await reload();
+    return result;
+  } finally {
+    if (!moved && stream?.failed === false) stream.resume();
   }
 }

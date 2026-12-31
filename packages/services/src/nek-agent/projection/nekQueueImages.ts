@@ -63,8 +63,9 @@ export class NekQueueImages {
   /** 两次更新之间留下来的条目；正文对不上（例如整队重投）时没有可延续的条目。 */
   private retained(before: readonly QueueItem[], after: readonly QueueItem[]) {
     const kept = before.filter((item) => !this.withdrawing.has(item.queueItemId));
-    // 登记后、撤回生效前也可能有别的更新，所以仍要按原队列再比一次。
-    for (const items of kept.length < before.length ? [kept, before] : [before]) {
+    // 登记后、撤回生效前也可能有别的更新：队列没有变短时先按原队列比，正文相同的条目才不会误判。
+    const candidates = after.length < before.length ? [kept, before] : [before, kept];
+    for (const items of candidates) {
       const tail = items.slice(Math.max(0, items.length - after.length));
       if (tail.every((item, i) => item.text === after[i]?.text)) return tail;
     }

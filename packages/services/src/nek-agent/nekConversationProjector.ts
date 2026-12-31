@@ -6,6 +6,7 @@ import type {
   SessionPhase,
 } from "@zcode/shared/zcode-protocol-v4";
 import type {
+  NekGuiInfo,
   NekRpcEvent,
   NekRpcSessionState,
   NekSessionStats,
@@ -32,10 +33,7 @@ import {
 } from "./projection/nekProjectionSnapshot.js";
 import { isNekSubagentRecord } from "./projection/nekSubagentRecords.js";
 import { isNekState } from "./service/types.js";
-import {
-  NekProjectionStore,
-  type NekProjectionStoreOptions,
-} from "./projection/nekProjectionStore.js";
+import { NekProjectionStore } from "./projection/nekProjectionStore.js";
 import { NekExtensionErrors } from "./projection/nekExtensionErrors.js";
 import type { NekLiveContext } from "./projection/nekLiveProjection.js";
 import {
@@ -77,7 +75,7 @@ export interface NekConversationProjectorOptions {
   streamFlushIntervalMs?: number;
   maxWindowRows?: number;
   /** 当前执行端声明的能力（见 `NekProjectionStoreOptions.capabilities`）。 */
-  capabilities?: NekProjectionStoreOptions["capabilities"];
+  capabilities?: () => NekGuiInfo["capabilities"];
   logger?: { warn: (...args: unknown[]) => void; debug?: (...args: unknown[]) => void };
 }
 
@@ -118,7 +116,7 @@ export class NekConversationProjector {
       sessionId: options.sessionId,
       logEpoch: options.logEpoch ?? `nek:${randomUUID()}`,
       maxWindowRows: options.maxWindowRows,
-      ...(options.capabilities ? { capabilities: options.capabilities } : {}),
+      capabilities: options.capabilities,
       initialState: {
         title: "",
         config: {

@@ -23,7 +23,7 @@ import type { NekConversationProjector } from "../nekConversationProjector.js";
 import { historyChildDirectory, historyChildPreview } from "./nekHistoryChildren.js";
 import { requireHistoryPages } from "./nekHistoryRpc.js";
 import { isNekState, type NekMode, type NekPromptInput, type NekThoughtLevel } from "./types.js";
-export { clearQueue, removeQueuedInput, retrieveQueue, requeueQueue } from "./nekQueueCommands.js";
+export { clearQueue, withdrawQueued, retrieveQueue, requeueQueue } from "./nekQueueCommands.js";
 
 export interface NekAgentCommandTarget {
   client: NekRpcClient;

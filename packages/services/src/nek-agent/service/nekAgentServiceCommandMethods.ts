@@ -43,10 +43,10 @@ export interface NekAgentServiceCommandMethods {
   /** `clear_queue` 的别名，语义与 `clearQueue` 相同。 */
   retrieveQueue(sessionKey: string): Promise<NekQueueSnapshot>;
   /** `remove_queued_input`：只撤回一条；false 表示它已经进入对话或位置已变。 */
-  withdrawQueueItem(
-    sessionKey: string,
-    item: Pick<QueueItem, "queueItemId" | "text" | "delivery">,
-  ): Promise<boolean>;
+  withdrawQueued(input: {
+    sessionKey: string;
+    item: Pick<QueueItem, "queueItemId" | "text" | "delivery">;
+  }): Promise<boolean>;
   compact(input: { sessionKey: string; instructions?: string }): Promise<NekCompactionResult>;
   setModel(input: { sessionKey: string; provider: string; modelId: string }): Promise<NekModel>;
   cycleModel(sessionKey: string): Promise<NekCycleModelResult | null>;

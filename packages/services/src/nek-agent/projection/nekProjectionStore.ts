@@ -129,11 +129,9 @@ export class NekProjectionStore {
       changed.meta = { title: patch.title, titleSource: patch.title === "" ? "default" : "custom" };
       next.title = patch.title;
     }
+    const { capabilities } = this.options;
     if (changed.control)
-      Object.assign(
-        changed,
-        buildControlProjection(changed.control, this.options.capabilities?.()),
-      );
+      Object.assign(changed, buildControlProjection(changed.control, capabilities?.()));
     if (Object.keys(changed).length === 0) return;
     this.stateValue = next;
     this.pendingState = { ...this.pendingState, ...changed };
@@ -345,12 +343,7 @@ export class NekProjectionStore {
       rows: [...this.rows],
       totalCount: this.totalCount,
       firstRowId: this.firstRowId,
-      title: this.state.title,
-      config: this.state.config,
-      usage: this.state.usage,
-      plan: this.state.plan,
-      control: this.state.control,
-      queue: this.state.queue,
+      ...this.state,
       capabilities: this.options.capabilities?.(),
     });
   }

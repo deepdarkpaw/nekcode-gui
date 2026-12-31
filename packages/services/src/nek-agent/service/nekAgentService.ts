@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { assertNekHistoryInputReady, admitNekInput } from "./nekHistorySync.js";
+import { assertNekHistoryInputReady, admitNekInput, switchNekBranch } from "./nekHistorySync.js";
 import type { NekImageContent, NekSessionSummary } from "@zcode/shared/nek-protocol";
 import type { NekAgentServiceCommandMethods as Methods } from "./nekAgentServiceCommandMethods.js";
 import * as commands from "./nekAgentServiceCommands.js";
@@ -117,29 +117,7 @@ export class NekAgentService extends NekPlanSessionBase implements Methods {
   readonly abortBash: Methods["abortBash"] = this.forKey(commands.abortBash);
   readonly clearQueue: Methods["clearQueue"] = this.forKey(commands.clearQueue);
   readonly retrieveQueue: Methods["retrieveQueue"] = this.forKey(commands.retrieveQueue);
-  /** 先登记再撤回：队列更新可能先于 RPC 结果到达，投影要知道是中间这条离开了。 */
-  readonly withdrawQueueItem: Methods["withdrawQueueItem"] = async (sessionKey, item) => {
-    const projector = this.requireRecord(sessionKey).projector;
-    const lane = projector
-      ?.snapshot()
-      .queue.items.filter(({ delivery }) => delivery.admitted === item.delivery.admitted);
-    const index = lane?.findIndex(({ queueItemId }) => queueItemId === item.queueItemId) ?? -1;
-    if (!projector || index < 0) return false;
-    const forget = projector.queueImages.expectWithdrawal(item.queueItemId);
-    try {
-      const removed = await this.forInput(commands.removeQueuedInput)({
-        sessionKey,
-        behavior: item.delivery.admitted === "guide" ? "steer" : "followUp",
-        index,
-        text: item.text,
-      });
-      if (!removed) forget();
-      return removed;
-    } catch (error) {
-      forget();
-      throw error;
-    }
-  };
+  readonly withdrawQueued: Methods["withdrawQueued"] = this.forInput(commands.withdrawQueued);
 
   /**
    * 压缩进行中把一段"发送前准备 + 发送"整体挂起，压缩收口后按提交顺序执行；否则立即执行。
@@ -260,21 +238,13 @@ export class NekAgentService extends NekPlanSessionBase implements Methods {
   // ---- 会话树与历史 ----
   readonly navigateTree: Methods["navigateTree"] = async (input) => {
     const record = this.requireWritable(input.sessionKey);
-    bumpStateEpoch(record);
-    record.historyGeneration = (record.historyGeneration ?? 0) + 1;
-    return await this.withSession(input.sessionKey, async () => {
-      const stream = record.historyStream;
-      await stream?.suspendForBranch();
-      let moved = false;
-      try {
-        const result = await commands.navigateTree(this.commandContext(), input);
-        moved = !result.cancelled;
-        if (moved) await this.refreshProcessSnapshot(record);
-        return result;
-      } finally {
-        if (!moved && stream?.failed === false) stream.resume();
-      }
-    });
+    return await this.withSession(input.sessionKey, () =>
+      switchNekBranch(
+        record,
+        () => commands.navigateTree(this.commandContext(), input),
+        () => this.refreshProcessSnapshot(record),
+      ),
+    );
   };
   readonly setEntryLabel: Methods["setEntryLabel"] = this.forInput(commands.setEntryLabel);
   readonly fork: Methods["fork"] = this.forInput(commands.fork);

@@ -78,7 +78,7 @@ export async function withdrawQueueItem(
       const { data } = await service.readUserImage(sessionKey, source.ref);
       staged.push(await stageImage(staging, sessionId, source, data));
     }
-    removed = await service.withdrawQueueItem(sessionKey, item);
+    removed = await service.withdrawQueued({ sessionKey, item });
   } finally {
     if (!removed) for (const { uploadId } of staged) await staging.abort({ sessionId, uploadId });
   }
