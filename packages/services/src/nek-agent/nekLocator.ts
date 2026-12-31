@@ -5,6 +5,7 @@ import { posix, win32 } from "node:path";
 import {
   NEK_GUI_PROTOCOL_VERSION,
   NEK_GUI_MIN_VERSION,
+  hasNekGuiHistoryPageChunks,
   isNekGuiVersionSupported,
 } from "@zcode/shared/nek-protocol";
 import type { NekGuiInfo } from "@zcode/shared/nek-protocol";
@@ -314,10 +315,13 @@ export class NekLocator {
         },
       );
     }
-    if (!isNekGuiVersionSupported(info.nekVersion)) {
+    if (
+      !isNekGuiVersionSupported(info.nekVersion) ||
+      !hasNekGuiHistoryPageChunks(info.capabilities)
+    ) {
       throw new NekLocatorError(
         "incompatible",
-        `nek ${info.nekVersion} is not compatible with GUI history paging and live streams; update nek to ${NEK_GUI_MIN_VERSION} or newer`,
+        `nek ${info.nekVersion} is not compatible with complete-turn history and live streams; update nek to ${NEK_GUI_MIN_VERSION} or newer`,
         {
           launcherPath,
           actualProtocolVersion: info.protocolVersion,
