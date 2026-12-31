@@ -44,6 +44,7 @@ import {
   isCoarseTouchDevice,
   shouldRestoreChatInputFocusAfterPickerClose,
 } from "@/lib/pickerFocus.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 import { RollingToolbarLabel } from "@/chat-input-toolbar/RollingToolbarLabel.js";
 import { ModelInputCapabilityBadge } from "@/components/ModelInputCapabilityBadge.js";
 
@@ -147,6 +148,8 @@ interface ModelConfigSelectProps {
   onConnectionValueChange?: (option: ModelSelectConnectionOption) => void;
   disabled?: boolean;
   tooltipTitle?: string;
+  /** 触发器已经完整写出 `tooltipTitle` 时改用的提示。 */
+  visibleTooltipTitle?: string;
   guideTooltipTitle?: ReactNode;
   guideTooltipOpen?: boolean;
   onGuideTooltipDismiss?: () => void;
@@ -198,6 +201,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
   onConnectionValueChange,
   disabled,
   tooltipTitle,
+  visibleTooltipTitle,
   guideTooltipTitle,
   guideTooltipOpen = false,
   onGuideTooltipDismiss,
@@ -299,7 +303,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
       const content = (
         <>
           <span className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
-            <span className="min-w-0 truncate" title={item.name}>
+            <span className="min-w-0 truncate" {...overflowTitle(item.name)}>
               {item.name}
             </span>
             {item.badgeLabel ? (
@@ -391,7 +395,6 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
             "min-w-0 whitespace-normal break-words text-ui-base",
             options.mutedLabel && "text-foreground-subtle",
           )}
-          title={group.label}
         >
           {group.label}
         </span>
@@ -414,7 +417,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
           <div className="flex min-h-8 items-center gap-2 px-2 py-1">
             <span
               className="min-w-0 flex-1 truncate text-left text-ui-sm font-medium text-foreground-subtlest"
-              title={group.label}
+              {...overflowTitle(group.label)}
             >
               {group.label}
             </span>
@@ -501,7 +504,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
           className={cn("pointer-events-none size-4 shrink-0 text-current", triggerIconClassName)}
           aria-hidden="true"
         />
-        <span className={triggerLabelClassName} title={currentTriggerTitle}>
+        <span className={triggerLabelClassName}>
           <RollingToolbarLabel
             label={currentTriggerLabel}
             prefix={pending ? undefined : triggerLabelPrefix}
@@ -530,6 +533,7 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
       {tooltipTitle ? (
         <ControlHintTooltip
           title={guideTooltipOpen && guideTooltipTitle ? guideTooltipTitle : tooltipTitle}
+          visibleTitle={visibleTooltipTitle}
           shortcut={guideTooltipOpen ? undefined : shortcutLabel}
           triggerRef={triggerRef}
           open={guideTooltipOpen ? true : undefined}

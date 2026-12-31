@@ -31,7 +31,16 @@ export const NEK_GUI_PROTOCOL_VERSION = 1;
  * plus list_resources / set_resource_enabled / get_model_scope (capabilities resources=1, modelScope=1),
  * nek-only skill discovery and /nek-build --revision.
  */
-export const NEK_GUI_MIN_VERSION = "0.5.1-beta.7";
+export const NEK_GUI_MIN_VERSION = "0.6.3-beta.6";
+
+/** A complete-turn page can exceed the ordinary 12 MiB JSONL response only with this capability. */
+export function hasNekGuiHistoryPageChunks(capabilities: NekGuiInfo["capabilities"]): boolean {
+  return (
+    capabilities?.historyPages === 2 &&
+    capabilities.historyStream === 1 &&
+    capabilities.historyPageChunks === 1
+  );
+}
 
 export function isNekGuiVersionSupported(version: unknown): boolean {
   if (typeof version !== "string") return false;

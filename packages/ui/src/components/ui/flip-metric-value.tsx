@@ -126,7 +126,6 @@ export function FlipMetricValue({
         className,
       )}
       role="text"
-      title={value}
     >
       {characters.map((character, index) => (
         <MetricCharacter

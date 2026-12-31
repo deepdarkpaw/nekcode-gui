@@ -18,6 +18,7 @@ import {
   storageCategoryDescriptionId,
   storageCategoryTitleId,
 } from "./storageCategoryPresentation.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 export function StorageCategoryDetail({
   categoryId,
@@ -90,7 +91,7 @@ export function StorageCategoryDetail({
           <div className="flex items-center gap-2 border-b border-border bg-surface px-4 py-2 text-ui-caption">
             <span
               className="min-w-0 flex-1 truncate font-mono text-foreground-subtle"
-              title={root.path}
+              {...overflowTitle(root.path)}
             >
               {root.path}
             </span>
@@ -109,7 +110,7 @@ export function StorageCategoryDetail({
                 <span className="min-w-0 flex-1">
                   <span
                     className="block truncate font-mono text-ui-base text-foreground"
-                    title={entry.relativePath}
+                    {...overflowTitle(isMore ? undefined : entry.relativePath)}
                   >
                     {isMore
                       ? intl.formatMessage(

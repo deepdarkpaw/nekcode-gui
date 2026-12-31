@@ -21,7 +21,8 @@ import type { NekLocatorDeps } from "../src/nek-agent/nekLocator.js";
 function guiInfo(overrides: Partial<NekGuiInfo> = {}): NekGuiInfo {
   return {
     protocolVersion: 1,
-    nekVersion: "0.5.1-beta.7",
+    nekVersion: "0.6.3-beta.6",
+    capabilities: { historyPages: 2, historyStream: 1, historyPageChunks: 1 },
     piVersion: "1.0.2",
     node: { path: "/usr/bin/node", version: "v24.0.0" },
     launch: { args: ["/opt/nek/cli.js"] },
@@ -99,7 +100,7 @@ test("finds nek on PATH (Windows tries .cmd first)", async () => {
   const locator = new NekLocator(deps);
   const result = await locator.locate();
   assert.equal(result.launcherPath, "C:\\tools\\nek.cmd");
-  assert.equal(result.info.nekVersion, "0.5.1-beta.7");
+  assert.equal(result.info.nekVersion, "0.6.3-beta.6");
   // .cmd 必须经 cmd.exe /d /s /c，整条命令行再包一层引号（/s 会去掉它），并原样传递参数。
   assert.equal(deps.runs[0]?.file, "C:\\Windows\\cmd.exe");
   assert.deepEqual(deps.runs[0]?.args.slice(0, 3), ["/d", "/s", "/c"]);
@@ -143,7 +144,7 @@ test(
       const deps = { ...createNekLocatorDeps(), env: { ...process.env, PATH: bin } };
       const result = await new NekLocator(deps).locate();
       assert.equal(result.launcherPath, join(bin, "nek.cmd"));
-      assert.equal(result.info.nekVersion, "0.5.1-beta.7");
+      assert.equal(result.info.nekVersion, "0.6.3-beta.6");
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -165,6 +166,20 @@ test("falls back to ~/.local/bin/nek on POSIX", async () => {
   const launcher = posix.join("/home/u", ".local", "bin", "nek");
   const deps = createDeps({ env: { PATH: posix.join("/usr", "bin") }, files: [launcher] });
   assert.equal((await new NekLocator(deps).locate()).launcherPath, launcher);
+});
+
+test("NV-2: a current-version launcher without historyPageChunks is incompatible", async () => {
+  const deps = createDeps({
+    files: ["/bin/nek"],
+    env: { PATH: "/bin" },
+    payload: guiInfo({ capabilities: { historyPages: 2, historyStream: 1 } }),
+  });
+  await assert.rejects(new NekLocator(deps).locate(), (error: unknown) => {
+    assert.ok(error instanceof NekLocatorError);
+    assert.equal(error.code, "incompatible");
+    assert.equal(error.detail?.requiredNekVersion, "0.6.3-beta.6");
+    return true;
+  });
 });
 
 test("reports not_found when nothing is installed", async () => {
@@ -220,11 +235,11 @@ for (const version of [
       assert.ok(error instanceof NekLocatorError);
       assert.equal(error.code, "incompatible");
       assert.equal(error.detail?.actualNekVersion, version);
-      assert.equal(error.detail?.requiredNekVersion, "0.5.1-beta.7");
+      assert.equal(error.detail?.requiredNekVersion, "0.6.3-beta.6");
       return true;
     });
-    deps.payload = guiInfo({ nekVersion: "0.5.1" });
-    assert.equal((await locator.locate()).info.nekVersion, "0.5.1");
+    deps.payload = guiInfo({ nekVersion: "0.6.3-beta.6" });
+    assert.equal((await locator.locate()).info.nekVersion, "0.6.3-beta.6");
   });
 }
 

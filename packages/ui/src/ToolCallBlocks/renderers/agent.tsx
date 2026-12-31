@@ -20,6 +20,7 @@ import {
   getAgentPrompt,
   readBackgroundAgentInfo,
 } from "./agentHelpers.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 const AGENT_TOOL_ICON = <BotIcon className="size-4 shrink-0 text-foreground-subtle" />;
 
@@ -130,7 +131,7 @@ function AgentNameText({ color, name }: { color: AgentColor; name: string }) {
         "inline-flex max-w-36 items-center truncate font-mono text-ui-base font-medium leading-[1.5]",
         SUBAGENT_TEXT_COLOR_CLASS[color],
       )}
-      title={name}
+      {...overflowTitle(name)}
     >
       {name}
     </span>

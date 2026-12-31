@@ -9,6 +9,7 @@ import {
   type StatusMessage,
 } from "./controllerTypes.js";
 import { formatDuration, summarizeStatusError } from "./format.js";
+import type { NekSessionStatus } from "./types.js";
 import { useCompactSession } from "./useCompactSession.js";
 
 export interface CompactionControllerProps {
@@ -44,6 +45,18 @@ export interface CompactionController {
   onKeyDown: StatusKeyDown;
 }
 
+/** nek 先发 compaction_end 再拒绝 RPC：事件里的原因优先，没有事件时才用 RPC 的原因。 */
+export function compactionFailure(status: NekSessionStatus | undefined): string | undefined {
+  if (status?.compaction?.phase === "failed") return status.compaction.message;
+  const request = status?.compactRequest;
+  return !status?.compaction && request?.pending === false ? request.error : undefined;
+}
+
+/** 压缩进行中：事件已到，或手动请求刚发出、事件还没到。 */
+export function isCompacting(status: NekSessionStatus): boolean {
+  return status.compaction?.phase === "running" || status.compactRequest?.pending === true;
+}
+
 export function useCompactionController({
   sessionKey,
   abortCompaction,
@@ -51,15 +64,8 @@ export function useCompactionController({
 }: CompactionControllerProps): CompactionController {
   const status = useNekStatusStore((state) => state.sessions[sessionKey]);
   const compaction = status?.compaction ?? null;
-  const request = status?.compactRequest;
-  const requestPending = request?.pending === true;
-  // nek 先发 compaction_end 再拒绝 RPC：事件里的原因优先，没有事件时才用 RPC 的原因。
-  const failure =
-    compaction?.phase === "failed"
-      ? compaction.message
-      : compaction === null && request?.pending === false
-        ? request.error
-        : undefined;
+  const requestPending = status?.compactRequest?.pending === true;
+  const failure = compactionFailure(status);
   const failed = failure !== undefined;
   const now = useNowTicker(compaction?.phase === "running" && compaction.startedAt !== undefined);
   const cancelAction = useAsyncAction(abortCompaction, { successFeedbackMs: 0 });

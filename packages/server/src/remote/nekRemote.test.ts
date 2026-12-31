@@ -57,7 +57,7 @@ function fakeBackend(payload: {
 
 const readyInfo = JSON.stringify({
   protocolVersion: 1,
-  nekVersion: "0.5.1-beta.7",
+  nekVersion: "0.6.3-beta.6",
   piVersion: "1.0.0",
   node: { path: "/usr/bin/node", version: "v24.0.0" },
   launch: { args: ["/opt/nek/cli.js"] },
@@ -65,16 +65,38 @@ const readyInfo = JSON.stringify({
   sessionDir: "/home/test/.nek/sessions",
   platform: "linux",
   arch: "x64",
+  capabilities: { historyPages: 2, historyStream: 1, historyPageChunks: 1 },
 });
 
 describe("detectRemoteNek", () => {
-  it("preserves the remote process attachment capability instead of using the local CLI's abilities", async () => {
-    const info = { ...JSON.parse(readyInfo), capabilities: { promptAttachments: 1 } };
+  it("preserves the remote process attachment and history capabilities", async () => {
+    const info = {
+      ...JSON.parse(readyInfo),
+      capabilities: {
+        promptAttachments: 1,
+        historyPages: 2,
+        historyStream: 1,
+        historyPageChunks: 1,
+      },
+    };
     const result = await detectRemoteNek(fakeBackend({ code: 0, stdout: JSON.stringify(info) }));
     expect(result.status).toBe("ready");
     expect(result.info?.capabilities?.promptAttachments).toBe(1);
-    const older = await detectRemoteNek(fakeBackend({ code: 0, stdout: readyInfo }));
+    const olderPayload = JSON.parse(readyInfo);
+    delete olderPayload.capabilities;
+    const older = await detectRemoteNek(
+      fakeBackend({ code: 0, stdout: JSON.stringify(olderPayload) }),
+    );
     expect(older.info?.capabilities?.promptAttachments).toBeUndefined();
+    expect(older.status).toBe("incompatible");
+  });
+
+  it("rejects a current-version remote that lacks chunked complete-turn history", async () => {
+    const payload = JSON.parse(readyInfo);
+    payload.capabilities = { historyPages: 2, historyStream: 1 };
+    const result = await detectRemoteNek(fakeBackend({ code: 0, stdout: JSON.stringify(payload) }));
+    expect(result.status).toBe("incompatible");
+    expect(result.error).toMatch(/complete-turn history/u);
   });
 
   it.each([
@@ -83,7 +105,7 @@ describe("detectRemoteNek", () => {
     [
       "incompatible",
       0,
-      readyInfo.replace('"nekVersion":"0.5.1-beta.7"', '"nekVersion":"0.5.1-beta.1"'),
+      readyInfo.replace('"nekVersion":"0.6.3-beta.6"', '"nekVersion":"0.6.3-beta.5"'),
       "",
     ],
     ["incompatible", 0, readyInfo.replace('"protocolVersion":1', '"protocolVersion":9'), ""],

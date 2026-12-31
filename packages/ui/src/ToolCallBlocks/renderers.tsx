@@ -35,7 +35,6 @@ export function renderDiffCount(
           aria-label={`+${changeStat.added}`}
           className="inline-flex items-center text-diff-added"
           role="text"
-          title={`+${changeStat.added}`}
         >
           +{/* 性能修复：投影已按秒给出真实统计，数字只做一次短翻页，不再逐行 rAF 追赶。 */}
           <FlipMetricValue
@@ -49,7 +48,6 @@ export function renderDiffCount(
           aria-label={`-${changeStat.removed}`}
           className="inline-flex items-center text-diff-removed"
           role="text"
-          title={`-${changeStat.removed}`}
         >
           -
           <FlipMetricValue

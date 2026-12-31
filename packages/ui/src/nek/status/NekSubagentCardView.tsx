@@ -6,6 +6,7 @@ import {
   type SubagentCardControllerProps,
 } from "./useSubagentCardController.js";
 import { StatusActionButton, renderStatusMessage, statusToneClass } from "./viewPrimitives.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 export type NekSubagentCardViewProps = SubagentCardControllerProps;
 
@@ -61,7 +62,10 @@ export function NekSubagentCardView(props: NekSubagentCardViewProps) {
         {view.metaParts.join(" · ")}
       </p>
       {view.activity ? (
-        <p className="mt-1 truncate text-ui-sm text-foreground-subtle" title={view.activity}>
+        <p
+          className="mt-1 truncate text-ui-sm text-foreground-subtle"
+          {...overflowTitle(view.activity)}
+        >
           {view.activity}
         </p>
       ) : null}

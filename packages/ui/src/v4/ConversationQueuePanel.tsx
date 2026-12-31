@@ -26,6 +26,7 @@ import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 interface ConversationQueuePanelProps {
   queue: QueueState;
@@ -201,7 +202,7 @@ const QueueRow = memo(function QueueRow({
           "flex min-w-0 flex-1 items-center gap-2 truncate text-ui-base text-foreground",
           isCompact ? "font-mono" : null,
         )}
-        title={item.text}
+        {...overflowTitle(isCompact ? undefined : item.text)}
       >
         <span className="truncate">{isCompact ? "/compact" : item.text}</span>
       </span>

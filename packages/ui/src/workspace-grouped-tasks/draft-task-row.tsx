@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { TaskRowActionButton } from "@/workspace-grouped-tasks/task-row-action-button.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 export function GroupedDraftTaskRow({
   active,
@@ -48,13 +49,16 @@ export function GroupedDraftTaskRow({
             : "bg-success/10 border-primary/20 hover:bg-success/14",
         )}
       >
-        <span className="min-w-0 flex-1 truncate text-foreground-subtlest" title={title}>
+        <span
+          className="min-w-0 flex-1 truncate text-foreground-subtlest"
+          {...overflowTitle(title)}
+        >
           {title}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-1.5 text-ui-sm text-foreground-subtle">
           <span
             className="max-w-24 truncate rounded-full bg-tag/50 px-1.5 py-0.5 text-ui-sm text-foreground-subtle"
-            title={workspaceLabel}
+            {...overflowTitle(workspaceLabel)}
           >
             {workspaceLabel}
           </span>

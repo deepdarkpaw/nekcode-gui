@@ -380,16 +380,10 @@ function CommentDraft({
         autoFocus
       />
       <div className="mt-2 flex items-center justify-end gap-2">
-        <Button
-          type="button"
-          variant="ghost"
-          title={cancelLabel}
-          aria-label={cancelLabel}
-          onClick={onCancel}
-        >
+        <Button type="button" variant="ghost" aria-label={cancelLabel} onClick={onCancel}>
           {cancelLabel}
         </Button>
-        <Button type="button" title={submitLabel} aria-label={submitLabel} onClick={onSubmit}>
+        <Button type="button" aria-label={submitLabel} onClick={onSubmit}>
           {submitLabel}
         </Button>
       </div>
@@ -429,7 +423,6 @@ export function CodeCommentAnnotation({
             type="button"
             variant="ghost"
             className="text-foreground-subtle hover:text-foreground"
-            title={labels.deleteComment}
             aria-label={labels.deleteComment}
             onClick={() => onDelete(comment.id)}
           >

@@ -2,6 +2,7 @@ import {
   cloneElement,
   isValidElement,
   useCallback,
+  useRef,
   useState,
   type ComponentProps,
   type ReactNode,
@@ -15,10 +16,16 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip.js";
 import { isAppleKeyboardPlatform } from "@/lib/keyboardShortcuts.js";
+import { isTextFullyVisible } from "@/lib/visibleText.js";
 
 interface ControlHintTooltipProps {
   children: ReactNode;
+  /** 触发器自己说不完整时的提示。悬停时若 `label` 已经完整显示在触发器上，就不再重复它。 */
   title: ReactNode;
+  /** 触发器上的可见文字；默认与字符串 `title` 相同。 */
+  label?: string;
+  /** `label` 已完整可见时改用的提示（通常是动作名）；不传则只留快捷键，什么都没有就不弹出。 */
+  visibleTitle?: string;
   description?: string;
   shortcut?: string;
   standalone?: boolean;
@@ -55,6 +62,8 @@ function setRef<T>(ref: Ref<T> | undefined, value: T | null) {
 export function ControlHintTooltip({
   children,
   title,
+  label = typeof title === "string" ? title : undefined,
+  visibleTitle,
   description,
   shortcut,
   standalone = false,
@@ -70,13 +79,24 @@ export function ControlHintTooltip({
   // Radix Root 始终受控：调用方的 open 只是覆盖值。若把 open 在 undefined 与布尔之间切换
   // 直接透传，Radix 会在受控/非受控间来回切换并告警，悬停状态也会丢失。
   const [hoverOpen, setHoverOpen] = useState(false);
+  const [labelVisible, setLabelVisible] = useState(false);
+  const triggerElementRef = useRef<HTMLElement | null>(null);
   const handleOpenChange = useCallback(
     (next: boolean) => {
+      if (next) {
+        const element = triggerElementRef.current;
+        const visible = Boolean(element && label && isTextFullyVisible(element, label));
+        setLabelVisible(visible);
+        // 没有任何触发器上看不到的内容：不打开，也不登记悬停，免得之后凭空弹出。
+        if (visible && !visibleTitle && !shortcut && !description) return;
+      }
       setHoverOpen(next);
       onOpenChange?.(next);
     },
-    [onOpenChange],
+    [description, label, onOpenChange, shortcut, visibleTitle],
   );
+  // 调用方接管显隐（引导、错误提示）时，内容也由它决定。
+  const shownTitle = labelVisible && open === undefined ? visibleTitle : title;
   const useAppleShortcutFont = isAppleKeyboardPlatform();
   const shortcutFontClassName = useAppleShortcutFont ? "tracking-normal" : "font-mono";
   const shortcutFontStyle = useAppleShortcutFont
@@ -91,6 +111,7 @@ export function ControlHintTooltip({
   // 这里必须稳定 callback ref 身份，否则每次 render 都会触发 ref detach/attach 并形成更新循环。
   const composedTriggerRef = useCallback(
     (value: HTMLElement | null) => {
+      triggerElementRef.current = value;
       setRef(childRef, value);
       setRef(triggerRef, value);
     },
@@ -104,13 +125,20 @@ export function ControlHintTooltip({
       ref: composedTriggerRef,
     })
   ) : (
-    <span
-      ref={triggerRef as Ref<HTMLSpanElement>}
-      className={cn("inline-flex shrink-0", triggerClassName)}
-    >
+    <span ref={composedTriggerRef} className={cn("inline-flex shrink-0", triggerClassName)}>
       {children}
     </span>
   );
+
+  const shortcutKbd = shortcut ? (
+    <kbd
+      data-slot="kbd"
+      className={cn(shortcutKbdBaseClassName, shortcutFontClassName, "shrink-0")}
+      style={shortcutFontStyle}
+    >
+      {shortcut}
+    </kbd>
+  ) : null;
 
   // 大会话会为每条消息动作渲染大量 ControlHintTooltip，逐个创建 Provider
   // 会把 Radix 上下文树放大到消息数量级；共享 Provider 统一放在 Root。
@@ -125,45 +153,36 @@ export function ControlHintTooltip({
           description
             ? "max-w-72 flex-col items-start gap-1.5 px-3 py-2 text-left"
             : "max-w-[min(28rem,calc(100vw-1rem))] items-center gap-2 px-2.5 py-1 text-left has-data-[slot=kbd]:pr-1",
+          !description && !shownTitle && "px-1",
           className,
         )}
       >
         {description ? (
-          <div className="flex w-full items-start justify-between gap-3">
-            <span className="text-ui-sm font-medium leading-4 text-tooltip-foreground">
-              {title}
-            </span>
-            {shortcut ? (
-              <kbd
-                data-slot="kbd"
-                className={cn(shortcutKbdBaseClassName, shortcutFontClassName, "shrink-0")}
-                style={shortcutFontStyle}
-              >
-                {shortcut}
-              </kbd>
+          <>
+            {shownTitle || shortcutKbd ? (
+              <div className="flex w-full items-start justify-between gap-3">
+                <span className="text-ui-sm font-medium leading-4 text-tooltip-foreground">
+                  {shownTitle}
+                </span>
+                {shortcutKbd}
+              </div>
             ) : null}
-          </div>
+            <span className="max-w-64 text-ui-sm/relaxed text-tooltip-foreground/80">
+              {description}
+            </span>
+          </>
         ) : (
-          // 无描述的提示过去同时受 max-w-xs 和 nowrap 约束，长中英文文案会越界裁剪。
-          // 短提示继续按内容宽度展示，超过视口安全宽度时允许自然换行；显式换行用于结构化提示。
-          <span className="text-ui-sm font-medium whitespace-pre-line break-words text-tooltip-foreground">
-            {title}
-          </span>
+          <>
+            {shownTitle ? (
+              // 无描述的提示过去同时受 max-w-xs 和 nowrap 约束，长中英文文案会越界裁剪。
+              // 短提示继续按内容宽度展示，超过视口安全宽度时允许自然换行；显式换行用于结构化提示。
+              <span className="text-ui-sm font-medium whitespace-pre-line break-words text-tooltip-foreground">
+                {shownTitle}
+              </span>
+            ) : null}
+            {shortcutKbd}
+          </>
         )}
-        {description ? (
-          <span className="max-w-64 text-ui-sm/relaxed text-tooltip-foreground/80">
-            {description}
-          </span>
-        ) : null}
-        {!description && shortcut ? (
-          <kbd
-            data-slot="kbd"
-            className={cn(shortcutKbdBaseClassName, shortcutFontClassName, "shrink-0")}
-            style={shortcutFontStyle}
-          >
-            {shortcut}
-          </kbd>
-        ) : null}
       </TooltipContent>
     </Tooltip>
   );

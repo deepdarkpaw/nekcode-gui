@@ -2,6 +2,7 @@ import type { NekGuiInfo } from "@zcode/shared/nek-protocol";
 import {
   NEK_GUI_PROTOCOL_VERSION,
   NEK_GUI_MIN_VERSION,
+  hasNekGuiHistoryPageChunks,
   isNekGuiVersionSupported,
 } from "@zcode/shared/nek-protocol";
 import type { IRemoteBackend, StdioStream } from "./backend.js";
@@ -210,13 +211,16 @@ export async function detectRemoteNek(
       error: `protocol ${info.protocolVersion} is incompatible with required ${required}`,
     };
   }
-  if (!isNekGuiVersionSupported(info.nekVersion)) {
+  if (
+    !isNekGuiVersionSupported(info.nekVersion) ||
+    !hasNekGuiHistoryPageChunks(info.capabilities)
+  ) {
     return {
       status: "incompatible",
       info,
       protocolVersion: info.protocolVersion,
       stderrSummary,
-      error: `nek ${info.nekVersion} is not compatible with GUI history paging and live streams; update nek to ${NEK_GUI_MIN_VERSION} or newer`,
+      error: `nek ${info.nekVersion} is not compatible with complete-turn history over Remote SSH; update nek to ${NEK_GUI_MIN_VERSION} or newer`,
     };
   }
   return { status: "ready", info, protocolVersion: info.protocolVersion, stderrSummary };

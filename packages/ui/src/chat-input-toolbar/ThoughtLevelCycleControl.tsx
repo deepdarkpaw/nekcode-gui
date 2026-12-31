@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useRef, type RefObject } from "react";
 import {
   TID_CHAT_THOUGHT_LEVEL_SELECT_ITEM,
   TID_CHAT_THOUGHT_LEVEL_SELECT_TRIGGER,
@@ -6,7 +6,7 @@ import {
   type ZCodeConfigOption,
   type ZCodeProvider,
 } from "@zcode/shared";
-import { BrainIcon, ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { cn } from "@/components/lib/utils.js";
 import { Button } from "@/components/ui/button.js";
@@ -17,10 +17,11 @@ import {
   shouldRestoreChatInputFocusAfterPickerClose,
 } from "@/lib/pickerFocus.js";
 import {
+  getThoughtLevelGauge,
   getThoughtLevelLabel,
-  isNoThoughtLevel,
 } from "@/chat-input-toolbar/thoughtLevelOptions.js";
 import { RollingToolbarLabel } from "@/chat-input-toolbar/RollingToolbarLabel.js";
+import { ThoughtLevelIcon } from "@/chat-input-toolbar/ThoughtLevelIcon.js";
 
 type ThoughtLevelInteractionMode = "select" | "cycle";
 
@@ -66,33 +67,9 @@ export function ThoughtLevelCycleControl({
 }) {
   const composerTriggerClassName =
     composerCollapsePriority !== undefined
-      ? "group/thought shrink-0 data-[composer-compact=icon]:size-7 data-[composer-compact=icon]:justify-center data-[composer-compact=icon]:gap-0 data-[composer-compact=icon]:p-0"
+      ? "group/thought shrink-0 data-[composer-compact=true]:size-7 data-[composer-compact=true]:justify-center data-[composer-compact=true]:gap-0 data-[composer-compact=true]:p-0"
       : undefined;
-  const labelRef = useRef<HTMLSpanElement | null>(null);
   const pendingCurrentValueCommitRef = useRef<string | null>(null);
-  const [inlineLabelVisible, setInlineLabelVisible] = useState(true);
-
-  const updateInlineLabelVisible = useCallback((element: HTMLSpanElement | null) => {
-    if (!element) {
-      return;
-    }
-    const style = window.getComputedStyle(element);
-    const visible =
-      style.display !== "none" &&
-      style.visibility !== "hidden" &&
-      element.getClientRects().length > 0;
-    setInlineLabelVisible(visible);
-  }, []);
-
-  // RAF-based debounce to coalesce resize events
-  let rafId: number | null = null;
-  const debouncedUpdateInlineLabelVisible = () => {
-    if (rafId !== null) return;
-    rafId = requestAnimationFrame(() => {
-      rafId = null;
-      updateInlineLabelVisible(labelRef.current);
-    });
-  };
 
   const entries = option.type === "select" ? (option.options ?? []) : [];
 
@@ -111,48 +88,27 @@ export function ThoughtLevelCycleControl({
     : currentValueIsValid && currentEntry
       ? getThoughtLevelLabel(intl, provider, option, currentEntry)
       : intl.formatMessage({ id: "chat.toolbar.thoughtLevel.placeholder" });
-  const tooltipTitle = intl.formatMessage({
-    id: "chat.toolbar.thoughtLevel.tooltip",
-  });
-  const effectiveTooltipTitle =
-    disabledReason ?? (inlineLabelVisible ? tooltipTitle : currentLabel);
-
-  useEffect(() => {
-    const labelElement = labelRef.current;
-    if (!labelElement) {
-      return;
-    }
-
-    updateInlineLabelVisible(labelElement);
-
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(() => {
-            debouncedUpdateInlineLabelVisible();
-          });
-    observer?.observe(labelElement);
-    if (labelElement.parentElement) {
-      observer?.observe(labelElement.parentElement);
-    }
-    window.addEventListener("resize", debouncedUpdateInlineLabelVisible);
-
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", debouncedUpdateInlineLabelVisible);
-      if (rafId !== null) cancelAnimationFrame(rafId);
-    };
-  }, [currentLabel, labelVisibilityClassName]);
-
-  // 配置顺序不再经过名称排序，关闭项可能位于任意位置；只计算当前项之前的非关闭项。
-  // 未选／失效及关闭值始终为零进度，不能把缺失选择投影成首档。
-  const thinkingEntries = entries.filter((entry) => !isNoThoughtLevel(entry));
-  const activeDotCount =
-    !currentValueIsValid || !currentEntry || isNoThoughtLevel(currentEntry)
-      ? 0
-      : thinkingEntries.indexOf(currentEntry) + 1;
-  const dotCount = Math.max(1, thinkingEntries.length);
-  const progressPercent = (activeDotCount / dotCount) * 100;
+  // 按钮上只写了「中」；收成图标时要连「思考等级」一起说清楚。
+  const levelTitle = currentValueIsValid
+    ? intl.formatMessage(
+        { id: "chat.toolbar.currentValue" },
+        {
+          label: intl.formatMessage({ id: "chat.toolbar.thoughtLevel.label" }),
+          value: currentLabel,
+        },
+      )
+    : currentLabel;
+  const tooltipProps = disabledReason
+    ? { title: disabledReason }
+    : {
+        title: levelTitle,
+        label: currentLabel,
+        visibleTitle: isFixedThoughtLevel
+          ? undefined
+          : intl.formatMessage({ id: "chat.toolbar.thoughtLevel.tooltip" }),
+      };
+  // 未选／失效的值不能投影成首档，图标保持空心。
+  const gauge = getThoughtLevelGauge(entries, currentValueIsValid ? currentEntry : undefined);
 
   if (option.type !== "select" || entries.length === 0 || !currentEntry) {
     return null;
@@ -196,31 +152,8 @@ export function ThoughtLevelCycleControl({
 
   const triggerContent = (
     <>
-      <BrainIcon
-        className={cn(
-          "pointer-events-none size-4 text-current",
-          // "inline-flex @lg/composer:hidden",
-        )}
-      />
+      <ThoughtLevelIcon gauge={gauge} animated />
       <span
-        className={cn(
-          "relative w-1 self-stretch overflow-hidden rounded-full bg-current/10",
-          composerCollapsePriority !== undefined
-            ? "hidden group-data-[composer-compact=true]/thought:inline-flex"
-            : "hidden @sm/composer:inline-flex @xl/composer:hidden",
-        )}
-        aria-hidden="true"
-      >
-        <span
-          className={cn(
-            "absolute bottom-0 left-0 w-full rounded-full bg-success transition-[height] duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)]",
-            progressPercent > 0 ? "min-h-1" : undefined,
-          )}
-          style={{ height: `${progressPercent}%` }}
-        />
-      </span>
-      <span
-        ref={labelRef}
         className={cn(
           "min-w-0 whitespace-nowrap",
           labelVisibilityClassName,
@@ -234,16 +167,15 @@ export function ThoughtLevelCycleControl({
 
   if (isFixedThoughtLevel) {
     return (
-      <ControlHintTooltip title={effectiveTooltipTitle} triggerRef={triggerRef}>
+      <ControlHintTooltip {...tooltipProps} triggerRef={triggerRef}>
         <span
           className={cn(
             "inline-flex h-7 items-center gap-1 rounded-lg px-1.5 py-1.5 text-ui-base text-foreground",
             composerTriggerClassName,
             triggerClassName,
           )}
-          aria-label={currentLabel}
+          aria-label={levelTitle}
           data-thought-level-fixed="true"
-          data-composer-thought-control={composerCollapsePriority !== undefined || undefined}
           data-composer-collapse-priority={composerCollapsePriority}
           data-testid={TID_CHAT_THOUGHT_LEVEL_SELECT_TRIGGER}
         >
@@ -270,11 +202,7 @@ export function ThoughtLevelCycleControl({
         }}
         disabled={disabled}
       >
-        <ControlHintTooltip
-          title={effectiveTooltipTitle}
-          shortcut={shortcutLabel}
-          triggerRef={triggerRef}
-        >
+        <ControlHintTooltip {...tooltipProps} shortcut={shortcutLabel} triggerRef={triggerRef}>
           <SelectTrigger
             variant="ghost"
             size="default"
@@ -293,9 +221,8 @@ export function ThoughtLevelCycleControl({
               composerTriggerClassName,
               triggerClassName,
             )}
-            aria-label={currentLabel}
+            aria-label={levelTitle}
             data-chat-toolbar-popover-trigger="true"
-            data-composer-thought-control={composerCollapsePriority !== undefined || undefined}
             data-composer-collapse-priority={composerCollapsePriority}
             data-testid={TID_CHAT_THOUGHT_LEVEL_SELECT_TRIGGER}
           >
@@ -351,8 +278,11 @@ export function ThoughtLevelCycleControl({
               }
               data-testid={testId(TID_CHAT_THOUGHT_LEVEL_SELECT_ITEM, entry.value)}
             >
-              <span className="first-letter:uppercase">
-                {getThoughtLevelLabel(intl, provider, option, entry)}
+              <span className="flex items-center gap-2">
+                <ThoughtLevelIcon gauge={getThoughtLevelGauge(entries, entry)} />
+                <span className="first-letter:uppercase">
+                  {getThoughtLevelLabel(intl, provider, option, entry)}
+                </span>
               </span>
             </SelectItem>
           ))}
@@ -362,18 +292,13 @@ export function ThoughtLevelCycleControl({
   }
 
   return (
-    <ControlHintTooltip
-      title={effectiveTooltipTitle}
-      shortcut={shortcutLabel}
-      triggerRef={triggerRef}
-    >
+    <ControlHintTooltip {...tooltipProps} shortcut={shortcutLabel} triggerRef={triggerRef}>
       <Button
         type="button"
         variant="ghost"
         size="default"
         disabled={disabled}
         data-chat-toolbar-popover-trigger="true"
-        data-composer-thought-control={composerCollapsePriority !== undefined || undefined}
         data-composer-collapse-priority={composerCollapsePriority}
         data-testid={TID_CHAT_THOUGHT_LEVEL_SELECT_TRIGGER}
         className={cn(
@@ -381,7 +306,7 @@ export function ThoughtLevelCycleControl({
           composerTriggerClassName,
           triggerClassName,
         )}
-        aria-label={currentLabel}
+        aria-label={levelTitle}
         onClick={handleClick}
       >
         {triggerContent}

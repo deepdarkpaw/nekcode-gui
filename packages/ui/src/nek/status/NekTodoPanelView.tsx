@@ -9,6 +9,7 @@ import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useTodoPanelController, type TodoPanelControllerProps } from "./useTodoPanelController.js";
 import { StatusActionButton, statusMessageText } from "./viewPrimitives.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 export type NekTodoPanelViewProps = TodoPanelControllerProps;
 
@@ -68,7 +69,7 @@ export function NekTodoPanelView(props: NekTodoPanelViewProps) {
             <>
               {todoStatusIcon(item.status)}
               <span
-                title={item.content}
+                {...overflowTitle(item.content)}
                 className={cn(
                   "line-clamp-2 min-w-0 flex-1 break-words text-left text-ui-base leading-5",
                   todoTextClass(item.status),

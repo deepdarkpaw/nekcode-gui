@@ -1,5 +1,6 @@
 import { XIcon } from "lucide-react";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import type { StatusDrawerControl } from "./statusDrawer.js";
 import { StatusNotice } from "./StatusNotice.js";
 import {
   useRetryBannerController,
@@ -7,9 +8,11 @@ import {
 } from "./useRetryBannerController.js";
 import { StatusActionButton, statusMessageText } from "./viewPrimitives.js";
 
-export type NekRetryBannerViewProps = RetryBannerControllerProps;
+export interface NekRetryBannerViewProps extends RetryBannerControllerProps {
+  drawer: StatusDrawerControl;
+}
 
-export function NekRetryBannerView(props: NekRetryBannerViewProps) {
+export function NekRetryBannerView({ drawer, ...props }: NekRetryBannerViewProps) {
   const { intl } = useZCodeIntl();
   const { view, actions } = useRetryBannerController(props);
   if (!view.visible || !view.message) return null;
@@ -26,15 +29,14 @@ export function NekRetryBannerView(props: NekRetryBannerViewProps) {
       tone={tone}
       title={title}
       summary={view.errorSummary}
-      detail={view.errorDetail || undefined}
-      actionError={actions.cancelRetry.error}
+      detail={view.errorDetail ? { kind: "retry", drawer } : undefined}
       actions={
         <>
           <StatusActionButton
             action={actions.cancelRetry}
             actionId="cancelRetry"
             label={intl.formatMessage({ id: "nek.status.retry.cancel" })}
-            errorPlacement="external"
+            errorPlacement="tooltip"
           />
           <StatusActionButton
             action={actions.dismiss}

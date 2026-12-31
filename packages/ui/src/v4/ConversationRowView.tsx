@@ -114,6 +114,7 @@ import { ConversationHookDetailsAction } from "@/v4/ConversationHookDetailsActio
 import { formatModelChangeLabel } from "@/v4/composer/modelTriggerDisplay.js";
 import { formatMessageTimeLabel } from "@/v4/messageTimeLabel.js";
 import { parseConversationShareContext } from "@/lib/conversationShareContext.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 function RowShell({
   rowId,
@@ -738,7 +739,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
             <div className="min-w-0 max-w-40 flex-1">
               <span
                 className="block truncate text-ui-base font-medium text-foreground"
-                title={attachment.fileName}
+                {...overflowTitle(attachment.fileName)}
               >
                 {attachment.fileName}
               </span>

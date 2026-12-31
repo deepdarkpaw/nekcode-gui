@@ -38,6 +38,7 @@ import { Switch } from "@/components/ui/switch.js";
 import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { MCP_DEFAULT_TIMEOUT_SECONDS, MCP_EXPOSURES, mcpTransportOf } from "../../lib/mcpForm.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 export type McpRowState = NekMcpServerStatus["state"] | "notRunning";
 
@@ -195,7 +196,7 @@ export function McpServerRow({
               </span>
             ) : null}
             <span
-              title={entry.path}
+              {...overflowTitle(entry.path)}
               className="truncate font-mono text-ui-xs text-foreground-subtlest"
             >
               {t("settings.nek.mcp.source", { path: entry.path })}

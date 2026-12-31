@@ -6,6 +6,7 @@ import {
   type RunningSubagentsBarControllerProps,
 } from "./useRunningSubagentsBarController.js";
 import { StatusActionButton } from "./viewPrimitives.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 export type NekRunningSubagentsBarViewProps = RunningSubagentsBarControllerProps;
 
@@ -30,7 +31,7 @@ export function NekRunningSubagentsBarView(props: NekRunningSubagentsBarViewProp
               size="sm"
               className="min-w-0 max-w-52 justify-start"
               onClick={() => item.focus()}
-              title={item.description}
+              {...overflowTitle(item.description)}
             >
               <span className="truncate text-ui-sm text-foreground">{item.description}</span>
               <span className="shrink-0 text-ui-xs text-foreground-subtle">{item.elapsed}</span>

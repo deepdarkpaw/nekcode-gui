@@ -18,6 +18,7 @@ import { InteractionRequestOriginBadge } from "@/InteractionRequestOriginBadge.j
 import { isImeComposingKeyEvent } from "@/lib/imeComposition.js";
 import type { ElicitationFormDraft } from "@/store/zcodeSessionStoreTypes.js";
 import { useZCodeIntl } from "./i18n/IntlProvider.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 interface ElicitationDialogProps {
   request: ZCodeElicitationRequest;
@@ -988,7 +989,7 @@ function ElicitationDialogContent({
                 ) : null}
                 {/* 问题不能只放在会截断的标题行；移动端没有 hover，必须在 tag 后直接完整可读。*/}
                 <span
-                  title={titleQuestion}
+                  {...overflowTitle(titleQuestion)}
                   className={cn(
                     "whitespace-pre-wrap break-words leading-6 text-foreground",
                     shouldOfferQuestionCollapse && !isQuestionExpanded
@@ -1005,7 +1006,6 @@ function ElicitationDialogContent({
                     variant="ghost"
                     aria-expanded={isQuestionExpanded}
                     aria-label={questionCollapseLabel}
-                    title={questionCollapseLabel}
                     onClick={() => setIsQuestionExpanded((expanded) => !expanded)}
                     className="mt-2 hidden max-md:inline-flex"
                   >

@@ -20,6 +20,7 @@ import { TaskListRemoteSyncHint } from "@/TaskListRemoteSyncHint.js";
 import { TaskListLoadingHint } from "@/TaskListLoadingHint.js";
 import { buildWorkspaceServiceLookup } from "@/lib/workspaceServiceResolver.js";
 import { DeleteAllArchivedTasksButton } from "@/DeleteAllArchivedTasksButton.js";
+import { overflowTitle } from "@/lib/visibleText.js";
 
 export function WorkspaceArchivedTasksFlatSection({
   workspaceTabs,
@@ -181,7 +182,7 @@ export function WorkspaceArchivedTasksFlatSection({
                 ) : null}
                 <p
                   className="min-w-0 flex-1 truncate text-ui-base text-foreground"
-                  title={taskTitle}
+                  {...overflowTitle(taskTitle)}
                 >
                   {taskTitle}
                 </p>

@@ -13,7 +13,6 @@ export function ModelInputCapabilityBadge({ className }: { className?: string })
       className={cn(MODEL_INPUT_CAPABILITY_BADGE_CLASS_NAME, className)}
       data-model-input-capability="vision"
       aria-label={label}
-      title={label}
     >
       {label}
     </span>

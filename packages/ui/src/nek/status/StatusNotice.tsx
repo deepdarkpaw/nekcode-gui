@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { CircleAlertIcon, CopyIcon, LoaderCircleIcon, RotateCwIcon } from "lucide-react";
 import { AsyncButton } from "@/components/ui/async-button.js";
-import { Fold, FoldContent, FoldTrigger } from "@/components/ui/fold.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import type { StatusDrawerControl, StatusDrawerKind } from "./statusDrawer.js";
+import { StatusMetricButton } from "./StatusMetricButton.js";
 
 /** `progress` 是正常进行中，不用警告色；只有等待重试与失败才带语义色，且只染图标。 */
 type StatusNoticeTone = "progress" | "waiting" | "error";
@@ -13,16 +14,16 @@ function toneIcon(tone: StatusNoticeTone) {
       return (
         <LoaderCircleIcon
           aria-hidden="true"
-          className="size-4 shrink-0 animate-spin text-foreground-subtle motion-reduce:animate-none"
+          className="size-3.5 shrink-0 animate-spin text-foreground-subtle motion-reduce:animate-none"
         />
       );
     case "waiting":
       return (
-        <RotateCwIcon aria-hidden="true" className="size-4 shrink-0 text-state-caution-accent" />
+        <RotateCwIcon aria-hidden="true" className="size-3.5 shrink-0 text-state-caution-accent" />
       );
     case "error":
       return (
-        <CircleAlertIcon aria-hidden="true" className="size-4 shrink-0 text-state-error-accent" />
+        <CircleAlertIcon aria-hidden="true" className="size-3.5 shrink-0 text-state-error-accent" />
       );
   }
 }
@@ -31,87 +32,62 @@ interface StatusNoticeProps {
   view: string;
   tone: StatusNoticeTone;
   title: string;
-  /** 已用时长等每秒变化的短值；不进读屏播报，避免逐秒朗读。 */
-  elapsed?: string;
-  /** 一行原因摘要，放不下就截断；完整内容在 `detail`。 */
+  /** 一行原因摘要，只占标题与操作之间剩下的宽度；完整内容在"详情"抽屉里。 */
   summary?: string;
-  /** 原始报错全文，折叠在"详情"里。 */
-  detail?: string;
-  /** 本行操作自身的失败原因，单独占一行，不再弹 tooltip。 */
-  actionError?: string;
+  /** 有原始报错可看时传入：点"详情"在托盘的抽屉里展开。 */
+  detail?: { kind: StatusDrawerKind; drawer: StatusDrawerControl };
   actions?: ReactNode;
 }
 
-/** 状态托盘里的一条瞬态状态：一行说清发生了什么和能做什么，原始报错按需展开。 */
-export function StatusNotice({
-  view,
-  tone,
-  title,
-  elapsed,
-  summary,
-  detail,
-  actionError,
-  actions,
-}: StatusNoticeProps) {
+/**
+ * 常驻条里的一条瞬态状态，和指标共用同一行，出现与消失都不改变托盘高度。
+ * 只有窄到放不下时才换到指标上方单独一行。
+ */
+export function StatusNotice({ view, tone, title, summary, detail, actions }: StatusNoticeProps) {
   const { intl } = useZCodeIntl();
+  const detailLabel = intl.formatMessage({ id: "nek.status.notice.details" });
   return (
-    <Fold
+    <div
       data-slot="status-notice"
       data-status-view={view}
       data-status-tone={tone}
       role={tone === "error" ? "alert" : "status"}
-      className="min-w-0 py-1 pr-1.5 pl-3"
+      className="order-first flex min-h-6 min-w-0 basis-full items-center gap-1.5 pl-2 @xl/dock:order-none @xl/dock:flex-1 @xl/dock:basis-0"
     >
-      <div className="flex min-h-7 min-w-0 items-center gap-2">
-        {toneIcon(tone)}
-        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
-          <span className="min-w-0 break-words text-ui-base text-foreground">{title}</span>
-          {elapsed ? (
-            <span aria-hidden="true" className="text-ui-sm tabular-nums text-foreground-subtle">
-              {elapsed}
-            </span>
-          ) : null}
-          {summary ? (
-            <span className="min-w-0 flex-1 basis-40 truncate text-ui-sm text-foreground-subtle">
-              {summary}
-            </span>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-0.5">
-          {detail ? (
-            <FoldTrigger
-              chevron={false}
-              className="h-6 shrink-0 rounded-md px-2 text-ui-sm text-foreground-subtle transition-colors hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground"
-            >
-              {intl.formatMessage({ id: "nek.status.notice.details" })}
-            </FoldTrigger>
-          ) : null}
-          {actions}
-        </div>
+      {toneIcon(tone)}
+      <span className="min-w-0 truncate text-ui-sm text-foreground">{title}</span>
+      <span className="min-w-0 flex-1 basis-0 truncate text-ui-sm text-foreground-subtle">
+        {summary}
+      </span>
+      <div className="flex shrink-0 items-center">
+        {detail ? (
+          <StatusMetricButton drawer={detail.drawer} kind={detail.kind} label={detailLabel}>
+            {detailLabel}
+          </StatusMetricButton>
+        ) : null}
+        {actions}
       </div>
-      {actionError ? (
-        <p role="alert" className="pb-1 pl-6 text-ui-sm break-words text-destructive">
-          {actionError}
-        </p>
-      ) : null}
-      {detail ? (
-        <FoldContent>
-          <div className="relative mt-0.5 mr-1.5 mb-1.5 ml-6 rounded-lg bg-surface">
-            <pre className="max-h-32 overflow-auto py-2 pr-10 pl-2.5 font-mono text-ui-sm whitespace-pre-wrap break-words text-foreground-subtle select-text">
-              {detail}
-            </pre>
-            <AsyncButton
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              label={intl.formatMessage({ id: "common.copy" })}
-              icon={<CopyIcon />}
-              className="absolute top-1 right-1 rounded-md text-foreground-subtle"
-              onClick={() => navigator.clipboard.writeText(detail)}
-            />
-          </div>
-        </FoldContent>
-      ) : null}
-    </Fold>
+    </div>
+  );
+}
+
+/** 抽屉里的原始报错全文，可复制。 */
+export function StatusErrorDetail({ text }: { text: string }) {
+  const { intl } = useZCodeIntl();
+  return (
+    <div className="relative">
+      <pre className="overflow-x-auto py-1 pr-9 pl-1.5 font-mono text-ui-sm whitespace-pre-wrap break-words text-foreground-subtle select-text">
+        {text}
+      </pre>
+      <AsyncButton
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        label={intl.formatMessage({ id: "common.copy" })}
+        icon={<CopyIcon />}
+        className="absolute top-0 right-0 rounded-md text-foreground-subtle"
+        onClick={() => navigator.clipboard.writeText(text)}
+      />
+    </div>
   );
 }

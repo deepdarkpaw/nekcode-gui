@@ -3,17 +3,15 @@ import type { AttachmentRef } from "@zcode/shared/zcode-protocol-v4";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useNekStatusActions, type NekStatusActions } from "@/nek/statusFeed/statusActions.js";
 import { useNekStatusStore } from "./store.js";
-import { NekCompactionBannerView } from "./NekCompactionBannerView.js";
 import { NekQueueBarView } from "./NekQueueBarView.js";
-import { NekRetryBannerView } from "./NekRetryBannerView.js";
-import {
-  NekStatusTelemetryBar,
-  countSubagents,
-  type StatusDrawerKind,
-} from "./NekStatusTelemetryBar.js";
+import { NekStatusTelemetryBar, countSubagents } from "./NekStatusTelemetryBar.js";
 import { NekSubagentStatusSection } from "./NekSubagentStatusSection.js";
 import { NekTodoPanelView } from "./NekTodoPanelView.js";
 import { NekUsageIndicatorView } from "./NekUsageIndicatorView.js";
+import type { StatusDrawerControl, StatusDrawerKind } from "./statusDrawer.js";
+import { StatusErrorDetail } from "./StatusNotice.js";
+import { compactionFailure } from "./useCompactionController.js";
+import { retryErrorText } from "./useRetryBannerController.js";
 
 /**
  * 状态卡需要的 pane 级回调：需要 composer / 侧栏 / 行跳转的那部分动作。
@@ -43,6 +41,8 @@ const DRAWER_LABEL_IDS: Record<StatusDrawerKind, string> = {
   subagent: "settings.nek.project.resource.agents",
   queue: "nek.status.queue.followUp",
   usage: "nek.status.usage.totals",
+  retry: "nek.status.notice.details",
+  compaction: "nek.status.notice.details",
 };
 
 interface NekStatusDockProps {
@@ -65,6 +65,8 @@ function NekStatusDock({ sessionKey, callbacks, statusActions }: NekStatusDockPr
     status && (status.queue.steering.length || status.queue.followUp.length),
   );
   const hasUsage = Boolean(status?.stats);
+  const retryError = retryErrorText(status?.retry ?? null);
+  const compactionError = compactionFailure(status);
 
   const registerTrigger = useCallback(
     (kind: StatusDrawerKind, element: HTMLButtonElement | null) => {
@@ -111,13 +113,20 @@ function NekStatusDock({ sessionKey, callbacks, statusActions }: NekStatusDockPr
       subagent: hasSubagents,
       queue: hasQueue,
       usage: hasUsage,
+      retry: retryError !== undefined,
+      compaction: compactionError !== undefined,
     };
     if (!available[activeDrawer]) setActiveDrawer(null);
-  }, [activeDrawer, hasQueue, hasSubagents, hasTodo, hasUsage]);
+  }, [activeDrawer, compactionError, hasQueue, hasSubagents, hasTodo, hasUsage, retryError]);
 
   if (!status) return null;
 
-  const hasTelemetry = hasTodo || hasSubagents || hasQueue || hasUsage;
+  const drawer: StatusDrawerControl = {
+    id: drawerId,
+    active: activeDrawer,
+    toggle: toggleDrawer,
+    register: registerTrigger,
+  };
   const drawerContent =
     activeDrawer === "todo" ? (
       <NekTodoPanelView
@@ -145,6 +154,10 @@ function NekStatusDock({ sessionKey, callbacks, statusActions }: NekStatusDockPr
       />
     ) : activeDrawer === "usage" ? (
       <NekUsageIndicatorView sessionKey={sessionKey} onCompact={statusActions.compact} />
+    ) : activeDrawer === "retry" && retryError ? (
+      <StatusErrorDetail text={retryError} />
+    ) : activeDrawer === "compaction" && compactionError ? (
+      <StatusErrorDetail text={compactionError} />
     ) : null;
 
   return (
@@ -156,23 +169,7 @@ function NekStatusDock({ sessionKey, callbacks, statusActions }: NekStatusDockPr
       className="group/dock -mb-4 min-w-0 bg-background px-3 has-[+[aria-hidden=true]]:mb-0"
     >
       <div className="@container/dock min-w-0 divide-y divide-border rounded-xl border border-border bg-dock pb-4 group-has-[+[aria-hidden=true]]/dock:pb-0">
-        <div
-          data-status-view="critical-statuses"
-          className="min-w-0 divide-y divide-border empty:hidden"
-        >
-          <NekRetryBannerView
-            sessionKey={sessionKey}
-            abortRetry={statusActions.abortRetry}
-            abort={statusActions.abort}
-          />
-          <NekCompactionBannerView
-            key={sessionKey}
-            sessionKey={sessionKey}
-            abortCompaction={statusActions.abortCompaction}
-            compact={statusActions.compact}
-          />
-        </div>
-        {/* 详情在常驻条上方展开：触发它的按钮留在原位，再点一次即可收起。 */}
+        {/* 托盘平时只有常驻条这一行，重试、压缩也不加行；只有用户点开详情才往上展开。 */}
         {activeDrawer ? (
           <div
             ref={drawerRef}
@@ -193,17 +190,13 @@ function NekStatusDock({ sessionKey, callbacks, statusActions }: NekStatusDockPr
             {drawerContent}
           </div>
         ) : null}
-        {hasTelemetry ? (
-          <NekStatusTelemetryBar
-            activeDrawer={activeDrawer}
-            drawerId={drawerId}
-            onToggleDrawer={toggleDrawer}
-            registerTrigger={registerTrigger}
-            sessionKey={sessionKey}
-            status={status}
-            compact={statusActions.compact}
-          />
-        ) : null}
+        <NekStatusTelemetryBar
+          key={sessionKey}
+          drawer={drawer}
+          sessionKey={sessionKey}
+          status={status}
+          statusActions={statusActions}
+        />
       </div>
     </div>
   );
