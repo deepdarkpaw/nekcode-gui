@@ -1400,7 +1400,7 @@
     "packages/services/package.json": "2a82ced99ed762f21144a79fe66c68152376e91f994c853057223bc71873f3a0",
     "packages/shared/package.json": "36ac8ec5e3ac10eb2883c178c9d5f96e56f378fd587975d4e482508f62e0f2c3",
     "packages/shared/src/zcode-protocol-v4/wire-codec.ts": "ac2494a3acc795c809c94ee9393f50271a9c2a0fd33813459e5ab93842ceef75",
-    "packages/ui/package.json": "a168a0cc117ac2730f1cc50e966b0e71845d856ef87efd14af6daa306e625189",
+    "packages/ui/package.json": "0fe49f21dfb3ce691b43a2133b603b2b81a90e3d6a72f20cfae87cd156507c7b",
     "packages/ui/src/components/ai-elements/agent.tsx": "830e7ea9e927de1524851337f1d35bda0e5690e3e4fa307fff854b60006b16c7",
     "packages/ui/src/components/ai-elements/artifact.tsx": "600a11ce78be863eec6bf28a61a7d07e4def2b05046db9faa2d9b51746179d55",
     "packages/ui/src/components/ai-elements/attachments.tsx": "7a847ce6c8ac9dc630481a82dd20a5e9e00949bf710a41fea1d32a18123011d8",
@@ -1473,7 +1473,7 @@
     "packages/ui/src/components/ui/fold.test.tsx": "a47e69f5eba4cf0306f44e1e0381dcd42707777e4cfaaf6a50a814dab7e85b5a",
     "packages/ui/src/components/ui/fold.tsx": "30374827835d57b0000e109ed113ffd95398945964561c0fceb8523232e8029e",
     "packages/ui/src/components/ui/GlmMonochromeIcon.tsx": "f1691224d23be4359e1a79bcd81b9dd5ee19c0177b3a4bf750332c620b98ae5c",
-    "packages/ui/src/components/ui/highlighted-lightweight-diff-preview.tsx": "c04bb6009683ab74cb72ff8f1e1157ffbdd06be4a46dc3c725c63e0bc43fea72",
+    "packages/ui/src/components/ui/highlighted-lightweight-diff-preview.tsx": "e343590ed2ea99764624e7ef20f99bbe306e1c1d1de45f96675f373462d17979",
     "packages/ui/src/components/ui/hover-card.tsx": "28e49fb55a3fd4f5bfc5d61f336854304bc92c5a7098305b208274913b226f3d",
     "packages/ui/src/components/ui/icon-button.tsx": "0d2cb19e7497f104391c5ca3aa870fde477dc207ce807cf273970ec47672b836",
     "packages/ui/src/components/ui/inline-edit.tsx": "b67e4556d3d06849b68bf53c5f437e7150b01439ea09b32ff79cd8c918faeb38",
@@ -1481,7 +1481,7 @@
     "packages/ui/src/components/ui/input.tsx": "946d37bdf07c81e70ad13242b904c27618d5d09f7c17a74f6b6c8cb613fa93dc",
     "packages/ui/src/components/ui/kbd.tsx": "a7fabb33892c759337ae5c936d3b62f27fb2356a5a6340dbff8bfbac6f0a359f",
     "packages/ui/src/components/ui/label.tsx": "717bd1167a7c8c136abfe0b3e23e8cfcb38abbe51b04c74d6d01ba1ea0b53fa5",
-    "packages/ui/src/components/ui/lightweight-diff-preview.tsx": "7d1ff2a02815d988f5ffd2d6549848920c98488a4dba43f67ba9d81a3da49d01",
+    "packages/ui/src/components/ui/lightweight-diff-preview.tsx": "03788e39fdf08a2e6b46b0f08eac44b4fd288cbc303f73dd33e49d5458035b87",
     "packages/ui/src/components/ui/pdf-viewer.tsx": "19ba82ab97a84599bb99178de85a4d5c6a89da6924ba55a0dc14f33286187fdc",
     "packages/ui/src/components/ui/popover.tsx": "e23c9238865ba7e85965ebed89e7328cfbdbbdcc2264156c775d51e9e264b484",
     "packages/ui/src/components/ui/primitives.test.tsx": "ec0b373dc4d4ef593e9efde01f1f046513d8eae03279915579d38828a6c28766",
@@ -1503,10 +1503,11 @@
     "packages/ui/src/components/ui/tooltip.tsx": "a3d927be97443cad17664c76cdaa36b2fd52b7bbb0fc15cbc126feafe6834772",
     "packages/ui/src/components/ui/undo-toast.ts": "ecc5dd82a027ca14566d127e3b99be7afbd6c64fdf801050944eb94c7cf4bab6",
     "packages/ui/src/components/ui/usePdfZoomOverlay.ts": "c8c91b003ce2fded32c7a2369dc6eac43aa4b9dc9c830a0f5ceccb21d366b610",
+    "packages/ui/src/components/ui/windowed-diff-lines.tsx": "2c2c36ecfbcd26f1f4f730ad3626da40465fa11ea8344266cf48782dc07b0fa7",
     "packages/ui/src/components/ui/ZCodeAboutLogo.tsx": "eec214b0887d125b4af10d807db9fb2c57139fb0fa04d5c2233233cb4e6135d0",
-    "packages/ui/src/styles.css": "bdc46a0954c3b390996493a7e032fbdaabfab09647fd96ec843512fb245e55f0",
+    "packages/ui/src/styles.css": "1f66c92abb27655f5c849ec33d82cbf286e5e1daae64820bb9e0276b2af4a6be",
     "packages/zcode-server-cli/package.json": "6e294c4409cb90863d85b2e3d60f92766b156ccee577ebfeaffcb85e94194004",
-    "pnpm-lock.yaml": "a0720b3cfb7a2164cdf4ed5613e90a52fc29032bf8098cf3eea3b829363ef3cf",
+    "pnpm-lock.yaml": "2fab01fb7109f57a9d4ba59c854be8ed6a3cd8f9b9ee738b7bb4425e92ad456b",
     "pnpm-workspace.yaml": "fab4e5ab85b0823a5c6616f7977ca5c7be4f9aa9cbd00ea56bd7d184d5c00735",
     "scripts/license-texts/Apache-2.0.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "scripts/native-search-tools-config.mjs": "06ed9119c213b28963b2ff04cf2e0586b671d72cf3429f761f316d6c3fdb6b6b",
@@ -13913,7 +13914,7 @@
         },
         {
           "file": "packages/ui/src/components/ui/highlighted-lightweight-diff-preview.tsx",
-          "sha256": "c04bb6009683ab74cb72ff8f1e1157ffbdd06be4a46dc3c725c63e0bc43fea72"
+          "sha256": "e343590ed2ea99764624e7ef20f99bbe306e1c1d1de45f96675f373462d17979"
         },
         {
           "file": "packages/ui/src/components/ui/hover-card.tsx",
@@ -13945,7 +13946,7 @@
         },
         {
           "file": "packages/ui/src/components/ui/lightweight-diff-preview.tsx",
-          "sha256": "7d1ff2a02815d988f5ffd2d6549848920c98488a4dba43f67ba9d81a3da49d01"
+          "sha256": "03788e39fdf08a2e6b46b0f08eac44b4fd288cbc303f73dd33e49d5458035b87"
         },
         {
           "file": "packages/ui/src/components/ui/pdf-viewer.tsx",
@@ -14028,8 +14029,12 @@
           "sha256": "c8c91b003ce2fded32c7a2369dc6eac43aa4b9dc9c830a0f5ceccb21d366b610"
         },
         {
+          "file": "packages/ui/src/components/ui/windowed-diff-lines.tsx",
+          "sha256": "2c2c36ecfbcd26f1f4f730ad3626da40465fa11ea8344266cf48782dc07b0fa7"
+        },
+        {
           "file": "packages/ui/src/styles.css",
-          "sha256": "bdc46a0954c3b390996493a7e032fbdaabfab09647fd96ec843512fb245e55f0"
+          "sha256": "1f66c92abb27655f5c849ec33d82cbf286e5e1daae64820bb9e0276b2af4a6be"
         }
       ]
     },
