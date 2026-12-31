@@ -26,7 +26,7 @@ export function distanceToBottom(metrics: TimelineScrollMetrics): number {
   return Math.max(0, metrics.contentHeight - metrics.viewportHeight - metrics.scrollTop);
 }
 
-export function isAtBottom(
+function isAtBottom(
   metrics: TimelineScrollMetrics,
   epsilonPx: number = BOTTOM_ANCHOR_EPSILON_PX,
 ): boolean {

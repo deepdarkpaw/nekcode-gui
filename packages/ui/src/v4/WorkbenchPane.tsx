@@ -137,7 +137,10 @@ const ChatPaneShell = memo(function ChatPaneShell({
       style={style}
       className={cn(
         "absolute flex min-h-0 min-w-0 flex-col",
-        showFocusIndicator && focused && "ring-1 ring-inset ring-[var(--color-brand)]",
+        // 画在内容之上：输入框背后的不透明底色铺满整行，画在自身背景层会被它盖住。
+        showFocusIndicator &&
+          focused &&
+          "after:pointer-events-none after:absolute after:inset-0 after:z-30 after:ring-1 after:ring-inset after:ring-[var(--color-brand)]",
       )}
     >
       {showFocusIndicator && !focused ? (

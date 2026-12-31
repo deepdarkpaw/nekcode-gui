@@ -1,6 +1,6 @@
 /* oxlint-disable eslint(max-lines) -- v4 逐行 row 渲染分发集中收口（每种 row 一个 memo 叶子 + timelineMarker 分隔线），拆分会打散行类型对照。 */
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArchiveIcon,
   ArrowRightLeftIcon,
@@ -113,6 +113,7 @@ import {
 import { ConversationHookDetailsAction } from "@/v4/ConversationHookDetailsAction.js";
 import { formatModelChangeLabel } from "@/v4/composer/modelTriggerDisplay.js";
 import { formatMessageTimeLabel } from "@/v4/messageTimeLabel.js";
+import { ConversationTimelineScrollPolicyContext } from "@/v4/conversationTimelineScrollPolicy.js";
 import { parseConversationShareContext } from "@/lib/conversationShareContext.js";
 import { overflowTitle } from "@/lib/visibleText.js";
 
@@ -913,6 +914,12 @@ const UserInputRowView = memo(function UserInputRowView({
     }
     focusEditor();
   }, [editing, parsedPrompt, row.attachments]);
+
+  const scrollPolicy = useContext(ConversationTimelineScrollPolicyContext);
+  useEffect(
+    () => (editing ? scrollPolicy?.keepTurnMounted(row.turnId) : undefined),
+    [editing, row.turnId, scrollPolicy],
+  );
 
   useEffect(() => {
     if (!onEdit) {

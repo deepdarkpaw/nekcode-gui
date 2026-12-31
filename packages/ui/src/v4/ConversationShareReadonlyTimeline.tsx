@@ -821,7 +821,7 @@ function ReadonlySegment({
     <Collapsible
       open={open}
       onOpenChange={segment.assistantHistoryDefaultOpen ? undefined : setHistoryOpen}
-      className="history-message flex flex-col [&>*+*:not([data-slot='collapsible-content'])]:mt-5"
+      className="history-message flex flex-col [&>:not(:first-child,[data-slot='collapsible-content'])]:mt-5"
     >
       {segment.flowItems.map((item: ConversationTurnFlowItem, index) => {
         let content: ReactNode;

@@ -37,6 +37,7 @@ export function PatchFallbackContent({
     return (
       <HighlightedLightweightDiffPreview
         className="h-full"
+        windowed
         codePreviewSettings={codePreviewSettings}
         data-patch-plain-text-preview
         language={highlightLanguage}

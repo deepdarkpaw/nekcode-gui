@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { MessageResponse } from "@/components/ai-elements/message.js";
-import { cn } from "@/components/lib/utils.js";
 import {
   Tooltip,
   TooltipContent,
@@ -47,12 +46,8 @@ export function UpdateReleaseNotesTooltip({
           </div>
           <div className="max-h-72 w-full overflow-y-auto border-t border-border pt-2">
             <MessageResponse
-              className={cn(
-                // `prose` 自带 rem 字号；只覆盖其根字号，保留 Markdown 内部的排版层级。
-                "prose max-w-none text-ui-base! leading-relaxed text-foreground dark:prose-invert",
-                "prose-headings:font-semibold prose-headings:tracking-tight",
-                "prose-h1:text-ui-lg prose-h2:text-ui-base prose-h3:text-ui-base",
-              )}
+              // 正文排版来自共用的 Markdown 组件；浮层较小，只压低标题字号。
+              className="text-ui-base leading-relaxed text-foreground [&_h1]:text-ui-lg [&_h2]:text-ui-base [&_h3]:text-ui-base"
               onOpenExternalUrl={onOpenExternalUrl}
             >
               {releaseNotesMarkdown}

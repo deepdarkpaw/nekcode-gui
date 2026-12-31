@@ -14,6 +14,7 @@ import {
   isAssistantPathQuoteCharacter,
   stripBalancedAssistantPathQuotes,
 } from "@/lib/assistantPathQuotes.js";
+import { TextKeyedCache } from "@/lib/textKeyedCache.js";
 
 export type AssistantPreviewFileKind =
   | "markdown"
@@ -151,13 +152,34 @@ function overlapsRanges(start: number, end: number, ranges: readonly [number, nu
   return ranges.some(([rangeStart, rangeEnd]) => start < rangeEnd && end > rangeStart);
 }
 
+/** 每种引用最终都要求路径以这些扩展名结尾；`%2e` 覆盖 file URL 里被转义的点。 */
+const PREVIEW_EXTENSION_HINT_RE =
+  /(?:\.|%2e)(?:md|html?|docx|xlsx|pptx|pdf|mp4|mov|webm|m4v|mp3|wav|m4a|ogg|opus|flac|weba)/iu;
+const referencesCache = new TextKeyedCache<AssistantFileReference[]>(500_000);
+
+/**
+ * 路径正则允许空格与多级目录，回溯很多：没有提到任何可预览扩展名时直接返回，
+ * 其余按正文缓存，滚动中重新挂载的轮次不再重算。
+ */
 export function extractAssistantFileReferences(
   content: string,
   workspacePath: string,
   options: AssistantFilePathResolveOptions = {},
 ): AssistantFileReference[] {
-  if (!content.trim()) return [];
+  if (!PREVIEW_EXTENSION_HINT_RE.test(content)) return [];
+  const key = `${workspacePath}\0${JSON.stringify(options)}\0${content}`;
+  const cached = referencesCache.get(key);
+  if (cached) return cached;
+  const references = scanAssistantFileReferences(content, workspacePath, options);
+  referencesCache.set(key, references);
+  return references;
+}
 
+function scanAssistantFileReferences(
+  content: string,
+  workspacePath: string,
+  options: AssistantFilePathResolveOptions,
+): AssistantFileReference[] {
   const references: AssistantFileReference[] = [];
   const protectedRanges: Array<[number, number]> = [];
 

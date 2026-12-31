@@ -6,7 +6,9 @@
 @import "katex/dist/katex.min.css";
 @source "../../../node_modules/streamdown/dist/*.js"; /* 显式扫描 streamdown 的运行时类名 */
 
-@plugin "@tailwindcss/typography";
+/* 不要写 `h2 + *`、`> * + *` 这类“通配相邻兄弟”选择器（包括任意值变体与 @tailwindcss/typography）：
+ * 任何列表插入或移除一项，浏览器都会让其后所有兄弟的整个子树重算样式，长对话滚动时尤其明显。
+ * 间距用 gap、space-y-*，或 `[&>:not(:first-child)]`。 */
 
 /*  KaTeX 会同时输出 MathML 辅助层和 HTML 视觉层；缺少 katex CSS 时两层都会显示，
  * 行内公式和块级公式就会看起来“渲染一遍又普通文本一遍”。 */

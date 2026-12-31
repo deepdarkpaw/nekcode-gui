@@ -14,7 +14,7 @@ import {
   type TouchEvent as ReactTouchEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
-import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer, type Range, type Virtualizer } from "@tanstack/react-virtual";
 import { ArrowDownIcon } from "lucide-react";
 import { TID_V4_TIMELINE, TID_V4_TIMELINE_BOTTOM } from "@zcode/shared";
 import type {
@@ -66,6 +66,7 @@ import {
   DEFAULT_ROW_HEIGHT_ESTIMATE_PX,
   TimelineRowHeightCache,
 } from "@/v4/timelineRowHeightCache.js";
+import { extractRangeByPixels } from "@/v4/timelineOverscan.js";
 import {
   readChatSessionScrollMemoryState,
   resolveChatSessionScrollRestoreTop,
@@ -80,7 +81,6 @@ import {
   anchorActionAfterContentChange,
   historyPrefetchTriggerPx,
   initialFollowing,
-  isAtBottom,
   prependScrollAdjustment,
   prependVirtualAnchorAdjustment,
   reconcileFollowingForContentAnchor,
@@ -102,9 +102,6 @@ import type { ConversationSelectionReference } from "@/lib/conversationSelection
 // 让未传该属性的渲染绕过稳定引用边界；共享只读空数组可保持默认值恒定。
 const EMPTY_PENDING_GUIDES: readonly QueueItem[] = [];
 
-const ROW_OVERSCAN = 8;
-const COMPOSER_MESSAGE_MASK_FADE_PX = 24;
-const COMPOSER_MESSAGE_MASK_TRANSPARENT_HEIGHT_PX = 96;
 const USER_SCROLL_INTENT_TTL_MS = 1200;
 const LAYOUT_SCROLL_GUARD_MS = 250;
 const CONTENT_WIDTH_RESIZE_SETTLE_MS = 120;
@@ -554,7 +551,6 @@ function ConversationTimelineImpl({
   const virtualizedUnitsRef = useRef(virtualizedUnits);
   virtualizedUnitsRef.current = virtualizedUnits;
   const liveTailRef = useRef<HTMLDivElement>(null);
-  const messageLayerRef = useRef<HTMLDivElement>(null);
   const virtualHistoryRef = useRef<HTMLDivElement>(null);
   const stableContentWidthRef = useRef<number | null>(null);
   const contentWidthResizeActiveRef = useRef(false);
@@ -737,12 +733,26 @@ function ConversationTimelineImpl({
     return height;
   }, []);
 
+  const virtualizerRef = useRef<Virtualizer<HTMLDivElement, Element> | null>(null);
+  const mountedTurnsRef = useRef(new Set<string>());
+  const rangeExtractor = useCallback((range: Range) => {
+    const current = virtualizerRef.current;
+    const pinned = [...mountedTurnsRef.current].map((turnId) =>
+      virtualizedUnitsRef.current.findIndex((unit) => unit.turnId === turnId),
+    );
+    return extractRangeByPixels(
+      range,
+      current?.measurementsCache ?? [],
+      current?.scrollRect?.height ?? 0,
+      pinned,
+    );
+  }, []);
   const virtualizer = useVirtualizer({
     count: virtualizedUnits.length,
     getScrollElement,
     observeElementOffset: observeTimelineElementOffset,
     estimateSize,
-    overscan: ROW_OVERSCAN,
+    rangeExtractor,
     getItemKey,
     measureElement,
     // headerSlot（分享导入的只读块）与虚拟列表同处一个滚动容器，
@@ -750,6 +760,7 @@ function ConversationTimelineImpl({
     // 渲染窗口整体偏移一个 header 高度，用户滚到的区域会是空白。
     scrollMargin: headerSlotHeight,
   });
+  virtualizerRef.current = virtualizer;
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item) => {
     return shouldAdjustVirtualizerForItemSizeChange({
       suppressAdjustment: suppressVirtualizerAdjustmentDuringRestoreRef.current,
@@ -826,6 +837,10 @@ function ConversationTimelineImpl({
   // 跟随底部/恢复/宽度变化期间一律不改写 scrollTop，补偿写入按布局滚动入账。
   const nestedScrollPolicy = useMemo<ConversationTimelineScrollPolicy>(
     () => ({
+      keepTurnMounted: (turnId) => {
+        mountedTurnsRef.current.add(turnId);
+        return () => mountedTurnsRef.current.delete(turnId);
+      },
       compensateNestedItemResize: (workWindow, endInWindow, delta) => {
         const element = scrollRef.current;
         if (
@@ -927,96 +942,39 @@ function ConversationTimelineImpl({
     }
   }, []);
 
-  const syncMessageLayerMask = useCallback((element: HTMLDivElement) => {
-    const messageLayer = messageLayerRef.current;
-    if (!messageLayer) return;
-
-    if (
-      isAtBottom({
-        scrollTop: element.scrollTop,
-        viewportHeight: element.clientHeight,
-        contentHeight: element.scrollHeight,
-      })
-    ) {
-      // 贴底时消息已经位于正常文档流末尾，不会经过 sticky composer；
-      // 继续保留 mask 会无意义地淡出最后一条消息，只有离底滚动时才需要遮罩。
-      messageLayer.style.maskImage = "none";
-      messageLayer.style.webkitMaskImage = "none";
-      return;
-    }
-
-    const viewportHeight = element.clientHeight;
-    const transparentStart = Math.max(
-      0,
-      viewportHeight - COMPOSER_MESSAGE_MASK_TRANSPARENT_HEIGHT_PX,
-    );
-    const opaqueEnd = Math.max(0, transparentStart - COMPOSER_MESSAGE_MASK_FADE_PX);
-    const viewportTopInLayer = Math.max(0, element.scrollTop - messageLayer.offsetTop);
-    const maskImage = `linear-gradient(to bottom, black 0, black ${opaqueEnd}px, transparent ${transparentStart}px, transparent 100%)`;
-
-    // dock 的透明 padding 能保留分屏 focus ring，但消息会从留白透出；
-    // mask 必须随 scroll viewport 对齐且只裁消息层，不能裁掉 sticky composer 与按钮。
-    messageLayer.style.maskImage = maskImage;
-    messageLayer.style.webkitMaskImage = maskImage;
-    messageLayer.style.maskPosition = `0 ${viewportTopInLayer}px`;
-    messageLayer.style.webkitMaskPosition = `0 ${viewportTopInLayer}px`;
-    messageLayer.style.maskSize = `100% ${viewportHeight}px`;
-    messageLayer.style.webkitMaskSize = `100% ${viewportHeight}px`;
-  }, []);
-
-  const syncTurnNavigatorViewport = useCallback(
-    (element: HTMLDivElement) => {
-      syncMessageLayerMask(element);
-      const viewportRect = element.getBoundingClientRect();
-      const queryPositions: ConversationTurnNavigatorQueryPosition[] = [];
-      for (const rowElement of element.querySelectorAll<HTMLElement>("[data-row-id]")) {
-        const rowId = Number(rowElement.dataset.rowId);
-        if (!Number.isSafeInteger(rowId) || !turnNavigatorQueryRowIdsRef.current.has(rowId)) {
-          continue;
-        }
-        const rowRect = rowElement.getBoundingClientRect();
-        const start = element.scrollTop + rowRect.top - viewportRect.top;
-        queryPositions.push({ rowId, start, end: start + rowRect.height });
+  const syncTurnNavigatorViewport = useCallback((element: HTMLDivElement) => {
+    const viewportRect = element.getBoundingClientRect();
+    const queryPositions: ConversationTurnNavigatorQueryPosition[] = [];
+    for (const rowElement of element.querySelectorAll<HTMLElement>("[data-row-id]")) {
+      const rowId = Number(rowElement.dataset.rowId);
+      if (!Number.isSafeInteger(rowId) || !turnNavigatorQueryRowIdsRef.current.has(rowId)) {
+        continue;
       }
-      const nextViewport = {
+      const rowRect = rowElement.getBoundingClientRect();
+      const start = element.scrollTop + rowRect.top - viewportRect.top;
+      queryPositions.push({ rowId, start, end: start + rowRect.height });
+    }
+    const nextViewport = {
+      scrollOffsetPx: element.scrollTop,
+      viewportHeightPx: element.clientHeight,
+      // turn 级 active 只能命中同 turn 的第一条 query。这里从已挂载
+      // 的稳定 row anchor 推导当前 query；虚拟 turn 尚未挂载时组件再回退 unit。
+      activeQueryRowId: resolveConversationTurnNavigatorActiveQueryRowId({
+        positions: queryPositions,
         scrollOffsetPx: element.scrollTop,
         viewportHeightPx: element.clientHeight,
-        // turn 级 active 只能命中同 turn 的第一条 query。这里从已挂载
-        // 的稳定 row anchor 推导当前 query；虚拟 turn 尚未挂载时组件再回退 unit。
-        activeQueryRowId: resolveConversationTurnNavigatorActiveQueryRowId({
-          positions: queryPositions,
-          scrollOffsetPx: element.scrollTop,
-          viewportHeightPx: element.clientHeight,
-        }),
-      };
-      setTurnNavigatorViewport((current) =>
-        current.scrollOffsetPx === nextViewport.scrollOffsetPx &&
-        current.viewportHeightPx === nextViewport.viewportHeightPx &&
-        current.activeQueryRowId === nextViewport.activeQueryRowId
-          ? current
-          : nextViewport,
-      );
-    },
-    [syncMessageLayerMask],
-  );
-
-  useLayoutEffect(() => {
-    const scrollElement = scrollRef.current;
-    const messageLayer = messageLayerRef.current;
-    if (!scrollElement || !messageLayer) return;
-
-    const sync = () => syncMessageLayerMask(scrollElement);
-    sync();
-    if (typeof ResizeObserver !== "undefined") {
-      const observer = new ResizeObserver(sync);
-      observer.observe(scrollElement);
-      observer.observe(messageLayer);
-      return () => observer.disconnect();
-    }
-
-    window.addEventListener("resize", sync);
-    return () => window.removeEventListener("resize", sync);
-  }, [syncMessageLayerMask, renderUnits.length === 0]);
+      }),
+    };
+    // 已定位到具体问题时导航只看它；滚动偏移每帧都变，不能让整条时间线跟着重渲染。
+    setTurnNavigatorViewport((current) =>
+      current.activeQueryRowId === nextViewport.activeQueryRowId &&
+      (nextViewport.activeQueryRowId !== undefined ||
+        (current.scrollOffsetPx === nextViewport.scrollOffsetPx &&
+          current.viewportHeightPx === nextViewport.viewportHeightPx))
+        ? current
+        : nextViewport,
+    );
+  }, []);
 
   const buildCurrentScrollMemoryState = useCallback(
     (element: HTMLDivElement): ChatSessionScrollMemoryState => {
@@ -2088,13 +2046,6 @@ function ConversationTimelineImpl({
             // V4 已自管 prepend、吸底和记忆锚点；和其它虚拟列表一致，应从内容子树禁用锚点候选。
             style={{ overflowAnchor: "none" }}
           >
-            {/*
-             * 两个分支必须各带自己的 key。消息层的遮罩由 syncMessageLayerMask 直接写进
-             * DOM 内联样式，而同一位置、同为 div 的两个分支会被 React 复用同一个节点：
-             * 从滚到中间的会话点「新建任务」时，旧遮罩会原样留给空态容器，且空态容器没有
-             * mask-repeat:no-repeat，遮罩会退化成平铺，把水印裁成一条横带（表现为水印
-             * 只剩半截或整块看不见）。key 不同即强制换新节点，旧遮罩无从继承。
-             */}
             {renderUnits.length === 0 && !hasHeaderSlot && !localInput ? (
               <div
                 key="v4-timeline-empty-slot"
@@ -2110,14 +2061,12 @@ function ConversationTimelineImpl({
             ) : (
               <div
                 key="v4-timeline-message-layer"
-                ref={messageLayerRef}
                 data-v4-timeline-message-layer="true"
                 data-sandbox-page-container="true"
-                className="relative w-full flex-1 [mask-repeat:no-repeat] [-webkit-mask-repeat:no-repeat]"
+                className="relative w-full flex-1"
               >
                 {/*
-                 * headerSlot 必须落在被 mask 的消息层内、并套用与实时消息列相同的宽度类：
-                 * 放在消息层之外会既比正文宽、又从 sticky composer 下方透出来。
+                 * headerSlot 必须落在消息层内、并套用与实时消息列相同的宽度类，否则会比正文宽。
                  */}
                 {hasHeaderSlot ? (
                   <div
@@ -2298,6 +2247,18 @@ function ConversationTimelineImpl({
                       : "sticky bottom-0",
                 )}
               >
+                {/*
+                 * dock 四周的留白是透明的，这层静态渐变挡住从后面滚过的消息。
+                 * 不能改回消息层上的 mask：mask 要跟着 scrollTop 在主线程更新，每滚一帧都重绘
+                 * 整个消息层；主线程一落后，遮罩窗口之外的内容会整块消失。
+                 */}
+                {centeredEmptyLayout ? null : (
+                  <div
+                    aria-hidden="true"
+                    data-v4-composer-dock-backdrop="true"
+                    className="absolute inset-x-0 bottom-0 h-24 bg-background before:absolute before:inset-x-0 before:bottom-full before:h-6 before:bg-linear-to-t before:from-background before:to-transparent"
+                  />
+                )}
                 <div
                   data-v4-composer-dock-content="true"
                   className={cn(

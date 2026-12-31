@@ -1,7 +1,14 @@
-import type { BundledLanguage, BundledTheme, HighlighterGeneric, ThemedToken } from "shiki";
+import type {
+  BundledLanguage,
+  BundledTheme,
+  GrammarState,
+  HighlighterGeneric,
+  ThemedToken,
+} from "shiki";
 import { bundledLanguages, bundledLanguagesInfo, createHighlighter } from "shiki";
 import { logger } from "@/logger.js";
 import { uiMemoryDiagnosticsRegistry } from "@/lib/memoryDiagnostics.js";
+import { TextKeyedCache } from "@/lib/textKeyedCache.js";
 
 export interface TokenizedCode {
   tokens: ThemedToken[][];
@@ -26,7 +33,7 @@ const PLAIN_TEXT_CODE_LANGUAGES = new Set([
   "output",
 ]);
 
-export function shouldUseSyntaxHighlighting(language: string): boolean {
+function shouldUseSyntaxHighlighting(language: string): boolean {
   const candidate = language.trim().toLowerCase();
   if (PLAIN_TEXT_CODE_LANGUAGES.has(candidate)) {
     return false;
@@ -57,10 +64,9 @@ const highlighterCache = new Map<
   string,
   Promise<HighlighterGeneric<BundledLanguage, BundledTheme>>
 >();
-const tokensCache = new Map<string, TokenizedCode>();
+/** 上限按源码字符数；token 对象的内存约为源码的几十倍。 */
+const tokensCache = new TextKeyedCache<TokenizedCode>(1_000_000);
 const subscribers = new Map<string, Set<(result: TokenizedCode) => void>>();
-// 内存诊断计数器：tokensCache 目前无淘汰，是审计里
-// renderer 最可疑的增长点，先把条数落到日志里。
 uiMemoryDiagnosticsRegistry.register("shiki", () => ({
   tokensCache: tokensCache.size,
   highlighters: highlighterCache.size,
@@ -78,11 +84,8 @@ const getResolvedCodeTheme = (theme?: BundledTheme): BundledTheme => {
   return "github-light";
 };
 
-const getCodeTokensCacheKey = (code: string, language: BundledLanguage, theme: BundledTheme) => {
-  const start = code.slice(0, 100);
-  const end = code.length > 100 ? code.slice(-100) : "";
-  return `${theme}:${language}:${code.length}:${start}:${end}`;
-};
+const getCodeTokensCacheKey = (code: string, language: BundledLanguage, theme: BundledTheme) =>
+  `${theme}:${language}:${code}`;
 const getHighlighter = (
   language: BundledLanguage,
   theme: BundledTheme,
@@ -117,6 +120,57 @@ const createRawCodeTokens = (code: string): TokenizedCode => ({
   ),
 });
 
+/** 每片的行数与主线程占用上限：高亮是同步计算，整份 diff 一次算完会卡住滚动。 */
+const TOKENIZE_SLICE_LINES = 40;
+const TOKENIZE_SLICE_MS = 6;
+
+const yieldToMain = (): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+
+/** 按行分片高亮，片与片之间让出主线程；语法状态逐片传递，结果与一次算完相同。 */
+export async function tokenizeInSlices(
+  highlighter: Pick<HighlighterGeneric<BundledLanguage, BundledTheme>, "codeToTokens">,
+  code: string,
+  lang: BundledLanguage,
+  theme: BundledTheme,
+): Promise<TokenizedCode> {
+  const lines = code.split(/\r?\n/u);
+  const tokens: ThemedToken[][] = [];
+  let fg = "inherit";
+  let grammarState: GrammarState | undefined;
+  let sliceStartedAt = performance.now();
+  for (let index = 0; index < lines.length; index += TOKENIZE_SLICE_LINES) {
+    if (performance.now() - sliceStartedAt > TOKENIZE_SLICE_MS) {
+      await yieldToMain();
+      sliceStartedAt = performance.now();
+    }
+    const slice = lines.slice(index, index + TOKENIZE_SLICE_LINES).join("\n");
+    const result = highlighter.codeToTokens(slice, {
+      lang,
+      theme,
+      ...(grammarState ? { grammarState } : {}),
+    });
+    tokens.push(...result.tokens);
+    fg = result.fg ?? fg;
+    grammarState = result.grammarState;
+  }
+  return { bg: "transparent", fg, tokens };
+}
+
+/** 已有结果时同步返回；纯文本没有语法高亮，直接给出原文。 */
+export function readHighlightedCode(
+  code: string,
+  language: string,
+  theme: BundledTheme,
+): TokenizedCode | null {
+  if (!shouldUseSyntaxHighlighting(language)) return createRawCodeTokens(code);
+  return (
+    tokensCache.get(getCodeTokensCacheKey(code, normalizeCodeLanguage(language), theme)) ?? null
+  );
+}
+
 // 带缓存的异步高亮入口；React 组件只应在 effect 中调用。
 export const highlightCode = (
   code: string,
@@ -147,31 +201,23 @@ export const highlightCode = (
     return cached;
   }
 
-  if (callback) {
-    if (!subscribers.has(tokensCacheKey)) {
-      subscribers.set(tokensCacheKey, new Set());
-    }
-    subscribers.get(tokensCacheKey)?.add(callback);
+  const waiting = subscribers.get(tokensCacheKey);
+  if (waiting) {
+    // 同一段代码已在高亮：只等它的结果。
+    if (callback) waiting.add(callback);
+    return null;
   }
+  subscribers.set(tokensCacheKey, new Set(callback ? [callback] : []));
 
   getHighlighter(resolvedLanguage, resolvedTheme)
     // oxlint-disable-next-line eslint-plugin-promise(prefer-await-to-then)
-    .then((highlighter) => {
+    .then(async (highlighter) => {
       const availableLangs = highlighter.getLoadedLanguages();
       const langToUse = availableLangs.includes(resolvedLanguage)
         ? resolvedLanguage
         : FALLBACK_CODE_LANGUAGE;
 
-      const result = highlighter.codeToTokens(code, {
-        lang: langToUse,
-        theme: resolvedTheme,
-      });
-
-      const tokenized: TokenizedCode = {
-        bg: "transparent",
-        fg: result.fg ?? "inherit",
-        tokens: result.tokens,
-      };
+      const tokenized = await tokenizeInSlices(highlighter, code, langToUse, resolvedTheme);
 
       tokensCache.set(tokensCacheKey, tokenized);
 

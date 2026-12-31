@@ -1,11 +1,13 @@
 import { useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-  defaultRangeExtractor,
   observeElementOffset,
   useVirtualizer,
+  type Range,
+  type Virtualizer,
 } from "@tanstack/react-virtual";
 import type { ConversationAssistantWorkRenderItem } from "./conversationAssistantWorkItems.js";
 import { ConversationTimelineScrollPolicyContext } from "./conversationTimelineScrollPolicy.js";
+import { extractRangeByPixels } from "./timelineOverscan.js";
 
 interface WorkWindowProps {
   items: readonly ConversationAssistantWorkRenderItem[];
@@ -39,9 +41,15 @@ function VirtualWorkWindow({ items, renderItem, pinTail = false }: WorkWindowPro
     [],
   );
   const getItemKey = useCallback((index: number) => items[index]!.key, [items]);
+  const virtualizerRef = useRef<Virtualizer<HTMLDivElement, Element> | null>(null);
   const rangeExtractor = useCallback(
-    (range: Parameters<typeof defaultRangeExtractor>[0]) => {
-      const visible = defaultRangeExtractor(range);
+    (range: Range) => {
+      const current = virtualizerRef.current;
+      const visible = extractRangeByPixels(
+        range,
+        current?.measurementsCache ?? [],
+        current?.scrollRect?.height ?? 0,
+      );
       if (pinTail && !visible.includes(items.length - 1)) visible.push(items.length - 1);
       return visible;
     },
@@ -53,7 +61,6 @@ function VirtualWorkWindow({ items, renderItem, pinTail = false }: WorkWindowPro
     getScrollElement,
     observeElementOffset: observeWorkWindowOffset,
     estimateSize: () => 72,
-    overscan: 4,
     scrollMargin,
     rangeExtractor,
     // 滚动容器归 timeline 所有。内层 virtualizer 挂载时会按缓存的 initialOffset(0)
@@ -61,6 +68,7 @@ function VirtualWorkWindow({ items, renderItem, pinTail = false }: WorkWindowPro
     // 会把刚回到底部的视口推离底部。内层永不直接写滚动位置，补偿交给 timeline 裁决。
     scrollToFn: ignoreNestedScrollWrite,
   });
+  virtualizerRef.current = virtualizer;
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta, instance) => {
     if (root.current) {
       scrollPolicy?.compensateNestedItemResize(

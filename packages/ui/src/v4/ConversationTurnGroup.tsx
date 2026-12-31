@@ -61,6 +61,7 @@ import { ConversationAgentToolCallRow } from "@/v4/ConversationAgentToolCallRow.
 import { ConversationFileSummaryPanel } from "@/v4/ConversationFileSummaryPanel.js";
 import { ConversationAssistantTextActions } from "@/v4/ConversationRowView.js";
 import type { EditWorkspaceRewindAvailability } from "@/v4/ConversationRowView.js";
+import { useFoldStore } from "@/lib/foldState.js";
 import type { ConversationRowRenderContext } from "@/v4/conversationRowContext.js";
 import type {
   AssistantWorkRow,
@@ -407,8 +408,11 @@ function ConversationWorkSegmentFlow({
   shareSelectionRowId?: number;
   showEmptyWorkStatus?: boolean;
 }) {
-  const [historyOpen, setHistoryOpen] = useState(() => segment.assistantHistoryDefaultOpen);
-  const userInteractedRef = useRef(false);
+  // 滚出视口的轮次会卸载；用户手动展开或收起的选择记在共用的折叠状态里，滚回来不重置。
+  const historyFoldId = `history:${context.workspaceIdentity ?? context.workspacePath}:${context.sessionId}:${segment.key}`;
+  const [userChoice] = useState(() => useFoldStore.getState().overrides.get(historyFoldId)?.open);
+  const [historyOpen, setHistoryOpen] = useState(userChoice ?? segment.assistantHistoryDefaultOpen);
+  const userInteractedRef = useRef(userChoice !== undefined);
   const previousDefaultOpenRef = useRef(segment.assistantHistoryDefaultOpen);
   useEffect(() => {
     // 新工作段首次产生可见内容时沿用默认展开；完成态只改变提示文案，
@@ -422,10 +426,14 @@ function ConversationWorkSegmentFlow({
     }
     previousDefaultOpenRef.current = segment.assistantHistoryDefaultOpen;
   }, [segment.assistantHistoryDefaultOpen]);
-  const handleHistoryOpenChange = useCallback((nextOpen: boolean) => {
-    userInteractedRef.current = true;
-    setHistoryOpen(nextOpen);
-  }, []);
+  const handleHistoryOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      userInteractedRef.current = true;
+      useFoldStore.getState().setOpen(historyFoldId, null, nextOpen);
+      setHistoryOpen(nextOpen);
+    },
+    [historyFoldId],
+  );
 
   // 正式回答的 assistantText 不能单独制造空“已工作”分割线；真正工具/思考
   // 工作仍保留 status（供计时与兼容调用），这里只决定是否绘制 divider。
@@ -449,7 +457,7 @@ function ConversationWorkSegmentFlow({
       // 外层 flex gap 不属于 Radix 测量的 content 高度，收起到 0 后会在
       // display:none 的最后一帧再少 20px。普通兄弟用外边距保持原盒模型，history
       // 的间距则放进动画层。
-      className="history-message flex flex-col [&>*+*:not([data-slot='collapsible-content'])]:mt-5"
+      className="history-message flex flex-col [&>:not(:first-child,[data-slot='collapsible-content'])]:mt-5"
     >
       {segment.flowItems.map((item, index) => {
         const stageTailIsRunning =

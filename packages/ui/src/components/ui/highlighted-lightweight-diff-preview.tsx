@@ -4,11 +4,7 @@ import {
   getLightweightDiffLineParts,
   LightweightDiffPreview,
 } from "@/components/ui/lightweight-diff-preview.js";
-import {
-  highlightCode,
-  shouldUseSyntaxHighlighting,
-  type TokenizedCode,
-} from "@/lib/shikiHighlighter.js";
+import { highlightCode, readHighlightedCode, type TokenizedCode } from "@/lib/shikiHighlighter.js";
 import { logger } from "@/logger.js";
 import type { CodePreviewSettings } from "@/store/index.js";
 
@@ -37,55 +33,44 @@ function useHighlightedLightweightDiffTokens({
   path?: string;
   theme: BundledTheme;
 }) {
-  const [tokenizedCode, setTokenizedCode] = useState<TokenizedCode | null>(null);
+  const request = `${theme}:${language}:${code}`;
+  const eligible = code.length > 0 && code.length <= HIGHLIGHTED_LIGHTWEIGHT_DIFF_MAX_CHARS;
+  // 虚拟列表滚回来重新挂载时直接用缓存渲染，不先闪一帧纯文本再重渲染一次。
+  const cached = useMemo(
+    () => (eligible ? readHighlightedCode(code, language, theme) : null),
+    [code, eligible, language, theme],
+  );
+  const [highlighted, setHighlighted] = useState<{
+    request: string;
+    result: TokenizedCode;
+  } | null>(null);
 
   useEffect(() => {
-    setTokenizedCode(null);
-
-    if (!code || code.length > HIGHLIGHTED_LIGHTWEIGHT_DIFF_MAX_CHARS) {
-      return;
-    }
-
-    const shouldHighlight = shouldUseSyntaxHighlighting(language);
+    if (!eligible || cached) return;
     const startedAt = Date.now();
     let cancelled = false;
-
-    if (shouldHighlight) {
-      logger.debug("[HighlightedLightweightDiffPreview] 启动异步 diff 高亮", {
-        chars: code.length,
+    logger.debug("[HighlightedLightweightDiffPreview] 启动异步 diff 高亮", {
+      chars: code.length,
+      language,
+      path,
+      theme,
+    });
+    highlightCode(code, language, theme, (result) => {
+      if (cancelled) return;
+      logger.debug("[HighlightedLightweightDiffPreview] 异步 diff 高亮完成", {
+        durationMs: Date.now() - startedAt,
         language,
         path,
         theme,
       });
-    }
-
-    const tokenized = highlightCode(code, language, theme, (result) => {
-      if (cancelled) {
-        return;
-      }
-
-      if (shouldHighlight) {
-        logger.debug("[HighlightedLightweightDiffPreview] 异步 diff 高亮完成", {
-          durationMs: Date.now() - startedAt,
-          language,
-          path,
-          theme,
-        });
-      }
-
-      setTokenizedCode(result);
+      setHighlighted({ request, result });
     });
-
-    if (tokenized) {
-      setTokenizedCode(tokenized);
-    }
-
     return () => {
       cancelled = true;
     };
-  }, [code, language, path, theme]);
+  }, [cached, code, eligible, language, path, request, theme]);
 
-  return tokenizedCode;
+  return cached ?? (highlighted?.request === request ? highlighted.result : null);
 }
 
 function renderHighlightedLightweightDiffTokens(tokens: readonly ThemedToken[] | undefined) {
@@ -127,6 +112,8 @@ export interface HighlightedLightweightDiffPreviewProps extends Omit<
   lines: readonly string[];
   path?: string;
   theme: BundledTheme;
+  /** 见 `LightweightDiffPreview`：本组件自己是滚动框时打开。 */
+  windowed?: boolean;
 }
 
 export function HighlightedLightweightDiffPreview({
