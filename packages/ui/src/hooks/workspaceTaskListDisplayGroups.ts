@@ -42,34 +42,14 @@ export function buildWorkspaceTaskListDisplayGroups(params: {
   const groups = params.queryConfigs.map<WorkspaceTaskListGroup>((config) => {
     const cachedResult = params.resultsByQueryKey[config.queryKey];
     const previousGroup = params.previousGroupsByWorkspaceKey.get(config.workspaceKey);
-    if (!cachedResult && previousGroup) {
-      // workspace 的可见上限从 5 切到 10/15 时会生成新的 limit cache key。
-      // 新 key 首次计算期间沿用上一档快照，并按目标上限裁剪，避免任务行闪空；
-      // 收起重置为 5 时也不会短暂显示上一档的更多任务。
-      const placeholderItems = previousGroup.items.slice(0, config.visibleLimit);
-      const placeholderHasMore = previousGroup.total > placeholderItems.length;
-      const placeholderGroup =
-        placeholderItems.length === previousGroup.items.length &&
-        previousGroup.hasMore === placeholderHasMore &&
-        previousGroup.workspacePath === config.scope.workspacePath &&
-        previousGroup.workspaceIdentity === config.scope.workspaceIdentity
-          ? previousGroup
-          : {
-              ...previousGroup,
-              workspacePath: config.scope.workspacePath,
-              workspaceIdentity: config.scope.workspaceIdentity,
-              items: placeholderItems,
-              hasMore: placeholderHasMore,
-            };
-      cache.set(config.workspaceKey, placeholderGroup);
-      return placeholderGroup;
-    }
-
-    const displayResult = cachedResult;
-    const cachedItems =
-      displayResult?.taskKeys
-        .map((taskKey) => params.taskMetaByEntityKey[taskKey])
-        .filter((task): task is ZCodeTaskMeta => Boolean(task)) ?? [];
+    // 首次远端查询或切换可见上限时沿用上轮列表，但仍合并刚被接纳的首发任务。
+    // 直接返回旧分组会让空列表一直等到远程查询结束才显示新任务。
+    const pendingGroup = cachedResult ? undefined : previousGroup;
+    const cachedItems = cachedResult
+      ? cachedResult.taskKeys
+          .map((taskKey) => params.taskMetaByEntityKey[taskKey])
+          .filter((task): task is ZCodeTaskMeta => Boolean(task))
+      : (pendingGroup?.items ?? []);
     const optimisticOverlay = params.optimisticTaskOverlayByWorkspaceKey.get(config.workspaceKey);
     const items = mergeWorkspaceTaskListItemsWithOptimistic({
       items: cachedItems,
@@ -78,10 +58,14 @@ export function buildWorkspaceTaskListDisplayGroups(params: {
       sortBy: params.sortBy,
       visibleLimit: config.visibleLimit,
     });
-    const total = Math.max(displayResult?.total ?? cachedItems.length, items.length);
+    const total = Math.max(
+      cachedResult?.total ?? pendingGroup?.total ?? cachedItems.length,
+      items.length,
+    );
     const hasUnread =
+      pendingGroup?.hasUnread === true ||
       items.some((task) => typeof task.unreadAt === "number") ||
-      (displayResult?.unreadTaskKeys ?? []).some(
+      (cachedResult?.unreadTaskKeys ?? []).some(
         (taskKey) => params.taskUnreadOverlayByEntityKey[taskKey] !== null,
       );
     const nextGroup = {
@@ -90,7 +74,8 @@ export function buildWorkspaceTaskListDisplayGroups(params: {
       items,
       total,
       hasMore: Math.max(total, items.length) > items.length,
-      latestTaskActivityAt: displayResult?.latestTaskActivityAt ?? 0,
+      latestTaskActivityAt:
+        cachedResult?.latestTaskActivityAt ?? pendingGroup?.latestTaskActivityAt ?? 0,
       hasUnread,
     };
     if (

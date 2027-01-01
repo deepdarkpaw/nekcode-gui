@@ -1236,22 +1236,26 @@ export function SessionPane({
     [draftConfig, modelSelectionView],
   );
   const openSettingsTab = useOptionalTabStore((state) => state.openSettingsTab);
-  const promoteGroupedDraftTask = useZCodeSessionStore((state) => state.promoteGroupedDraftTask);
-  // 首发 commandId 在 accepted 时已存在，也是 completion 的 message_id；不必等回复完成。
-
+  const promoteDraftTask = useZCodeSessionStore((state) => state.promoteDraftTask);
   const handleDraftSessionCreated = useCallback(
-    (createdSessionId: string, groupedDraftTask: GroupedDraftTaskState | null | undefined) => {
+    (
+      createdSessionId: string,
+      groupedDraftTask: GroupedDraftTaskState | null | undefined,
+      firstInput?: string,
+    ) => {
       newlyCreatedSessionIdRef.current = createdSessionId;
       promoteComposerDraft(createdSessionId);
-      // 只有 draft create/promote 的 accepted 边界能继承 grouped placement。
-      // fork 和普通任务导航仍复用 onSessionCreated，但不会污染已有 task 的分组排序。
-      if (groupedDraftTask) {
-        promoteGroupedDraftTask(
+      // 首发 ACK 已有真实任务 ID。项目视图和分组视图都不等远程目录刷新或模型回复。
+      if (firstInput !== undefined || groupedDraftTask) {
+        promoteDraftTask(
           workspacePath,
           createdSessionId,
+          firstInput ?? "",
           groupedDraftTask,
           workspaceIdentity,
         );
+      }
+      if (groupedDraftTask) {
         logger.debug("[v4-pane] grouped draft 已显式提升", {
           createdSessionId,
           draftId: groupedDraftTask.draftId,
@@ -1262,7 +1266,7 @@ export function SessionPane({
     [
       onSessionCreated,
       promoteComposerDraft,
-      promoteGroupedDraftTask,
+      promoteDraftTask,
       workspaceIdentity,
       workspacePath,
     ],
@@ -2352,7 +2356,13 @@ export function SessionPane({
             );
             if (ack.status === "accepted") {
               prewarm.promote();
-              handleDraftSessionCreated(prewarm.sessionId, groupedDraftTaskAtSend);
+              handleDraftSessionCreated(
+                prewarm.sessionId,
+                groupedDraftTaskAtSend,
+                ack.result?.type === "inputAccepted" && ack.result.projection === "none"
+                  ? undefined
+                  : effectiveText,
+              );
               return "started" as const;
             }
             // failed ACK 也可能发生在 runtime 已启动、但 TurnStarted projection commit
@@ -2403,7 +2413,7 @@ export function SessionPane({
           if (!result || result.type !== "createSession") {
             throw new Error("createSession 缺少 sessionId");
           }
-          handleDraftSessionCreated(result.sessionId, groupedDraftTaskAtSend);
+          handleDraftSessionCreated(result.sessionId, groupedDraftTaskAtSend, effectiveText);
           return "started" as const;
         }
         // 本地 desktop localPath 是零拷贝 ready，不依赖 attachment transaction；极短窗口内
@@ -2438,7 +2448,7 @@ export function SessionPane({
         if (sendAck.status !== "accepted") {
           throw new Error(sendAck.reasonCode ?? "sendText 被拒绝");
         }
-        handleDraftSessionCreated(newSessionId, groupedDraftTaskAtSend);
+        handleDraftSessionCreated(newSessionId, groupedDraftTaskAtSend, effectiveText);
         return "started" as const;
       }
       // 附件 ref 已在 composer 预传状态机中收口。
@@ -3649,7 +3659,12 @@ export function SessionPane({
             });
             return;
           }
-          handleDraftSessionCreated(ack.result.sessionId, replay.clientContext?.groupedDraftTask);
+          const firstInput = replay.payload.firstInput as { text?: unknown } | undefined;
+          handleDraftSessionCreated(
+            ack.result.sessionId,
+            replay.clientContext?.groupedDraftTask,
+            typeof firstInput?.text === "string" ? firstInput.text : undefined,
+          );
         }
       })
       .catch((error) => {

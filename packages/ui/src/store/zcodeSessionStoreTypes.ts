@@ -214,10 +214,11 @@ export interface ZCodeSessionStoreState {
   getWorkspaceState: (workspacePath: string, workspaceIdentity?: string) => WorkspaceZCodeUIState;
 
   setActiveTaskId: (workspacePath: string, id: string | null, workspaceIdentity?: string) => void;
-  promoteGroupedDraftTask: (
+  promoteDraftTask: (
     workspacePath: string,
     taskId: string,
-    draft: GroupedDraftTaskState,
+    firstInput: string,
+    draft: GroupedDraftTaskState | null | undefined,
     workspaceIdentity?: string,
   ) => void;
   clearPromotedGroupedDraftTask: (

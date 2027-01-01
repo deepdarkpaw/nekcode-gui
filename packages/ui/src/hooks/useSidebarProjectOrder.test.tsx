@@ -1,5 +1,9 @@
 // @vitest-environment happy-dom
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import type { IServiceAccessor } from "@zcode/services";
+import type { ZCodeTaskMeta } from "@zcode/shared";
+import { useRemoteWorkspaceSessionStore } from "@/store/remoteWorkspaceSessionStore.js";
+import { getTaskMeta, useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { captureComposerRecentSubmission, readComposerRecent } from "@/lib/composerRecent.js";
 import {
@@ -40,6 +44,8 @@ function projects(...paths: string[]) {
 afterEach(() => {
   cleanup();
   useTaskQueryCacheStore.getState().clearAll();
+  useRemoteWorkspaceSessionStore.getState().unregisterSession("ssh-new-task");
+  useZCodeSessionStore.setState({ workspaces: {} });
   window.localStorage.clear();
   vi.restoreAllMocks();
 });
@@ -114,6 +120,74 @@ describe("sidebar project order", () => {
     rerender(5);
     await waitFor(() => expect(result.current.groups.get("/recent")?.items).toHaveLength(2));
     expect(result.current.paths).toEqual(expected);
+  });
+
+  it("shows an accepted SSH draft while the remote list is blocked, then merges the real row", async () => {
+    const path = "/project";
+    const identity = "remote:ssh:dev:22:user:/project";
+    const remoteSessionId = "ssh-new-task";
+    const tab = { ...projects(path)[0]!, workspaceIdentity: identity, remoteSessionId };
+    let release!: (rows: ZCodeTaskMeta[]) => void;
+    const pending = new Promise<ZCodeTaskMeta[]>((resolve) => {
+      release = resolve;
+    });
+    const remote = {
+      ...service,
+      listTasks: vi.fn(() => pending),
+      listDeletedTaskIds: async () => [],
+      listPinnedTasks: async () => [],
+      listArchivedTasks: async () => [],
+    };
+    useRemoteWorkspaceSessionStore.getState().registerSession({
+      sessionId: remoteSessionId,
+      target: { kind: "ssh", host: "dev", username: "user", port: 22 },
+      services: { zcodeTaskService: remote } as unknown as IServiceAccessor,
+    });
+    const options = {
+      workspaceTabs: [tab],
+      activeWorkspacePath: path,
+      activeWorkspaceIdentity: identity,
+      sortBy: "updated" as const,
+      defaultVisibleLimit: 5,
+      visibleLimitByWorkspaceKey: {},
+    };
+    const { result } = renderHook(() => useWorkspaceTaskLists(options));
+    await waitFor(() => expect(remote.listTasks).toHaveBeenCalled());
+    expect(result.current.groups[0]?.items).toEqual([]);
+    const store = useZCodeSessionStore.getState();
+    act(() => {
+      store.promoteDraftTask(path, "new", "  2?  ", null, identity);
+      store.setActiveTaskId(path, "new", identity);
+    });
+    const items = () => result.current.groups[0]!.items;
+    expect(items()).toHaveLength(1);
+    expect(items()[0]).toMatchObject({ taskId: "new", title: "2?", workspaceIdentity: identity });
+    expect(items()[0]?.updatedAt).toBeGreaterThan(0);
+    expect(getTaskMeta(store.getWorkspaceState(path, identity), "new")?.title).toBe("2?");
+    expect(getTaskMeta(store.getWorkspaceState(path), "new")).toBeNull();
+    expect(store.getWorkspaceState(path, identity).promotedGroupedDraftTaskByTaskId).toEqual({});
+    release([
+      {
+        ...items()[0]!,
+        title: "手动标题",
+        titleOverridden: true,
+        status: "completed",
+        updatedAt: 10,
+      },
+    ]);
+    await waitFor(() => expect(items()[0]?.title).toBe("手动标题"));
+    expect(items()).toHaveLength(1);
+    expect(items()[0]).toMatchObject({ updatedAt: 10, status: "completed" });
+
+    // 已加载的项目也要立即插入第二条，而不是等下一轮查询；上一条保留服务端标题。
+    act(() => {
+      store.promoteDraftTask(path, "second", "下一条", null, identity);
+      store.setActiveTaskId(path, "second", identity);
+    });
+    expect(items().map((task) => task.title)).toEqual(["下一条", "手动标题"]);
+    expect(Object.keys(store.getWorkspaceState(path, identity).optimisticTaskListByTaskId)).toEqual(
+      ["second"],
+    );
   });
 
   it("only promotes accepted sends, handles out-of-order ACKs, and never mutates the drag order", () => {

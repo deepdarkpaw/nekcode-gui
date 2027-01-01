@@ -300,10 +300,11 @@ export function createWorkspaceSlice(set: SetFn) {
       });
     },
 
-    promoteGroupedDraftTask: (
+    promoteDraftTask: (
       workspacePath: string,
       taskId: string,
-      draft: GroupedDraftTaskState,
+      firstInput: string,
+      draft: GroupedDraftTaskState | null | undefined,
       workspaceIdentity?: string,
     ) => {
       set((state) =>
@@ -314,10 +315,10 @@ export function createWorkspaceSlice(set: SetFn) {
             const optimisticTask: ZCodeTaskMeta = {
               taskId,
               traceId: `session-${taskId}` as ZCodeTaskMeta["traceId"],
-              title: "",
+              title: firstInput.trim().slice(0, 80),
               workspacePath,
               ...(workspaceIdentity ? { workspaceIdentity } : {}),
-              createdAt: draft.createdAt,
+              createdAt: draft?.createdAt ?? Date.now(),
               // 这是只用于填补 ACK 空档的 renderer 占位行，不是 session 真相。
               // updatedAt 用最低哨兵值，保证任何 sessions-index 权威 meta 都会在
               // mergeTaskWithOptimisticMeta 中获胜，避免本地时钟压住 mode/provider/status 等字段。
@@ -331,22 +332,28 @@ export function createWorkspaceSlice(set: SetFn) {
             // 过去这里先清除 draft row，却要等 sessions-index 才有真实 task meta，
             // create/send ACK 与权威投影之间会闪出空档。提升事务同时写最小乐观元数据，
             // 但不伪造 conversation 状态，后续仍由 desktop continuous / web replayable 权威投影收口。
+            // 普通项目只需为当前首发保留一条临时行，不能随每次新建无限累积。
+            const optimistic = { ...current.optimisticTaskListByTaskId };
+            for (const previous of Object.values(optimistic)) {
+              if (
+                previous.updatedAt === 0 &&
+                previous.taskId !== taskId &&
+                !current.promotedGroupedDraftTaskByTaskId[previous.taskId]
+              )
+                delete optimistic[previous.taskId];
+            }
+            // task_created 可能比 ACK 先到，不能降级已有的任务元数据。
+            optimistic[taskId] ??= optimisticTask;
             return {
               ...current,
+              optimisticTaskListByTaskId: optimistic,
               groupedDraftTask:
-                current.groupedDraftTask?.draftId === draft.draftId
+                draft && current.groupedDraftTask?.draftId === draft.draftId
                   ? null
                   : current.groupedDraftTask,
-              optimisticTaskListByTaskId: {
-                ...current.optimisticTaskListByTaskId,
-                // task_created 可能比 command ACK 更早到 renderer；若已有更完整的乐观元数据，
-                // 不能被这个仅用于补空档的最小行反向降级。
-                [taskId]: current.optimisticTaskListByTaskId[taskId] ?? optimisticTask,
-              },
-              promotedGroupedDraftTaskByTaskId: {
-                ...current.promotedGroupedDraftTaskByTaskId,
-                [taskId]: draft,
-              },
+              promotedGroupedDraftTaskByTaskId: draft
+                ? { ...current.promotedGroupedDraftTaskByTaskId, [taskId]: draft }
+                : current.promotedGroupedDraftTaskByTaskId,
             };
           },
           workspaceIdentity,

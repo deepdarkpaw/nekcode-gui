@@ -51,7 +51,10 @@ export function mergeWorkspaceTaskListItemsWithOptimistic(params: {
             // 否则打开 task 的已读 overlay 或写入失败后的 rollback 都会被旧值盖回去。
             unreadAt: existingTask.unreadAt,
           })
-        : optimisticTask,
+        : optimisticTask.updatedAt === 0
+          ? // 未收到首个持久行时按提交时间展示；0 是合并优先级，不是实际活动时间。
+            { ...optimisticTask, updatedAt: optimisticTask.createdAt }
+          : optimisticTask,
     );
   }
 
