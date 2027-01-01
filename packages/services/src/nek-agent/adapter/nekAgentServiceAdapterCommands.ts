@@ -19,7 +19,12 @@ import {
   unsupportedCommand,
   workspaceKey,
 } from "./frameHelpers.js";
-import type { NekSessionBinding, NekSessionCommandEnvelope, NekWorkspaceTarget } from "./types.js";
+import type {
+  NekCreateSessionParams,
+  NekSessionBinding,
+  NekSessionCommandEnvelope,
+  NekWorkspaceTarget,
+} from "./types.js";
 import type { NekAgentService } from "../service/nekAgentService.js";
 
 const THOUGHT_LEVELS: readonly NekThinkingLevel[] = [
@@ -36,12 +41,7 @@ export interface NekCommandContext {
   service: NekAgentService;
   /** 撤回的排队图片落成暂存文件，回到草稿后与新粘贴的图片走同一条路。 */
   attachments: NekAttachmentStaging;
-  createSession(input: {
-    workspacePath: string;
-    model?: { provider: string; modelId: string };
-    thinking?: NekThinkingLevel;
-    mode?: NekMode;
-  }): Promise<NekSessionResult>;
+  createSession(input: NekCreateSessionParams): Promise<NekSessionResult>;
   bindSession(target: NekWorkspaceTarget, result: NekSessionResult): void;
   ensureBinding(target: NekWorkspaceTarget, sessionId: string): Promise<NekSessionBinding>;
   removeBinding(target: NekWorkspaceTarget, sessionId: string): void;
@@ -187,6 +187,7 @@ async function createFromCommand(
   const requestedMode = submissionMode(firstInput) ?? submissionMode(config);
   const result = await context.createSession({
     workspacePath: target.workspacePath,
+    workspaceIdentity: target.workspaceIdentity,
     ...(model ? { model: modelSelectionOf(model) } : {}),
     ...(thinking !== undefined ? { thinking } : {}),
     ...(requestedMode !== undefined ? { mode: mode(requestedMode) } : {}),

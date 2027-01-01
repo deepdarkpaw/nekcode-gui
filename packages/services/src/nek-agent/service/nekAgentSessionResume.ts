@@ -12,7 +12,7 @@ import {
   HISTORY_PAGE_MAX_BYTES,
   NekHistoryPageTooLargeError,
 } from "./nekHistoryRpc.js";
-import { type NekSessionRecord, type NekSessionResult } from "./types.js";
+import type { NekResumeInput, NekSessionRecord, NekSessionResult } from "./types.js";
 
 const MAX_RESUME_FLIGHTS = 128;
 
@@ -24,7 +24,7 @@ export abstract class NekAgentSessionResumeBase extends NekHistoryServiceBase {
   private openLockedHistory(
     snapshot: NekHistoryMetadata,
     page: ProjectableHistoryPage,
-    cwd?: string,
+    input: NekResumeInput,
   ): NekSessionResult {
     const issuer = this.pool.control;
     if (!issuer) throw new Error("readonly history control retired during load; retry");
@@ -34,7 +34,8 @@ export abstract class NekAgentSessionResumeBase extends NekHistoryServiceBase {
       key: path,
       path,
       sessionId: snapshot.session.id,
-      cwd: cwd ?? snapshot.session.cwd,
+      cwd: input.cwd ?? snapshot.session.cwd,
+      workspaceIdentity: input.workspaceIdentity?.trim() || undefined,
       phase: "locked",
       readonly: true,
       closing: false,
@@ -61,7 +62,7 @@ export abstract class NekAgentSessionResumeBase extends NekHistoryServiceBase {
   }
 
   /** 同一文件共享一次恢复；失败移除 flight，允许显式重试。 */
-  async resumeSession(input: { sessionPath: string; cwd?: string }): Promise<NekSessionResult> {
+  async resumeSession(input: NekResumeInput): Promise<NekSessionResult> {
     this.assertAlive();
     const pending = this.resumeFlights.get(input.sessionPath);
     if (pending) return await pending;
@@ -98,10 +99,7 @@ export abstract class NekAgentSessionResumeBase extends NekHistoryServiceBase {
    * （已流出的回答记为 aborted、未完成的工具不重跑、排队输入丢弃），所以恢复后
    * 会话是空闲的，要用户发新消息才开始新回合；phase 只按 `get_state` 的事实设置。
    */
-  private async resumeSessionOnce(input: {
-    sessionPath: string;
-    cwd?: string;
-  }): Promise<NekSessionResult> {
+  private async resumeSessionOnce(input: NekResumeInput): Promise<NekSessionResult> {
     const existing = this.byPath.get(input.sessionPath);
     if (existing) await this.pool.waitForRelease(existing.key);
     if (existing?.closing) throw new Error("nek session is closing");
@@ -146,7 +144,7 @@ export abstract class NekAgentSessionResumeBase extends NekHistoryServiceBase {
         try {
           if (this.pool.control !== control || existing?.closing)
             throw new Error("readonly history owner changed; retry");
-          const result = this.openLockedHistory(snapshot, prepared, input.cwd);
+          const result = this.openLockedHistory(snapshot, prepared, input);
           return {
             ...result,
             openTiming: { ...openTiming, cliSessionRestoreMs: nekOpenDurationMs(restoreStartedAt) },
@@ -165,6 +163,7 @@ export abstract class NekAgentSessionResumeBase extends NekHistoryServiceBase {
         sessionId: snapshot.session.id,
         path: input.sessionPath,
         cwd: input.cwd ?? snapshot.session.cwd,
+        workspaceIdentity: input.workspaceIdentity?.trim() || undefined,
         phase: "idle",
         readonly: false,
         closing: false,

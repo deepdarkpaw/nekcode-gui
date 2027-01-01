@@ -1650,6 +1650,17 @@ export function createZCodeTaskIndexSyncer(
       broadcastReason: ZCodeWorkspaceTaskListChanged["reason"];
     },
   ): Promise<ZCodeTaskMeta> {
+    // nek 的轻量会话快照不带消息正文。首发和收口都使用同一工作区已接收的目录标题，
+    // 不再把已落盘的首条输入覆盖成 New session，也不为取标题重读历史。
+    const { session } = snapshot;
+    if (!session.title?.trim() && !snapshot.messages.length) {
+      const summary = workspaceIngests
+        .get(resolveWorkspaceKey(session.workspace))
+        ?.summaries.get(session.sessionId);
+      if (summary?.title && summary.phase !== "draft") {
+        snapshot = { ...snapshot, session: { ...session, title: summary.title } };
+      }
+    }
     const meta = buildMetaFromSnapshot(snapshot, options);
     // 旧 child 标签页的显式 resume 仍会同步快照；只读详情不能重新写成主任务。
     if (snapshot.session.sessionKind === "subagent_child") return meta;

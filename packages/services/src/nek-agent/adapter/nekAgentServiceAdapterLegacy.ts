@@ -112,11 +112,12 @@ export function createNekLegacyMethods(
     },
     onDynamicStorageStartupState: emptyEvent,
     async getWorkspaceRuntimeIdentity(input) {
-      return runtimeLifecycle.getIdentity(input.workspacePath);
+      return runtimeLifecycle.getIdentity(input.workspacePath, input.workspaceIdentity);
     },
     async createSession(input) {
       const result = await target.createNekSession({
         workspacePath: input.workspacePath,
+        workspaceIdentity: input.workspaceIdentity,
         ...(input.model
           ? { model: { provider: input.model.providerId, modelId: input.model.modelId } }
           : {}),
@@ -376,7 +377,12 @@ export function createNekLegacyMethods(
     onAgentRuntimeRestarted: (listener) => {
       const detach = target.service.onEvent((event) => {
         if (event.type === "process_exit")
-          listener({ workspaceKey: workspaceKey({ workspacePath: event.session.cwd }) });
+          listener({
+            workspaceKey: workspaceKey({
+              workspacePath: event.session.cwd,
+              workspaceIdentity: event.session.workspaceIdentity,
+            }),
+          });
       });
       return { dispose: detach };
     },

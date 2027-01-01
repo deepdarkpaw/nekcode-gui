@@ -11,7 +11,7 @@ import type {
   V4WorkspaceConfigSubscribeResult,
   WorkspaceConfigTopicWireCandidate,
 } from "@zcode/shared/zcode-protocol-v4";
-import type { NekAgentServiceOptions } from "../service/types.js";
+import type { NekAgentServiceOptions, NekCreateInput } from "../service/types.js";
 
 export interface NekAgentServiceAdapterOptions extends NekAgentServiceOptions {
   /** GUI 元数据索引；未注入时使用有界内存索引。 */
@@ -77,19 +77,19 @@ export interface NekSessionCommandEnvelope {
   baseLogEpoch?: string;
 }
 
+export interface NekCreateSessionParams extends Omit<NekCreateInput, "cwd"> {
+  workspacePath: string;
+  sessionId?: string;
+}
+
 export interface NekAgentServiceAdapterApi {
   initialize(target: NekWorkspaceTarget): Promise<{ available: boolean; workspaceKey: string }>;
-  createNekSession(input: {
-    workspacePath: string;
-    sessionId?: string;
-    model?: { provider: string; modelId: string };
-    thinking?: import("@zcode/shared/nek-protocol").NekThinkingLevel;
-    mode?: import("@zcode/shared/nek-protocol").NekMode;
-  }): Promise<import("../service/types.js").NekSessionResult>;
-  resumeNekSession(input: {
-    workspacePath: string;
-    sessionPath: string;
-  }): Promise<import("../service/types.js").NekSessionResult>;
+  createNekSession(
+    input: NekCreateSessionParams,
+  ): Promise<import("../service/types.js").NekSessionResult>;
+  resumeNekSession(
+    input: NekWorkspaceTarget & { sessionPath: string },
+  ): Promise<import("../service/types.js").NekSessionResult>;
   listNekSessions(
     target: NekWorkspaceTarget,
   ): Promise<import("@zcode/shared/nek-protocol").NekSessionSummary[]>;

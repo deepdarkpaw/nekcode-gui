@@ -17,7 +17,7 @@ import {
   createWorkspaceSessionImporter,
   WORKSPACE_SESSION_IMPORT_MIN_INTERVAL_MS,
 } from "../src/zcode-agent/workspaceSessionImporter.js";
-import { harness, sessionId, target } from "./nekSessionHarness.js";
+import { harness, sessionId, sessionPath, target } from "./nekSessionHarness.js";
 
 const laterCliSession: NekSessionSummary = {
   id: "cli-later",
@@ -177,6 +177,123 @@ test("SSH catalog import seeds and announces rows for the requested host, not ju
       assert.deepEqual(await service.importAgentSessions(remote), { inserted: 0 });
       assert.equal(h.sessions.length, 0, "listing a remote CLI session must not open it");
     } finally {
+      syncer.disposeAll();
+    }
+  });
+});
+
+for (const prewarm of [true, false]) {
+  test(`SSH first send (${prewarm ? "prewarmed" : "cold"}) publishes the titled task before a reply or focus refresh`, async () => {
+    const remote = { ...target, workspaceIdentity: "remote:ssh:host-a:22:user:/project" };
+    const other = { ...target, workspaceIdentity: "remote:ssh:host-b:22:user:/project" };
+    const dir = await mkdtemp(join(tmpdir(), "nek-ssh-first-input-"));
+    const repo = new TaskIndexRepo(join(dir, "tasks.sqlite"));
+    const summary = {
+      ...laterCliSession,
+      id: sessionId,
+      path: sessionPath,
+      firstMessage: "2?",
+      messageCount: 1,
+    };
+    let visible = false;
+    const h = harness({
+      entries: [],
+      historyOverride(command) {
+        if (command.type === "list_sessions") return { sessions: visible ? [summary] : [] };
+        if (command.type === "prompt") visible = true;
+      },
+    });
+    const syncer = createZCodeTaskIndexSyncer({ agentService: h.adapter, taskIndexRepo: repo });
+    const tasks = createZCodeTaskServiceAdapter({
+      zcodeAgentService: h.adapter,
+      taskIndexRepo: repo,
+      taskIndexSyncer: syncer,
+    });
+    const events: ZCodeWorkspaceEvent[] = [];
+    const wrong: ZCodeWorkspaceEvent[] = [];
+    tasks.onDynamicWorkspaceEvent(remote)((event) => events.push(event));
+    tasks.onDynamicWorkspaceEvent(target)((event) => wrong.push(event));
+    tasks.onDynamicWorkspaceEvent(other)((event) => wrong.push(event));
+    const send = (type: string, id: string | null, payload: unknown) =>
+      h.adapter.sendNekConversationCommandV4({
+        target: remote,
+        envelope: {
+          commandId: type,
+          type,
+          sessionId: id,
+          payload,
+          clientId: "desktop",
+          issuedAt: Date.now(),
+        },
+      });
+    try {
+      const identity = await h.adapter.getWorkspaceRuntimeIdentity(remote);
+      syncer.ensureWorkspaceSubscription(remote);
+      if (prewarm) {
+        await send("createSession", null, {});
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.deepEqual(await tasks.listTasks(remote), []);
+        assert.equal(taskCreatedCount(events), 0);
+        await send("sendText", sessionId, { text: "2?" });
+      } else {
+        await send("createSession", null, { firstInput: { text: "2?" } });
+      }
+      h.sessions[0]!.emit({ type: "agent_start" });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.deepEqual(await tasks.listTasks(target), [], "never insert a path-only row");
+      await waitFor(() => taskCreatedCount(events) > 0, "SSH task_created without re-import");
+      assert.equal(identity.workspaceKey, remote.workspaceIdentity);
+      assert.deepEqual(
+        (await tasks.listTasks(remote)).map((t) => [t.taskId, t.title, t.status]),
+        [[sessionId, "2?", "running"]],
+      );
+      h.sessions[0]!.emit({ type: "agent_settled", outcome: "completed" });
+      await waitFor(
+        async () => (await tasks.listTasks(remote))[0]?.status === "completed",
+        "terminal status",
+      );
+      assert.equal((await tasks.listTasks(remote))[0]?.title, "2?");
+      assert.equal(taskCreatedCount(events), 1);
+      assert.deepEqual(await tasks.listTasks(other), []);
+      assert.deepEqual(wrong, []);
+    } finally {
+      syncer.disposeAll();
+      await h.adapter.dispose();
+      repo.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test("SSH resume and process recovery wake the same workspace observer without an identity-less copy", async () => {
+  await withIndex(async ({ h, repo }) => {
+    const remote = { ...target, workspaceIdentity: "remote:ssh:host-a:22:user:/project" };
+    const events: ZCodeWorkspaceEvent[] = [];
+    const syncer = createZCodeTaskIndexSyncer({ agentService: h.adapter, taskIndexRepo: repo });
+    syncer.onDynamicWorkspaceEvent(remote)((event) => events.push(event));
+    const lifecycle: string[] = [];
+    const subscription = h.adapter.onAgentRuntimeLifecycle?.((event) => {
+      lifecycle.push(`${event.workspaceKey}:${event.state}`);
+    });
+    try {
+      const input = { ...remote, sessionId };
+      await h.adapter.subscribeConversationV4(input);
+      await waitFor(() => taskCreatedCount(events) === 1, "SSH catalog on restore");
+      const first = await h.adapter.getWorkspaceRuntimeIdentity(remote);
+      await h.sessions[0]!.process.dispose();
+      await h.adapter.subscribeConversationV4(input);
+      const second = await h.adapter.getWorkspaceRuntimeIdentity(remote);
+      assert.ok(second.generation > first.generation);
+      assert.deepEqual(
+        lifecycle,
+        ["available", "unavailable", "available"].map(
+          (state) => `${remote.workspaceIdentity}:${state}`,
+        ),
+      );
+      assert.deepEqual(await listedTaskIds(repo), []);
+      assert.equal(taskCreatedCount(events), 1);
+    } finally {
+      subscription?.dispose();
       syncer.disposeAll();
     }
   });

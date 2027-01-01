@@ -49,7 +49,7 @@ interface WorkspaceRuntimeCursor {
 export interface NekRuntimeLifecycleSource {
   onEvent(listener: (event: NekAgentServiceEvent) => void): () => void;
   /** workspace 是否还有挂接进程的会话；由会话记录表的 owner 回答。 */
-  hasLiveSessionProcess(workspacePath: string): boolean;
+  hasLiveSessionProcess(workspacePath: string, workspaceIdentity?: string): boolean;
 }
 
 /** 返回值形状：只有本模块导出实例，消费者按结构使用，不需要再导出这个类型。 */
@@ -57,7 +57,10 @@ interface NekAgentRuntimeLifecycle {
   /** 被动观察签名；同一事实只计算一次并广播给所有监听者。 */
   readonly onDidChange: Event<ZCodeAgentRuntimeLifecycleEvent>;
   /** 与事件共用同一份代际记忆；不会制造事件。 */
-  getIdentity(workspacePath: string): ZCodeAgentWorkspaceRuntimeIdentity;
+  getIdentity(
+    workspacePath: string,
+    workspaceIdentity?: string,
+  ): ZCodeAgentWorkspaceRuntimeIdentity;
   dispose(): void;
 }
 
@@ -132,35 +135,29 @@ export function createNekAgentRuntimeLifecycle(
    * 只有状态真的变化才广播；重复事实（存活期间抖动、同一断代里第二个会话也退出）
    * 不产生事件，观察者不会反复重订阅。
    */
-  const reconcile = (workspacePath: string): void => {
-    const key = workspaceKey({ workspacePath });
+  const reconcile = (workspacePath: string, workspaceIdentity?: string): void => {
+    // 进程挂接早于 session binding 返回。此处必须直接用创建/恢复时的身份唤醒对应 SSH 列表。
+    const key = workspaceKey({ workspacePath, workspaceIdentity });
     const cursor = cursorFor(key);
-    if (!service.hasLiveSessionProcess(workspacePath)) {
-      if (cursor.published === "unavailable") return;
-      cursor.published = "unavailable";
-      broadcast({
-        workspacePath,
-        workspaceKey: key,
-        runtimeIdentity: identityOf(key, cursor),
-        state: "unavailable",
-      });
-      return;
-    }
-    if (cursor.published === "available") return;
+    const state = service.hasLiveSessionProcess(workspacePath, workspaceIdentity)
+      ? "available"
+      : "unavailable";
+    if (cursor.published === state) return;
     // 首个 runtime 沿用 identity 已领到的票据；错误恢复后才是新一代。
     if (cursor.published === "unavailable") cursor.generation = takeGeneration();
-    cursor.published = "available";
+    cursor.published = state;
     broadcast({
       workspacePath,
+      ...(workspaceIdentity ? { workspaceIdentity } : {}),
       workspaceKey: key,
       runtimeIdentity: identityOf(key, cursor),
-      state: "available",
+      state,
     });
   };
 
   const detach = service.onEvent((event) => {
     if (event.type !== "process_attached" && event.type !== "process_exit") return;
-    reconcile(event.session.cwd);
+    reconcile(event.session.cwd, event.session.workspaceIdentity);
   });
 
   return {
@@ -173,8 +170,8 @@ export function createNekAgentRuntimeLifecycle(
         },
       };
     },
-    getIdentity: (workspacePath) => {
-      const key = workspaceKey({ workspacePath });
+    getIdentity: (workspacePath, workspaceIdentity) => {
+      const key = workspaceKey({ workspacePath, workspaceIdentity });
       const cursor = cursors.get(key);
       // 还没出现过任何进程事实：预留一个票据，保证随后首个 available 与这次查询一致。
       if (!cursor) return identityOf(key, cursorFor(key));

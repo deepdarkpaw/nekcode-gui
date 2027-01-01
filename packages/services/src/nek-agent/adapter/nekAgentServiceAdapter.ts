@@ -3,9 +3,7 @@ import type { Event } from "@zcode/rpc";
 import type {
   NekAgentMessage,
   NekInteractionFrame,
-  NekMode,
   NekSessionSummary,
-  NekThinkingLevel,
 } from "@zcode/shared/nek-protocol";
 import type {
   CommandAck,
@@ -43,6 +41,7 @@ import type {
   NekConversationResyncParams,
   NekConversationSubscribeParams,
   NekConversationUnsubscribeParams,
+  NekCreateSessionParams,
   NekSessionBinding,
   NekSessionCommandEnvelope,
   NekWorkspaceConfigSubscribeParams,
@@ -192,17 +191,13 @@ export class NekAgentServiceAdapter implements IZCodeAgentService, NekAgentServi
     return { available: true, workspaceKey: workspaceKey(target) };
   }
 
-  async createNekSession(input: {
-    workspacePath: string;
-    sessionId?: string;
-    model?: { provider: string; modelId: string };
-    thinking?: NekThinkingLevel;
-    mode?: NekMode;
-  }): Promise<NekSessionResult> {
+  async createNekSession(input: NekCreateSessionParams): Promise<NekSessionResult> {
     if (input.sessionId) throw new Error("nek creates session ids; caller cannot supply sessionId");
-    const target = { workspacePath: input.workspacePath };
+    const { workspacePath, workspaceIdentity } = input;
+    const target = { workspacePath, workspaceIdentity };
     const result = await this.service.createSession({
-      cwd: input.workspacePath,
+      cwd: workspacePath,
+      workspaceIdentity,
       ...(input.model ? { model: input.model } : {}),
       ...(input.thinking ? { thinking: input.thinking } : {}),
       ...(input.mode ? { mode: input.mode } : {}),
@@ -212,14 +207,15 @@ export class NekAgentServiceAdapter implements IZCodeAgentService, NekAgentServi
     return result;
   }
 
-  async resumeNekSession(input: {
-    workspacePath: string;
-    sessionPath: string;
-  }): Promise<NekSessionResult> {
-    const target = { workspacePath: input.workspacePath };
+  async resumeNekSession(
+    input: NekWorkspaceTarget & { sessionPath: string },
+  ): Promise<NekSessionResult> {
+    const { workspacePath, workspaceIdentity } = input;
+    const target = { workspacePath, workspaceIdentity };
     const result = await this.service.resumeSession({
       sessionPath: input.sessionPath,
-      cwd: input.workspacePath,
+      cwd: workspacePath,
+      workspaceIdentity,
     });
     this.bindings.bind(target, result);
     this.status.publish(target, result.sessionKey);

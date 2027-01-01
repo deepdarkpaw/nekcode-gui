@@ -33,7 +33,23 @@ import type { NekConversationProjector } from "../nekConversationProjector.js";
 
 export type NekSessionPhase = "idle" | "running" | "waiting_input" | "error" | "locked";
 
+export interface NekCreateInput {
+  cwd: string;
+  workspaceIdentity?: string;
+  model?: NekModelSelection;
+  thinking?: NekThoughtLevel;
+  mode?: NekMode;
+}
+
+export interface NekResumeInput {
+  sessionPath: string;
+  cwd?: string;
+  workspaceIdentity?: string;
+}
+
 export interface NekSessionRecord {
+  /** GUI 观察者按远程身份订阅；进程和磁盘会话仍按实际目录与会话文件绑定。 */
+  workspaceIdentity?: string;
   key: string;
   sessionId: string;
   path?: string;
@@ -87,6 +103,7 @@ export interface NekSessionRecord {
 }
 
 export interface NekSession {
+  workspaceIdentity?: string;
   sessionKey: string;
   sessionId: string;
   sessionPath?: string;

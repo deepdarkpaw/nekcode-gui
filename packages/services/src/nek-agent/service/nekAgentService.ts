@@ -16,12 +16,11 @@ const USER_IMAGE_CACHE_MAX_CHARS = 32 * 1024 * 1024;
 
 import {
   type NekAgentServiceOptions,
-  type NekMode,
+  type NekCreateInput,
   type NekSession,
   type NekSessionListOptions,
   type NekSessionRecord,
   type NekSessionResult,
-  type NekThoughtLevel,
 } from "./types.js";
 /**
  * GUI 对 nek RPC 的唯一会话所有者；不实现 `IZCodeAgentService`。
@@ -283,12 +282,7 @@ export class NekAgentService extends NekPlanSessionBase implements Methods {
   }
 
   /** 新会话：先问项目信任，再带 `--approve` / `--no-approve` 启动会话进程。 */
-  async createSession(input: {
-    cwd: string;
-    model?: { provider: string; modelId: string };
-    thinking?: NekThoughtLevel;
-    mode?: NekMode;
-  }): Promise<NekSessionResult> {
+  async createSession(input: NekCreateInput): Promise<NekSessionResult> {
     this.assertAlive();
     const approval = await this.resolveProjectApproval(input.cwd);
     this.assertAlive();
@@ -297,6 +291,7 @@ export class NekAgentService extends NekPlanSessionBase implements Methods {
       key,
       sessionId: key,
       cwd: input.cwd,
+      workspaceIdentity: input.workspaceIdentity?.trim() || undefined,
       projectTrusted: approval,
       phase: "idle",
       readonly: false,
@@ -347,7 +342,11 @@ export class NekAgentService extends NekPlanSessionBase implements Methods {
       }
     });
     if (!forked) return { cancelled: true };
-    const session = await this.resumeSession({ sessionPath: forked.path, cwd: record.cwd });
+    const session = await this.resumeSession({
+      sessionPath: forked.path,
+      cwd: record.cwd,
+      workspaceIdentity: record.workspaceIdentity,
+    });
     return { cancelled: false, text: forked.text, session };
   }
 

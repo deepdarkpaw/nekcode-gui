@@ -31,6 +31,7 @@ import {
 import type {
   NekAgentServiceEvent,
   NekAgentServiceOptions,
+  NekResumeInput,
   NekSession,
   NekSessionPhase,
   NekSessionProcessCreateOptions,
@@ -220,7 +221,7 @@ export abstract class NekAgentServiceRuntimeBase {
     return process;
   }
 
-  abstract resumeSession(input: { sessionPath: string; cwd?: string }): Promise<NekSessionResult>;
+  abstract resumeSession(input: NekResumeInput): Promise<NekSessionResult>;
 
   /** A retained projection is not proof that its CLI and signed history cursors still exist. */
   protected async readyRecord(record: NekSessionRecord): Promise<void> {
@@ -302,9 +303,12 @@ export abstract class NekAgentServiceRuntimeBase {
    * 只有 `record.process` 能同时覆盖这三种情况。任何在订阅方另存的"存活集合"都会在
    * 正常关闭或回收之后漂移，于是把 workspace 永久判成不可用。
    */
-  hasLiveSessionProcess(cwd: string): boolean {
+  hasLiveSessionProcess(cwd: string, workspaceIdentity?: string): boolean {
     return Array.from(this.sessions.values()).some(
-      (record) => record.cwd === cwd && record.process !== undefined,
+      (record) =>
+        record.cwd === cwd &&
+        record.workspaceIdentity === workspaceIdentity &&
+        record.process !== undefined,
     );
   }
 
@@ -432,6 +436,7 @@ export abstract class NekAgentServiceRuntimeBase {
       sessionId: record.sessionId,
       ...(record.path ? { sessionPath: record.path } : {}),
       cwd: record.cwd,
+      ...(record.workspaceIdentity ? { workspaceIdentity: record.workspaceIdentity } : {}),
       phase: record.phase,
       ...(record.lastOutcome ? { lastOutcome: record.lastOutcome } : {}),
       readonly: record.readonly,

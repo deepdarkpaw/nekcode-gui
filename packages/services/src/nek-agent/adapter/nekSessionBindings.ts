@@ -10,7 +10,7 @@ const MAX_RESTORE_FLIGHTS = 128;
 interface NekSessionBindingPorts {
   getSession(sessionKey: string): NekSession | undefined;
   listSessions(target: NekWorkspaceTarget, sessionId: string): Promise<NekSessionSummary[]>;
-  resumeSession(input: { workspacePath: string; sessionPath: string }): Promise<NekSessionResult>;
+  resumeSession(input: NekWorkspaceTarget & { sessionPath: string }): Promise<NekSessionResult>;
 }
 
 /** Adapter-owned binding admission; service remains the owner of processes, locks and snapshots. */
@@ -107,6 +107,7 @@ export class NekSessionBindings {
     if (!sessionPath) throw new Error(`nek session ${sessionId} was not found`);
     const result = await this.ports.resumeSession({
       workspacePath: target.workspacePath,
+      workspaceIdentity: target.workspaceIdentity,
       sessionPath,
     });
     if (result.sessionId !== sessionId)

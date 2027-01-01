@@ -52,11 +52,16 @@ export function emptyEvent<T>(): Event<T> {
   return () => ({ dispose: () => undefined });
 }
 
-function phaseToStatus(phase: NekSessionResult["phase"]): LegacySnapshot["session"]["status"] {
+function phaseToStatus({
+  phase,
+  lastOutcome,
+}: NekSessionResult): LegacySnapshot["session"]["status"] {
   if (phase === "running") return "running";
   if (phase === "waiting_input") return "waiting";
   if (phase === "error") return "error";
   if (phase === "locked") return "paused";
+  // 收口后 phase 已回到 idle；不能让轻量快照把刚写入索引的终态清空。
+  if (lastOutcome === "completed" || lastOutcome === "error") return lastOutcome;
   return "idle";
 }
 
@@ -76,15 +81,15 @@ export function legacySnapshotFromResult(
   mode: "agent" | "plan" = "agent",
 ): LegacySnapshot {
   const now = Date.now();
-  const status = phaseToStatus(result.phase);
+  const status = phaseToStatus(result);
   return {
     protocol: { name: "ZCode Protocol", version: 1 },
     session: {
       sessionId: result.sessionId,
       workspace: legacyWorkspaceRef(input),
       sessionKind: "interactive",
-      title: "",
-      titleSource: "default",
+      title: result.conversation.meta.title,
+      titleSource: result.conversation.meta.titleSource,
       mode,
       status,
       createdAt: now,
