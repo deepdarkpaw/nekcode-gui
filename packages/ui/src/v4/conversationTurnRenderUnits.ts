@@ -12,7 +12,6 @@ import { isEmptyConversationTextRow } from "./conversationRowContext.js";
 import type { AssistantWorkRow, ConversationTurnFlowItem } from "@/v4/conversationTurnFlowItems.js";
 import {
   buildConversationTurnWorkSegments,
-  resolveConversationTurnHistoryDefaultOpen,
   resolveConversationTurnWorkDurationMs,
   resolveConversationTurnWorkStatus,
 } from "@/v4/conversationTurnWorkSegments.js";
@@ -307,7 +306,6 @@ function materializeDraftUnit(
     assistantTailRows,
     latestAssistantTextRow,
     isRunning,
-    isLastTurn,
     isInterrupted,
     forceOpenHistory,
     timelineOnly,
@@ -375,60 +373,6 @@ function shouldKeepRenderUnit(unit: ConversationTurnRenderUnit): boolean {
   );
 }
 
-function normalizeRenderUnitPosition(
-  unit: ConversationTurnRenderUnit,
-  index: number,
-  total: number,
-  options: BuildConversationTurnRenderUnitsOptions,
-): ConversationTurnRenderUnit {
-  const isLastTurn = index === total - 1;
-  const forceOpenHistory = shouldForceOpenAbnormalHistory(unit.header, options.sessionPhase);
-  const workSegments = unit.workSegments?.map((segment, segmentIndex, segments) => {
-    if (segmentIndex !== segments.length - 1) return segment;
-    return {
-      ...segment,
-      assistantHistoryDefaultOpen: resolveConversationTurnHistoryDefaultOpen({
-        timelineOnly: unit.timelineOnly,
-        forceOpenHistory,
-        isLastTurn,
-        segmentCount: segments.length,
-        ...(unit.latestAssistantTextRow
-          ? { latestAssistantTextRow: unit.latestAssistantTextRow }
-          : {}),
-        segmentWorkStatus: segment.workStatus,
-        segmentAssistantWorkRows: segment.assistantWorkRows,
-      }),
-    };
-  });
-  const assistantHistoryDefaultOpen =
-    workSegments?.at(-1)?.assistantHistoryDefaultOpen ??
-    resolveConversationTurnHistoryDefaultOpen({
-      timelineOnly: unit.timelineOnly,
-      forceOpenHistory,
-      isLastTurn,
-      segmentCount: 1,
-      ...(unit.latestAssistantTextRow
-        ? { latestAssistantTextRow: unit.latestAssistantTextRow }
-        : {}),
-      segmentWorkStatus: unit.workStatus,
-      segmentAssistantWorkRows: unit.assistantWorkRows,
-    });
-  if (
-    unit.isLastTurn === isLastTurn &&
-    unit.assistantHistoryDefaultOpen === assistantHistoryDefaultOpen &&
-    workSegments?.at(-1)?.assistantHistoryDefaultOpen ===
-      unit.workSegments?.at(-1)?.assistantHistoryDefaultOpen
-  ) {
-    return unit;
-  }
-  return {
-    ...unit,
-    isLastTurn,
-    assistantHistoryDefaultOpen,
-    ...(workSegments ? { workSegments } : {}),
-  };
-}
-
 export function buildConversationTurnRenderUnits(
   rows: readonly ConversationRow[],
   options: BuildConversationTurnRenderUnitsOptions = {},
@@ -469,9 +413,10 @@ export function buildConversationTurnRenderUnits(
       : create();
   });
   const keptUnits = materializedUnits.filter(shouldKeepRenderUnit);
-  const result = keptUnits.map((unit, index) =>
-    normalizeRenderUnitPosition(unit, index, keptUnits.length, options),
-  );
+  const result = keptUnits.map((unit, index) => {
+    const isLastTurn = index === keptUnits.length - 1;
+    return unit.isLastTurn === isLastTurn ? unit : { ...unit, isLastTurn };
+  });
   cache?.finishBuild(result);
   return result;
 }

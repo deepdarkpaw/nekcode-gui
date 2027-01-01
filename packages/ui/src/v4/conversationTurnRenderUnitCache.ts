@@ -15,6 +15,8 @@ interface CachedTurn {
   rows: readonly ConversationRow[];
   sessionPhase: SessionPhase | undefined;
   nowMs: number | undefined;
+  waitingForInteraction: boolean;
+  waitingSinceMs: number | undefined;
   unit: ConversationTurnRenderUnit;
 }
 
@@ -30,11 +32,16 @@ export class ConversationTurnRenderUnitCache {
   ): ConversationTurnRenderUnit {
     const previous = this.turns.get(input.turnId);
     const nowMs = isRunning ? options.nowMs : undefined;
+    // An interaction can pause or resume the current turn without changing any row.
+    const waitingForInteraction = isRunning && options.waitingForInteraction === true;
+    const waitingSinceMs = isRunning ? options.waitingSinceMs : undefined;
     if (
       previous &&
       previous.header === input.header &&
       previous.sessionPhase === options.sessionPhase &&
       previous.nowMs === nowMs &&
+      previous.waitingForInteraction === waitingForInteraction &&
+      previous.waitingSinceMs === waitingSinceMs &&
       previous.rows.length === input.orderedRows.length &&
       previous.rows.every((row, index) => row === input.orderedRows[index])
     ) {
@@ -46,6 +53,8 @@ export class ConversationTurnRenderUnitCache {
       rows: input.orderedRows,
       sessionPhase: options.sessionPhase,
       nowMs,
+      waitingForInteraction,
+      waitingSinceMs,
       unit,
     });
     return unit;

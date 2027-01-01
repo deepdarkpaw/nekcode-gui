@@ -406,6 +406,74 @@ it("W2A-PURE-QA: pure question and answer has no empty work divider", () => {
   expect(ui.container.querySelector("[data-conversation-work-divider]")).toBeNull();
 });
 
+it("keeps live work visible until the turn finishes, then folds only the process", () => {
+  const steps = [reasoning(3), assistantTextRow(4), readTool(5, "/project/download.go")];
+  const ui = render(view(mainTurnRows(1, steps, true)), { wrapper });
+  const divider = () => ui.container.querySelector("[data-conversation-work-divider]")!;
+  const trigger = () => divider().querySelector("button");
+  expect(divider().textContent).toContain("工作中");
+  expect(trigger()).toBeNull();
+  expect(screen.getByText("download.go")).toBeTruthy();
+
+  const reply = { ...assistantTextRow(6), text: "最终回复" };
+  ui.rerender(view(mainTurnRows(1, [...steps, { ...reply, state: "streaming" }], true)));
+  const answer = ui.container.querySelector('[data-row-id="6"]');
+  expect(answer).toBeTruthy();
+  ui.rerender(view(mainTurnRows(1, [...steps, reply], true)));
+  expect(trigger()).toBeNull();
+  expect(screen.getByText("download.go")).toBeTruthy();
+
+  const done = mainTurnRows(1, [...steps, reply]);
+  ui.rerender(view(done));
+  expect(trigger()?.textContent).toContain("已工作");
+  expect(trigger()?.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("download.go")).toBeNull();
+  expect(ui.container.querySelector('[data-row-id="6"]')).toBe(answer);
+  expect(screen.getByText("最终回复")).toBeTruthy();
+  fireEvent.click(trigger()!);
+  expect(screen.getByText("download.go")).toBeTruthy();
+  ui.unmount();
+  render(view(done), { wrapper });
+  expect(screen.getByText("download.go")).toBeTruthy();
+});
+
+it("a saved closed history cannot hide the same turn while it is running or waiting", () => {
+  const work = [readTool(3, "/project/store.go"), assistantTextRow(4)];
+  const ui = render(view(mainTurnRows(1, work)), { wrapper });
+  const trigger = ui.container.querySelector<HTMLButtonElement>(
+    "[data-conversation-work-divider] button",
+  )!;
+  fireEvent.click(trigger);
+  fireEvent.click(trigger);
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  ui.unmount();
+  const rows = mainTurnRows(1, work, true);
+  const live = render(view(rows), { wrapper });
+  expect(screen.getByText("store.go")).toBeTruthy();
+  const [waiting] = buildConversationTurnRenderUnits(rows, {
+    waitingForInteraction: true,
+    waitingSinceMs: 4000,
+  });
+  live.rerender(<ConversationTurnGroup unit={waiting!} context={context} />);
+  expect(screen.getByText(/等待你的回复/)).toBeTruthy();
+  expect(screen.getByText("store.go")).toBeTruthy();
+  expect(live.container.querySelector("[data-conversation-work-divider] button")).toBeNull();
+});
+
+it.each(["failed", "completedInterrupted"] as const)(
+  "keeps %s work visible alongside a partial reply",
+  (state) => {
+    const rows = mainTurnRows(1, [readTool(3, "/project/store.go"), assistantTextRow(4)]);
+    const ui = render(
+      view(rows.map((row) => (row.kind === "turnHeader" ? { ...row, state } : row))),
+      { wrapper },
+    );
+    expect(screen.getByText("store.go")).toBeTruthy();
+    const trigger = ui.container.querySelector("[data-conversation-work-divider] button");
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+  },
+);
+
 it("W2A-DOM-1: completion keeps the streaming assistant row container", () => {
   const runningRows = mainTurnRows(
     22_500,

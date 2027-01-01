@@ -134,6 +134,18 @@ describe("conversation turn render cache", () => {
     expect(unit.workStatus?.durationMs).toBe(1_500);
   });
 
+  it("does not fold work or turn completed history into waiting when interaction state changes", () => {
+    const build = fixture();
+    const rows = [...turn(0), ...turn(1, true)];
+    const running = build(rows);
+    const waiting = build(rows, { waitingForInteraction: true, waitingSinceMs: 2500 });
+    expect(waiting[0]).toBe(running[0]);
+    expect(waiting[0]?.workStatus?.state).toBe("completed");
+    expect(waiting[1]?.workStatus?.state).toBe("waiting");
+    expect(waiting[1]?.assistantHistoryDefaultOpen).toBe(true);
+    expect(build(rows)[1]?.workStatus?.state).toBe("running");
+  });
+
   it("updates running durations without invalidating completed turns", () => {
     const build = fixture();
     const rows = [...turn(0), ...turn(1, true)];
@@ -251,6 +263,10 @@ describe("conversation turn render cache", () => {
     const before = build(fixtureRows, { nowMs: 1000 });
     const after = build(fixtureRows, { nowMs: 2000 });
     expect(after[0]?.workSegments).toHaveLength(2);
+    expect(after[0]?.workSegments?.map((segment) => segment.assistantHistoryDefaultOpen)).toEqual([
+      true,
+      true,
+    ]);
     expect(after[0]?.workSegments?.[0]?.workStatus?.durationMs).toBe(500);
     expect(after[0]?.workSegments?.[1]?.workStatus?.durationMs).toBe(1500);
     expect(after[0]).not.toBe(before[0]);

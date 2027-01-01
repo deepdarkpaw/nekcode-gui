@@ -75,7 +75,11 @@ it.each([true, false])(
     expect(!!container.querySelector("[data-local-working]")).toBe(rowFirst);
     rerender(timeline([header, row], null));
     assertPair();
-    expect(container.querySelector("[data-conversation-work-divider] button")).not.toBeNull();
+    // The real running header takes over the timer, not a toggle for an empty work history.
+    expect(container.querySelector("[data-conversation-work-divider]")?.textContent).toContain(
+      "工作中",
+    );
+    expect(container.querySelector("[data-conversation-work-divider] button")).toBeNull();
     expect(container.querySelector("[data-local-working]")).toBeNull();
   },
 );

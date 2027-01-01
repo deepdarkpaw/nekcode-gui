@@ -25,25 +25,6 @@ export interface ConversationTurnWorkSegment {
   workStatus?: ConversationTurnWorkStatus;
 }
 
-export function resolveConversationTurnHistoryDefaultOpen(options: {
-  timelineOnly: boolean;
-  forceOpenHistory: boolean;
-  isLastTurn: boolean;
-  segmentCount: number;
-  latestAssistantTextRow?: AssistantTextRow;
-  segmentWorkStatus?: ConversationTurnWorkStatus;
-  segmentAssistantWorkRows: readonly AssistantWorkRow[];
-}): boolean {
-  return (
-    !options.timelineOnly &&
-    (options.forceOpenHistory ||
-      (options.isLastTurn && options.segmentWorkStatus?.state === "running") ||
-      (options.segmentCount === 1 &&
-        options.latestAssistantTextRow === undefined &&
-        options.segmentAssistantWorkRows.length > 0))
-  );
-}
-
 export function resolveConversationTurnWorkStatus(
   header: TurnHeaderRow | undefined,
   workRows: readonly AssistantWorkRow[],
@@ -60,13 +41,14 @@ export function resolveConversationTurnWorkStatus(
     (header?.executionKind === "agent" ? durationMs !== undefined : (durationMs ?? 0) > 0);
   if (!hasWork) return undefined;
   return {
-    state: isWaitingForInteraction
-      ? "waiting"
-      : isRunning
-        ? "running"
-        : isInterrupted
-          ? "interrupted"
-          : "completed",
+    state:
+      isRunning && isWaitingForInteraction
+        ? "waiting"
+        : isRunning
+          ? "running"
+          : isInterrupted
+            ? "interrupted"
+            : "completed",
     ...(durationMs !== undefined ? { durationMs } : {}),
     ...(isRunning && (startedAt ?? header?.startedAt) !== undefined
       ? { startedAt: startedAt ?? header?.startedAt }
@@ -179,7 +161,6 @@ export function buildConversationTurnWorkSegments(options: {
   assistantTailRows: readonly AssistantWorkRow[];
   latestAssistantTextRow?: AssistantTextRow;
   isRunning: boolean;
-  isLastTurn: boolean;
   isInterrupted: boolean;
   forceOpenHistory: boolean;
   timelineOnly: boolean;
@@ -272,17 +253,13 @@ export function buildConversationTurnWorkSegments(options: {
       assistantWorkRows: segmentAssistantRows,
       assistantHistoryRows: segmentHistoryRows,
       assistantFollowingRows: segmentFollowingRows,
-      assistantHistoryDefaultOpen: resolveConversationTurnHistoryDefaultOpen({
-        timelineOnly: options.timelineOnly,
-        forceOpenHistory: options.forceOpenHistory,
-        isLastTurn: options.isLastTurn,
-        segmentCount: visualDrafts.length,
-        ...(options.latestAssistantTextRow
-          ? { latestAssistantTextRow: options.latestAssistantTextRow }
-          : {}),
-        segmentWorkStatus,
-        segmentAssistantWorkRows: segmentFlowRows,
-      }),
+      // Fold only after the whole turn finishes with an answer. A guide, a pause for input,
+      // or another timeline item after this turn doesn't finish the work.
+      assistantHistoryDefaultOpen:
+        !options.timelineOnly &&
+        (options.isRunning ||
+          options.forceOpenHistory ||
+          (!options.latestAssistantTextRow && segmentHistoryRows.length > 0)),
       ...(segmentWorkStatus ? { workStatus: segmentWorkStatus } : {}),
     };
   });

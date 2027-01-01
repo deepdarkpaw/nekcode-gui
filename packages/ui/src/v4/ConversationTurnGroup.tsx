@@ -1,15 +1,6 @@
 /* eslint-disable max-lines -- turn group 需要在同一处维护普通 assistant 与后台结果的严格行序，拆分会重复 actions/preview/tail 协议。 */
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
-import {
-  Fragment,
-  memo,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { Fragment, memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import {
   TID_CHAT_ASSISTANT_HISTORY_CONTENT,
@@ -61,7 +52,7 @@ import { ConversationAgentToolCallRow } from "@/v4/ConversationAgentToolCallRow.
 import { ConversationFileSummaryPanel } from "@/v4/ConversationFileSummaryPanel.js";
 import { ConversationAssistantTextActions } from "@/v4/ConversationRowView.js";
 import type { EditWorkspaceRewindAvailability } from "@/v4/ConversationRowView.js";
-import { useFoldStore } from "@/lib/foldState.js";
+import { useFoldState } from "@/lib/foldState.js";
 import type { ConversationRowRenderContext } from "@/v4/conversationRowContext.js";
 import type {
   AssistantWorkRow,
@@ -332,7 +323,8 @@ function AssistantHistoryStatus({
   open,
 }: {
   segment: ConversationTurnWorkSegment;
-  open: boolean;
+  /** Only finished work with a history section can be toggled. */
+  open?: boolean;
 }) {
   const { intl, locale } = useZCodeIntl();
   const durationLabel = formatConversationWorkDuration(
@@ -354,6 +346,13 @@ function AssistantHistoryStatus({
             ? intl.formatMessage({ id: "chat.history.workedFor" }, { duration: durationLabel })
             : intl.formatMessage({ id: "chat.history.worked" });
 
+  if (open === undefined) {
+    return (
+      <ConversationWorkDivider>
+        <span className="truncate">{label}</span>
+      </ConversationWorkDivider>
+    );
+  }
   return (
     <ConversationWorkDivider>
       <CollapsibleTrigger asChild>
@@ -379,6 +378,7 @@ function AssistantHistoryStatus({
 
 function ConversationWorkSegmentFlow({
   segment,
+  turnRunning,
   context,
   onFork,
   onRetry,
@@ -394,6 +394,7 @@ function ConversationWorkSegmentFlow({
   showEmptyWorkStatus = false,
 }: {
   segment: ConversationTurnWorkSegment;
+  turnRunning: boolean;
   context: ConversationRowRenderContext;
   onFork?: (target: ConversationRowTarget) => void;
   onRetry?: (target: ConversationRowTarget) => void;
@@ -408,32 +409,16 @@ function ConversationWorkSegmentFlow({
   shareSelectionRowId?: number;
   showEmptyWorkStatus?: boolean;
 }) {
-  // 滚出视口的轮次会卸载；用户手动展开或收起的选择记在共用的折叠状态里，滚回来不重置。
+  // 运行中只展示进度，不读取旧的收起选择来隐藏工作。完成后按当前状态推导默认值，
+  // 只有用户手动操作历史时才把选择写入共享折叠记录。
   const historyFoldId = `history:${context.workspaceIdentity ?? context.workspacePath}:${context.sessionId}:${segment.key}`;
-  const [userChoice] = useState(() => useFoldStore.getState().overrides.get(historyFoldId)?.open);
-  const [historyOpen, setHistoryOpen] = useState(userChoice ?? segment.assistantHistoryDefaultOpen);
-  const userInteractedRef = useRef(userChoice !== undefined);
-  const previousDefaultOpenRef = useRef(segment.assistantHistoryDefaultOpen);
-  useEffect(() => {
-    // 新工作段首次产生可见内容时沿用默认展开；完成态只改变提示文案，
-    // 不能把用户刚刚手动折叠/展开的选择改回去。
-    if (
-      segment.assistantHistoryDefaultOpen &&
-      !previousDefaultOpenRef.current &&
-      !userInteractedRef.current
-    ) {
-      setHistoryOpen(true);
-    }
-    previousDefaultOpenRef.current = segment.assistantHistoryDefaultOpen;
-  }, [segment.assistantHistoryDefaultOpen]);
-  const handleHistoryOpenChange = useCallback(
-    (nextOpen: boolean) => {
-      userInteractedRef.current = true;
-      useFoldStore.getState().setOpen(historyFoldId, null, nextOpen);
-      setHistoryOpen(nextOpen);
-    },
-    [historyFoldId],
+  const [historyOpen, setHistoryOpen] = useFoldState(
+    historyFoldId,
+    null,
+    segment.assistantHistoryDefaultOpen,
   );
+  const canFold = !turnRunning && segment.assistantHistoryRows.length > 0;
+  const open = !canFold || historyOpen;
 
   // 正式回答的 assistantText 不能单独制造空“已工作”分割线；真正工具/思考
   // 工作仍保留 status（供计时与兼容调用），这里只决定是否绘制 divider。
@@ -441,19 +426,22 @@ function ConversationWorkSegmentFlow({
   const hasNoAssistantText = segment.assistantWorkRows.every((row) => row.kind !== "assistantText");
   const shouldShowHistoryStatus =
     segment.workStatus !== undefined &&
-    (hasVisibleWork ||
+    (canFold ||
+      hasVisibleWork ||
       showEmptyWorkStatus ||
       (segment.workStatus.state === "running" && hasNoAssistantText));
   const firstAssistantFlowItemIndex = segment.flowItems.findIndex(
     (item) => item.kind !== "userInput",
   );
   let historyChunkIndex = 0;
-  const open = historyOpen;
+  const status = shouldShowHistoryStatus ? (
+    <AssistantHistoryStatus segment={segment} open={canFold ? open : undefined} />
+  ) : null;
 
   return (
     <Collapsible
       open={open}
-      onOpenChange={handleHistoryOpenChange}
+      onOpenChange={canFold ? setHistoryOpen : undefined}
       // 外层 flex gap 不属于 Radix 测量的 content 高度，收起到 0 后会在
       // display:none 的最后一帧再少 20px。普通兄弟用外边距保持原盒模型，history
       // 的间距则放进动画层。
@@ -465,7 +453,6 @@ function ConversationWorkSegmentFlow({
           segment.workStatus?.state === "running" &&
           index === segment.flowItems.length - 1 &&
           (item.kind === "assistantHistory" || item.kind === "assistantWork");
-        const showHistoryStatus = shouldShowHistoryStatus && index === firstAssistantFlowItemIndex;
         const itemKey =
           item.kind === "userInput" || item.kind === "assistantText"
             ? `${item.kind}:${item.row.rowId}`
@@ -531,14 +518,12 @@ function ConversationWorkSegmentFlow({
 
         return (
           <Fragment key={itemKey}>
-            {showHistoryStatus ? <AssistantHistoryStatus segment={segment} open={open} /> : null}
+            {index === firstAssistantFlowItemIndex ? status : null}
             {content}
           </Fragment>
         );
       })}
-      {shouldShowHistoryStatus && firstAssistantFlowItemIndex < 0 ? (
-        <AssistantHistoryStatus segment={segment} open={open} />
-      ) : null}
+      {firstAssistantFlowItemIndex < 0 ? status : null}
     </Collapsible>
   );
 }
@@ -651,6 +636,7 @@ function ConversationTurnFlow({
         <ConversationWorkSegmentFlow
           key={segment.key}
           segment={segment}
+          turnRunning={unit.isRunning}
           context={context}
           onFork={onFork}
           onRetry={onRetry}
