@@ -1,4 +1,5 @@
-import { buildSshConnectionKey, type RemoteTarget } from "@zcode/shared";
+import { randomUUID } from "node:crypto";
+import { buildSshConnectionKey, type HelloAckMessage, type RemoteTarget } from "@zcode/shared";
 import type { RemoteConnectionStatusEvent } from "@zcode/shared/nek-protocol";
 import {
   RemoteReconnectStateMachine,
@@ -18,14 +19,20 @@ export async function createReconnectingRemoteConnection<TServices, TCapabilitie
   target: RemoteTarget;
   signal: AbortSignal;
   backoffSeconds: readonly number[];
-  connect(signal: AbortSignal): Promise<WindowRemoteConnectionHandle<TServices, TCapabilities>>;
+  connect(
+    signal: AbortSignal,
+    sshLease?: HelloAckMessage["sshLease"],
+  ): Promise<WindowRemoteConnectionHandle<TServices, TCapabilities>>;
   emit(event: RemoteConnectionStatusEvent): void;
   attachReconnectAdapter(connectionId: string, adapter: RemoteReconnectControls): () => void;
   clock?: ReconnectClock;
 }): Promise<WindowRemoteConnectionHandle<TServices, TCapabilities>> {
   if (options.target.kind !== "ssh") return options.connect(options.signal);
   const connectionId = buildSshConnectionKey(options.target);
-  let current = await options.connect(options.signal);
+  // A second window can use exactly the same connectionId. Only the last admitted
+  // transport in this instance is ours to retire, even after failed/cancelled attempts.
+  let leaseId = randomUUID();
+  let current = await options.connect(options.signal, { id: leaseId });
   let available = true;
   let disposed = false;
   let attemptController: AbortController | undefined;
@@ -58,11 +65,13 @@ export async function createReconnectingRemoteConnection<TServices, TCapabilitie
         if (retirement === retiring) retirement = undefined;
       }
       if (disposed || controller.signal.aborted) throw new Error("remote reconnect cancelled");
-      const candidate = await options.connect(controller.signal);
+      const id = randomUUID();
+      const candidate = await options.connect(controller.signal, { id, previousId: leaseId });
       if (disposed || controller.signal.aborted) {
         await candidate.dispose();
         throw new Error("remote reconnect cancelled");
       }
+      leaseId = id;
       current = candidate;
       available = true;
       subscribe();

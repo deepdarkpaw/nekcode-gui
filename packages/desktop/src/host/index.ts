@@ -816,6 +816,7 @@ async function createWindowRemoteConnectionHandle(params: {
   target: RemoteTarget;
   remoteAssets: RemoteAssetDirs;
   signal: AbortSignal;
+  sshLease?: ConnectOptions["sshLease"];
 }): Promise<WindowRemoteConnectionHandle<ServiceCollection, HostRemoteConnectionCapabilities>> {
   if (!activeServices) throw new Error("Local Host services are not initialized.");
   if (params.signal.aborted) {
@@ -836,6 +837,7 @@ async function createWindowRemoteConnectionHandle(params: {
     await resolveDesktopRemoteRuntimeNetwork(params.target),
     (exitCode) => notifyClose({ exitCode, signal: null }),
     params.target.kind === "ssh" ? params.signal : undefined,
+    params.sshLease,
   );
 
   if (params.signal.aborted) {
@@ -941,8 +943,8 @@ const windowRemoteConnectionRegistry = createWindowRemoteConnectionRegistry<
   HostRemoteConnectionCapabilities
 >({
   connect: (request) =>
-    reconnectRemote(request, (signal) =>
-      createWindowRemoteConnectionHandle({ ...request, signal }),
+    reconnectRemote(request, (signal, sshLease) =>
+      createWindowRemoteConnectionHandle({ ...request, signal, sshLease }),
     ),
   createId: randomUUID,
   releaseWorkspace: async (services, context) => {

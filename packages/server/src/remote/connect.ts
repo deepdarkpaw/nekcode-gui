@@ -1,4 +1,5 @@
-import { safeLogArgs } from "@zcode/shared";
+import { randomUUID } from "node:crypto";
+import { safeLogArgs, type HelloAckMessage } from "@zcode/shared";
 import { helloMessageSchema as rpcHelloSchema } from "@zcode/shared/zcode-protocol-v4";
 import { createRemoteDiagnosticConsumer } from "./diagnosticStream.js";
 import { SocketProtocol, ChannelClient } from "@zcode/rpc";
@@ -17,7 +18,7 @@ import {
 } from "@zcode/shared";
 import type { IRemoteBackend } from "./backend.js";
 import { wrapStdioStream } from "./stdio-socket.js";
-import { performHandshake } from "./handshake.js";
+import { performHandshake, startSshHeartbeat } from "./handshake.js";
 import { deployServer, type DeployOptions } from "./deploy.js";
 import { REMOTE_NODE_PATH, REMOTE_SERVER_PATH } from "./remoteAssetDeployDecision.js";
 import { assertSupportedRemoteEnvironment } from "@zcode/server/remote/remotePlatformSupport.js";
@@ -29,6 +30,8 @@ const BACKEND_DISCONNECT_EXIT_CODE = -1;
 export interface ConnectOptions extends DeployOptions {
   /** Client identifier for handshake */
   clientId?: string;
+  /** Issued by the physical connection owner, never forwarded from the renderer. */
+  sshLease?: HelloAckMessage["sshLease"];
   /** Handshake timeout in ms (default: 10000) */
   handshakeTimeout?: number;
   rpcInitializeTimeout?: number;
@@ -255,8 +258,9 @@ async function connectRemoteUnchecked(
     backendDisconnectDisposable?.dispose();
   };
   log("performing handshake...");
+  const sshLease = backend.kind === "ssh" ? (options?.sshLease ?? { id: randomUUID() }) : undefined;
   const { hello, remaining } = await stage(
-    performHandshake(stream, clientId, options?.handshakeTimeout),
+    performHandshake(stream, clientId, options?.handshakeTimeout, sshLease),
     "handshake",
   ).catch((error) => {
     cleanupStartup();
@@ -311,7 +315,14 @@ async function connectRemoteUnchecked(
     throw error;
   }
   releaseStartup();
+  const heartbeat =
+    sshLease &&
+    startSshHeartbeat(protocol, (error) => {
+      log("SSH heartbeat failed", error);
+      disconnect(BACKEND_DISCONNECT_EXIT_CODE);
+    });
   publishClose = (code) => {
+    clearInterval(heartbeat);
     client.dispose(new Error(`Remote RPC connection closed (${code})`));
     protocol.dispose();
     if (!disposalStarted) options?.onDidRemoteClose?.({ code });
@@ -319,10 +330,9 @@ async function connectRemoteUnchecked(
   let backendDisposed = false;
   let disposeAndWaitInFlight: Promise<void> | null = null;
   const beginDisposal = () => {
-    if (disposalStarted) {
-      return;
-    }
+    if (disposalStarted) return;
     disposalStarted = true;
+    clearInterval(heartbeat);
     socketClose.dispose();
     backendDisconnectDisposable?.dispose();
     client.dispose();

@@ -1,8 +1,24 @@
+import type { SocketProtocol } from "@zcode/rpc";
 import type { HelloMessage, HelloAckMessage } from "@zcode/shared";
 import { ZCODE_VERSION, formatZodError, helloMessageSchema } from "@zcode/shared";
 import type { StdioStream } from "./backend.js";
 
 const MAX_HANDSHAKE_DIAGNOSTIC_CHARS = 2048;
+
+// ssh2's keepalives end at sshd, not at the gui-server holding nek's session processes.
+const SSH_LEASE_HEARTBEAT_MS = 10_000;
+export const SSH_LEASE_TIMEOUT_MS = 45_000;
+
+/** Use the framed write queue so a heartbeat can never split an upload. */
+export function startSshHeartbeat(protocol: SocketProtocol, onFailure: (error: unknown) => void) {
+  return setInterval(() => {
+    try {
+      protocol.sendKeepAlive();
+    } catch (error) {
+      onFailure(error);
+    }
+  }, SSH_LEASE_HEARTBEAT_MS).unref();
+}
 
 export interface HandshakeResult {
   hello: HelloMessage;
@@ -21,6 +37,7 @@ export function performHandshake(
   stream: StdioStream,
   clientId: string,
   timeoutMs = 10_000,
+  sshLease?: HelloAckMessage["sshLease"],
 ): Promise<HandshakeResult> {
   return new Promise((resolve, reject) => {
     let buffer = Buffer.alloc(0);
@@ -84,6 +101,7 @@ export function performHandshake(
               type: "zcode-hello-ack",
               version: ZCODE_VERSION,
               clientId,
+              sshLease,
             };
             try {
               stream.stdin.write(JSON.stringify(ack) + "\n");

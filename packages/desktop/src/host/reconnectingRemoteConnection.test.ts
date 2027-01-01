@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Event, ProxyChannel } from "@zcode/rpc";
 import { ITerminalService, ServiceCollection } from "@zcode/services";
 import { disposeServiceResourcesAndWait } from "@zcode/services/node";
-import { buildSshRemoteHostKey, type RemoteTarget } from "@zcode/shared";
+import { buildSshRemoteHostKey, type HelloAckMessage, type RemoteTarget } from "@zcode/shared";
 import type { RemoteConnectionStatusEvent } from "@zcode/shared/nek-protocol";
 import type { ReconnectClock } from "@zcode/server/remote/reconnectStateMachine.js";
 import {
@@ -70,13 +70,15 @@ async function setup(connects: Array<() => Promise<FakeHandle>>) {
   const clock = new FakeClock();
   const events: RemoteConnectionStatusEvent[] = [];
   const adapters = new Map<string, RemoteReconnectControls>();
+  const leases: HelloAckMessage["sshLease"][] = [];
   let calls = 0;
   const connection = await createReconnectingRemoteConnection<string, never>({
     target,
     signal: new AbortController().signal,
     backoffSeconds: [1, 2],
     clock,
-    connect: async () => {
+    connect: async (_signal, lease) => {
+      leases.push(lease);
       const next = connects[calls];
       calls += 1;
       if (!next) throw new Error("no more connections");
@@ -88,7 +90,7 @@ async function setup(connects: Array<() => Promise<FakeHandle>>) {
       return () => adapters.delete(connectionId);
     },
   });
-  return { clock, events, adapters, connection, calls: () => calls };
+  return { clock, events, adapters, connection, leases, calls: () => calls };
 }
 
 describe("createReconnectingRemoteConnection", () => {
@@ -113,6 +115,34 @@ describe("createReconnectingRemoteConnection", () => {
     await clock.advance(1000);
     expect(connection.services).toBe("second");
     expect(events.at(-1)).toMatchObject({ kind: "connected", connectionId });
+  });
+
+  it("retires only the last admitted SSH transport in this window, never a failed attempt", async () => {
+    const first = fakeHandle("first");
+    const second = fakeHandle("second");
+    const a = await setup([
+      async () => first,
+      async () => {
+        throw new Error("handshake failed");
+      },
+      async () => second,
+      async () => fakeHandle("third"),
+    ]);
+    const b = await setup([async () => fakeHandle("other window")]);
+    first.close();
+    await a.clock.advance(1000);
+    await a.clock.advance(2000);
+    second.close();
+    await a.clock.advance(1000);
+    expect(a.leases.map((lease) => lease?.previousId)).toEqual([
+      undefined,
+      a.leases[0]?.id,
+      a.leases[0]?.id,
+      a.leases[2]?.id,
+    ]);
+    expect(new Set([...a.leases, ...b.leases].map((lease) => lease?.id)).size).toBe(5);
+    expect(b.leases[0]?.previousId).toBeUndefined();
+    await Promise.all([a.connection.dispose(), b.connection.dispose()]);
   });
 
   it("reconnects without asking the dead SSH service proxy to dispose itself", async () => {

@@ -1,4 +1,6 @@
 import type { Readable } from "node:stream";
+import { SSH_LEASE_TIMEOUT_MS } from "./remote/handshake.js";
+import type { SshLease } from "./sshLease.js";
 
 const TERMINATION_SIGNALS = ["SIGHUP", "SIGTERM", "SIGINT"] as const;
 const DEFAULT_RPC_STOP_TIMEOUT_MS = 1_000;
@@ -12,6 +14,7 @@ interface StdioProcessSignalSource {
 
 interface StdioProcessLifecycleOptions {
   stdin: Readable;
+  sshLease?: SshLease;
   signalSource: StdioProcessSignalSource;
   log: (...args: unknown[]) => void;
   stopRpc: () => Promise<void>;
@@ -23,7 +26,7 @@ interface StdioProcessLifecycleOptions {
 }
 
 export function registerStdioProcessLifecycle(options: StdioProcessLifecycleOptions): void {
-  const { stdin, signalSource, log, stopRpc, dispose, exit } = options;
+  const { stdin, sshLease, signalSource, log, stopRpc, dispose, exit } = options;
   const rpcStopTimeoutMs = Math.max(
     options.rpcStopTimeoutMs ?? options.shutdownTimeoutMs ?? DEFAULT_RPC_STOP_TIMEOUT_MS,
     0,
@@ -36,6 +39,8 @@ export function registerStdioProcessLifecycle(options: StdioProcessLifecycleOpti
   );
   let shutdownStarted = false;
   let requestedExitCode = 0;
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+  const renew = () => expiry?.refresh();
 
   const requestShutdown = (exitCode: number): void => {
     requestedExitCode = Math.max(requestedExitCode, exitCode);
@@ -43,6 +48,8 @@ export function registerStdioProcessLifecycle(options: StdioProcessLifecycleOpti
       return;
     }
     shutdownStarted = true;
+    clearTimeout(expiry);
+    stdin.off("data", renew);
 
     void (async () => {
       const runPhase = async (
@@ -52,58 +59,69 @@ export function registerStdioProcessLifecycle(options: StdioProcessLifecycleOpti
         timeoutMs: number,
       ): Promise<boolean> => {
         let timeout: ReturnType<typeof setTimeout> | undefined;
-        const operationResult = operation().then(
-          () => ({ kind: "completed" as const }),
-          (error: unknown) => ({ kind: "failed" as const, error }),
-        );
-        const timedOut = new Promise<{ kind: "timed-out" }>((resolve) => {
+        const deadline = new Promise<boolean>((resolve) => {
           // timer 不能 unref，否则外部 Promise 永久 pending 时它无法独立保证收口。
-          timeout = setTimeout(() => resolve({ kind: "timed-out" }), timeoutMs);
+          timeout = setTimeout(() => resolve(false), timeoutMs);
         });
-        const result = await Promise.race([operationResult, timedOut]);
-        if (timeout) {
+        try {
+          // stopRpc also detaches listeners synchronously; a throw must not skip nek cleanup.
+          const completed = await Promise.race([operation().then(() => true), deadline]);
+          if (!completed) log("stdio shutdown timed out", { phase, timeoutMs });
+          return completed;
+        } catch (error) {
+          log(failureMessage, error);
+          return false;
+        } finally {
           clearTimeout(timeout);
         }
-        if (result.kind === "timed-out") {
-          log("stdio shutdown timed out", { phase, timeoutMs });
-          return false;
-        }
-        if (result.kind === "failed") {
-          log(failureMessage, result.error);
-          return false;
-        }
-        return true;
       };
 
       // 整个 cleanup 不能只设一个 race；stopRpc 一旦超时就直接 exit，
       // service dispose 永远没有机会关闭 Agent 子进程。两个外部异步边界必须各自有界并独立推进。
-      if (
-        !(await runPhase("rpc-stop", stopRpc, "stdio shutdown RPC stop failed", rpcStopTimeoutMs))
-      ) {
-        requestedExitCode = 1;
-      }
-      if (
-        !(await runPhase(
-          "service-dispose",
-          dispose,
-          "stdio shutdown cleanup failed",
-          serviceDisposeTimeoutMs,
-        ))
-      ) {
-        requestedExitCode = 1;
-      }
+      const stopped = await runPhase(
+        "rpc-stop",
+        stopRpc,
+        "stdio shutdown RPC stop failed",
+        rpcStopTimeoutMs,
+      );
+      const cleaned = await runPhase(
+        "service-dispose",
+        dispose,
+        "stdio shutdown cleanup failed",
+        serviceDisposeTimeoutMs,
+      );
+      if (!stopped || !cleaned) requestedExitCode = 1;
+      sshLease?.release(stopped && cleaned);
       log("stdio shutdown completed", { exitCode: requestedExitCode });
       exit(requestedExitCode);
     })();
   };
 
-  // 远程项目静置时可能长时间没有 client->server RPC 输入，但窗口仍然打开。
-  // 不能再按空闲时间主动退出；只在 stdio 明确关闭或报错时结束远端 server，
-  // 让远程连接生命周期跟随用户关闭项目/应用或底层 SSH 断连。
-  stdin.on("end", () => {
+  // Only an SSH peer that promised heartbeats has a deadline. Ordinary RPC chunks also
+  // prove liveness while a large upload is ahead of the next heartbeat in the queue.
+  if (sshLease) {
+    expiry = setTimeout(() => {
+      log("SSH heartbeat expired, shutting down");
+      requestShutdown(1);
+    }, SSH_LEASE_TIMEOUT_MS);
+    stdin.on("data", renew);
+    const retire = () => {
+      const reason = sshLease.retired.reason;
+      log("SSH transport retired, shutting down", reason);
+      requestShutdown(reason instanceof Error ? 1 : 0);
+    };
+    if (sshLease.retired.aborted) retire();
+    else sshLease.retired.addEventListener("abort", retire, { once: true });
+  }
+  const inputClosed = () => {
+    if (shutdownStarted) return;
     log("stdin closed, shutting down");
     requestShutdown(0);
-  });
+  };
+  stdin.once("end", inputClosed);
+  // A broken stdout can destroy stdin without emitting end.
+  stdin.once("close", inputClosed);
+  if (stdin.destroyed || stdin.readableEnded) inputClosed();
   stdin.on("error", (error) => {
     log("stdin error, shutting down", error);
     requestShutdown(1);

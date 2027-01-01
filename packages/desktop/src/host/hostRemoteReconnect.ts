@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { remoteDesktopMessageSchema, type RemoteTarget } from "@zcode/shared";
+import { remoteDesktopMessageSchema, type HelloAckMessage, type RemoteTarget } from "@zcode/shared";
 import { loadGuiRuntimeConfig } from "../../../services/src/nek-agent/guiRuntimeConfigLoader.js";
 import {
   createReconnectingRemoteConnection,
@@ -36,6 +36,7 @@ export function createHostRemoteReconnect(
     request: { target: RemoteTarget; signal: AbortSignal },
     connect: (
       signal: AbortSignal,
+      sshLease?: HelloAckMessage["sshLease"],
     ) => Promise<WindowRemoteConnectionHandle<TServices, TCapabilities>>,
   ) => {
     const config = await loaded;

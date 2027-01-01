@@ -8,6 +8,7 @@ import {
   helloAckMessageSchema,
 } from "@zcode/shared";
 import type { HelloMessage, HelloAckMessage } from "@zcode/shared";
+import { claimSshLease } from "./sshLease.js";
 import { createStdioServer } from "./stdio.js";
 import { registerStdioProcessLifecycle } from "./stdio-lifecycle.js";
 import { createStdioServices } from "./stdioServices.js";
@@ -50,6 +51,9 @@ async function main() {
   const ack = await waitForAck();
   log(`client connected: ${ack.clientId} (v${ack.version})`);
 
+  // Don't advertise Initialize while our previous gui-server can still own writable sessions.
+  const sshLease = ack.sshLease ? await claimSshLease(ack.sshLease) : undefined;
+
   // Phase 3: Initialize services and start stdio RPC server
   const guiRuntimeConfig = await loadHostGuiRuntimeConfig(log);
   const { authorityModeParseResult, services } = createStdioServices({
@@ -64,6 +68,7 @@ async function main() {
   const stdioServer = createStdioServer(services);
   registerStdioProcessLifecycle({
     stdin: process.stdin,
+    sshLease,
     signalSource: process,
     log,
     stopRpc: () => stdioServer.stop(),

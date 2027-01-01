@@ -116,6 +116,10 @@ export const helloAckMessageSchema = z.object({
   type: z.literal("zcode-hello-ack"),
   version: z.string(),
   clientId: nonEmptyStringSchema,
+  sshLease: z
+    .object({ id: z.uuidv4(), previousId: z.uuidv4().optional() })
+    .refine(({ id, previousId }) => id !== previousId)
+    .optional(),
 });
 
 export const rendererLogPayloadSchema = z.object({

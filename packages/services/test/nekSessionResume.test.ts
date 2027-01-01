@@ -123,6 +123,29 @@ test("SR-4: a locked disk session is readable but never spawns or admits writes"
   }
 });
 
+test("SR-4: retrying the V4 subscription stays readonly until the RPC holder releases, without replay", async () => {
+  const holder = { pid: 42, hostname: "remote", kind: "rpc" as const, startedAt: entry.timestamp };
+  const h = harness({ lockedBy: holder });
+  try {
+    await h.adapter.subscribeConversationV4(params);
+    await h.adapter.subscribeConversationV4(params);
+    assert.deepEqual((await h.adapter.readNekSession(params)).control.readOnly?.holder, holder);
+    assert.equal(h.sessions.length, 0);
+    h.releaseLock();
+    await h.adapter.subscribeConversationV4(params);
+    assert.equal((await h.adapter.readNekSession(params)).control.readOnly, undefined);
+    assert.equal(h.sessions.length, 1);
+    assert.equal(
+      h.sessions[0]?.commands.some((cmd) => cmd.type === "prompt"),
+      false,
+    );
+    await h.adapter.sendNekConversationCommandV4({ target, envelope: command });
+    assert.equal(h.sessions[0]?.commands.filter((cmd) => cmd.type === "prompt").length, 1);
+  } finally {
+    await h.adapter.dispose();
+  }
+});
+
 test("SR-4: explicit legacy resume rechecks a released lock through the same admission", async () => {
   const h = harness({
     lockedBy: { pid: 42, hostname: "nek-terminal", kind: "tui", startedAt: entry.timestamp },

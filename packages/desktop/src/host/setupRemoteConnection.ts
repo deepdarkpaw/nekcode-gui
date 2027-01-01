@@ -13,6 +13,7 @@ export async function setupRemoteConnection(
   remoteRuntimeNetwork: RemoteRuntimeNetworkOptions | undefined,
   onDidRemoteClose: (exitCode: number) => void,
   signal?: AbortSignal,
+  sshLease?: ConnectOptions["sshLease"],
 ): Promise<RemoteConnection & { backend: IRemoteBackend }> {
   const { createRemoteBackend, connectRemote, pickRemoteRuntimeEnv } =
     await import("@zcode/server/remote");
@@ -21,6 +22,7 @@ export async function setupRemoteConnection(
     ...remoteAssets,
     remoteRuntimeNetwork,
     signal,
+    sshLease,
     appVersion: ZCODE_VERSION,
     remoteRuntimeEnv: pickRemoteRuntimeEnv(process.env),
     onDidRemoteClose: ({ code }) => onDidRemoteClose(code),

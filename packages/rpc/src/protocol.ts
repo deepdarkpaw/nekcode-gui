@@ -253,6 +253,11 @@ export class SocketProtocol implements IMessagePassingProtocol {
     this.writeMessage(new ProtocolMessage(ProtocolMessageType.Regular, 0, 0, buffer));
   }
 
+  /** Framed like all other traffic, but never dispatched as a channel message. */
+  sendKeepAlive(): void {
+    this.writeMessage(new ProtocolMessage(ProtocolMessageType.KeepAlive, 0, 0, VSBuffer.alloc(0)));
+  }
+
   private writeMessage(msg: ProtocolMessage): void {
     this.socket.write(writeProtocolMessage(msg));
   }

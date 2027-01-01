@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
 import { ChannelServer, Emitter, Event, SocketProtocol, VSBuffer } from "@zcode/rpc";
 import { IZCodeAgentService } from "@zcode/services";
@@ -5,7 +6,8 @@ import { V4_WIRE_PROTOCOL_VERSION } from "@zcode/shared/zcode-protocol-v4";
 import { describe, expect, it, vi } from "vitest";
 import type { IRemoteBackend, RemoteDisconnectEvent } from "./backend.js";
 import { connectRemote } from "./connect.js";
-import { performHandshake } from "./handshake.js";
+import { performHandshake, SSH_LEASE_TIMEOUT_MS } from "./handshake.js";
+import { registerStdioProcessLifecycle } from "../stdio-lifecycle.js";
 import { createStdioSocket, wrapStdioStream } from "./stdio-socket.js";
 
 const hello =
@@ -128,6 +130,93 @@ describe("remote RPC admission", () => {
     h.close.fire(1);
     expect(onDidRemoteClose).toHaveBeenCalledTimes(1);
     await connection.disposeAndWait();
+  });
+});
+
+describe("SSH stdio lifetime", () => {
+  function lifecycle(stdin: PassThrough, sshHeartbeat: boolean) {
+    const signalSource = new EventEmitter();
+    const stopRpc = vi.fn(async () => {});
+    const dispose = vi.fn(async () => {});
+    const exit = vi.fn();
+    registerStdioProcessLifecycle({
+      stdin,
+      sshLease: sshHeartbeat
+        ? { retired: new AbortController().signal, release: vi.fn() }
+        : undefined,
+      signalSource,
+      log: vi.fn(),
+      stopRpc,
+      dispose,
+      exit,
+    });
+    return { signalSource, stopRpc, dispose, exit };
+  }
+
+  it("keeps idle SSH alive but releases services once when the network vanishes without EOF", async () => {
+    vi.useFakeTimers();
+    const h = fixture();
+    h.serve("ok");
+    let heartbeat = false;
+    h.stream.stdin.once("data", (ack) => {
+      heartbeat = !!JSON.parse(ack.toString()).sshLease;
+    });
+    try {
+      const connection = await connectRemote(h.backend, { skipDeploy: true });
+      expect(heartbeat).toBe(true);
+      const server = lifecycle(h.stream.stdin, heartbeat);
+      await vi.advanceTimersByTimeAsync(3 * SSH_LEASE_TIMEOUT_MS);
+      expect(server.stopRpc).not.toHaveBeenCalled();
+      await expect(
+        connection.services.zcodeAgentService.helloConversationV4(),
+      ).resolves.toMatchObject({
+        connectionId: "fresh",
+      });
+      // sshd still has an open pipe. Only the desktop has observed the loss.
+      h.lost.fire({ reason: "error" });
+      await vi.advanceTimersByTimeAsync(SSH_LEASE_TIMEOUT_MS);
+      expect(h.stream.stdin.readableEnded).toBe(false);
+      expect(server.exit).toHaveBeenCalledWith(1);
+      server.signalSource.emit("SIGHUP");
+      await connection.disposeAndWait();
+      expect(server.stopRpc).toHaveBeenCalledTimes(1);
+      expect(server.dispose).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not opt other backends into SSH handoff or keepalives", async () => {
+    const h = fixture();
+    h.serve("ok");
+    const writes = vi.spyOn(h.stream.stdin, "write");
+    vi.useFakeTimers();
+    try {
+      const connection = await connectRemote({ ...h.backend, kind: "wsl" }, { skipDeploy: true });
+      expect(JSON.parse(String(writes.mock.calls[0]?.[0]))).not.toHaveProperty("sshLease");
+      writes.mockClear();
+      await vi.advanceTimersByTimeAsync(2 * SSH_LEASE_TIMEOUT_MS);
+      expect(writes).not.toHaveBeenCalled();
+      connection.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not expire unnegotiated idle stdio, but handles destroy without end", async () => {
+    vi.useFakeTimers();
+    try {
+      const stdin = new PassThrough();
+      const server = lifecycle(stdin, false);
+      await vi.advanceTimersByTimeAsync(3 * SSH_LEASE_TIMEOUT_MS);
+      expect(server.stopRpc).not.toHaveBeenCalled();
+      stdin.destroy();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(server.dispose).toHaveBeenCalledTimes(1);
+      expect(server.exit).toHaveBeenCalledWith(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
