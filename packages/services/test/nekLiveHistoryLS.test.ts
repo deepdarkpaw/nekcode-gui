@@ -1023,6 +1023,175 @@ test("TC2: consumed steer before its locator cuts the old turn once even with id
   }
 });
 
+for (const endFirst of [false, true]) {
+  test(`LS4: committed text supplies the missing final batch (${endFirst ? "end" : "locator"} first)`, async () => {
+    const h = await integration();
+    const prefix = "这是正文。";
+    const tail = "尾".repeat(1000);
+    const delta = (text: string) =>
+      h.event({
+        type: "message_update",
+        assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: text },
+      });
+    const end = () => {
+      h.event(
+        { type: "message_update", assistantMessageEvent: { type: "text_end", contentIndex: 0 } },
+        [omit("/assistantMessageEvent/content", "redundant_delta")],
+      );
+      h.event({ type: "message_end", message: { role: "assistant", stopReason: "stop" } }, body);
+    };
+    const answers = () => h.rendered().rows.window.filter((row) => row.kind === "assistantText");
+    try {
+      await h.append(stored("u", null, { role: "user", timestamp: 1, content: "hello" }));
+      h.event({ type: "message_start", message: { role: "user", timestamp: 1 } }, body);
+      h.event({ type: "message_start", message: { role: "assistant", timestamp: 2 } }, body);
+      delta(prefix);
+      await h.stream.drain();
+      h.projector.flushNow();
+      const partial = answers()[0]!;
+      assert.equal(partial.text, prefix);
+      const reads = h.transport.commands.length;
+      if (endFirst) end();
+      await h.append(stored("a", "u", assistant([{ type: "text", text: prefix + tail }])));
+      const paired = answers()[0]!;
+      assert.equal(paired.text.length, prefix.length + tail.length);
+      assert.equal(paired.state, endFirst ? "complete" : "streaming");
+      assert.equal(paired.assistantResponseId, partial.assistantResponseId);
+      assert.equal(paired.createdAt, partial.createdAt);
+      assert.equal(partial.text, prefix, "published partial must stay immutable");
+      if (!endFirst) {
+        delta(tail); // The locator can overtake updates still queued at the producer.
+        end();
+      }
+      h.event({ type: "agent_settled", outcome: "completed" });
+      await h.stream.drain();
+      h.projector.flushNow();
+      assert.equal(h.stream.failed, false);
+      assert.deepEqual(answers(), [{ ...paired, text: prefix + tail, state: "complete" }]);
+      assert.deepEqual(h.rendered().rows.window, h.projector.rows.window);
+      assert.equal(h.frames.filter((frame) => frame.payload.kind === "snapshot").length, 1);
+      assert.deepEqual(
+        h.transport.commands
+          .slice(reads)
+          .map((c) => (c.type === "read_history_page" ? c.view : c.type)),
+        ["target", "summary"],
+      );
+    } finally {
+      await h.close();
+    }
+  });
+}
+
+test("LS4: a late locator corrects only its own blocks without interrupting the next response", async () => {
+  const h = await integration();
+  const start = () =>
+    h.event({ type: "message_start", message: { role: "assistant", timestamp: 1 } }, body);
+  const update = (type: string, contentIndex: number, delta: string) =>
+    h.event({ type: "message_update", assistantMessageEvent: { type, contentIndex, delta } });
+  try {
+    await h.append(stored("u", null, { role: "user", timestamp: 1, content: "hello" }));
+    h.event({ type: "message_start", message: { role: "user", timestamp: 1 } }, body);
+    start();
+    update("thinking_delta", 0, "think");
+    update("text_delta", 1, "draft");
+    h.event({ type: "message_end", message: { role: "assistant", stopReason: "stop" } }, body);
+    start(); // Same timestamp, different response.
+    update("text_delta", 0, "next");
+    await h.stream.drain();
+    h.projector.flushNow();
+    const thought = h.rendered().rows.window.find((row) => row.kind === "reasoning")!;
+    assert.equal(typeof thought.durationMs, "number");
+    await h.append(
+      stored(
+        "a",
+        "u",
+        assistant([
+          { type: "thinking", thinking: "thinking" },
+          { type: "text", text: "final" },
+          { type: "text", text: "!" },
+        ]),
+      ),
+    );
+    update("text_delta", 0, " answer");
+    await h.stream.drain();
+    h.projector.flushNow();
+    const rows = h.rendered().rows.window;
+    const paired = rows.find((row) => row.kind === "reasoning")!;
+    assert.equal(paired.text, "thinking");
+    assert.equal(paired.durationMs, thought.durationMs);
+    const next = rows.find((r) => r.kind === "assistantText" && r.state === "streaming");
+    assert.ok(next?.kind === "assistantText");
+    assert.equal(next.text, "next answer");
+    h.event({ type: "message_end", message: { role: "assistant", stopReason: "stop" } }, body);
+    await h.append(stored("b", "a", assistant([{ type: "text", text: "next answer" }])));
+    assert.deepEqual(
+      h
+        .rendered()
+        .rows.window.filter((r) => r.kind === "assistantText")
+        .map((r) => r.text),
+      ["final", "!", "next answer"],
+    );
+    assert.equal(h.stream.failed, false);
+    assert.deepEqual(h.rendered().rows.window, h.projector.rows.window);
+  } finally {
+    await h.close();
+  }
+});
+
+test("LS4: paired text ignores queued partials without suppressing thinking end or tool updates", async () => {
+  const h = await integration();
+  const update = (assistantMessageEvent: Record<string, unknown>) =>
+    h.event({ type: "message_update", assistantMessageEvent });
+  try {
+    await h.append(stored("u", null, { role: "user", timestamp: 1, content: "hello" }));
+    h.event({ type: "message_start", message: { role: "user", timestamp: 1 } }, body);
+    h.event({ type: "message_start", message: { role: "assistant", timestamp: 1 } }, body);
+    update({ type: "thinking_delta", contentIndex: 0, delta: "ready" });
+    update({ type: "toolcall_start", contentIndex: 1, id: "t", toolName: "read" });
+    const args = { path: "file" };
+    await h.append(
+      stored(
+        "a",
+        "u",
+        assistant(
+          [
+            { type: "thinking", thinking: "ready" },
+            { type: "toolCall", id: "t", name: "read", arguments: args },
+          ],
+          { stopReason: "toolUse" },
+        ),
+      ),
+    );
+    const frames = h.frames.length;
+    update({ type: "start", message: assistant([{ type: "thinking", thinking: "r" }]) });
+    update({ type: "thinking_delta", contentIndex: 0, delta: "ead" });
+    await h.stream.drain();
+    h.projector.flushNow();
+    assert.equal(h.frames.length, frames, "no replay or correction frame for unchanged text");
+    h.event(
+      { type: "message_update", assistantMessageEvent: { type: "thinking_end", contentIndex: 0 } },
+      [omit("/assistantMessageEvent/content", "redundant_delta")],
+    );
+    update({
+      type: "toolcall_delta",
+      contentIndex: 1,
+      delta: JSON.stringify(args),
+      arguments: args,
+    });
+    await h.stream.drain();
+    h.projector.flushNow();
+    const rows = h.rendered().rows.window;
+    const thought = rows.find((row) => row.kind === "reasoning")!;
+    assert.equal(thought.text, "ready");
+    assert.equal(thought.state, "complete");
+    assert.equal(typeof thought.durationMs, "number");
+    assert.deepEqual(rows.find((row) => row.kind === "toolCall")?.input, args);
+    assert.equal(h.stream.failed, false);
+  } finally {
+    await h.close();
+  }
+});
+
 test("LS4/LS8: producer commits before queued text tokens; canonical aliases exist even before ephemeral rows", async () => {
   const h = await integration();
   try {

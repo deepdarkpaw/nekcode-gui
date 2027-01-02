@@ -38,11 +38,13 @@ export class NekHistoryStreamProjection {
   private seeds: Array<
     { role: "user"; turnId: string; headerRowId: number } | { role: "assistant"; id: string }
   > = [];
-  private storedResponse = false;
+  // Before message_start the entire response is seeded. Mid-stream only the committed
+  // text is authoritative; tool argument updates and observed timing still have live owners.
+  private storedResponse?: "seeded" | "text";
   clear(activeResponse?: string): void {
     this.starts = activeResponse ? [{ role: "assistant", key: activeResponse }] : [];
     this.seeds.length = 0;
-    this.storedResponse = false;
+    this.storedResponse = undefined;
   }
 
   /** Returns true only for events whose exact omissions were handled here. */
@@ -85,14 +87,13 @@ export class NekHistoryStreamProjection {
         return true; // No fabricated empty accepted user message.
       }
       const stored = seed?.role === "assistant" ? seed.id : undefined;
-      this.storedResponse = stored !== undefined;
+      this.storedResponse = stored === undefined ? undefined : "seeded";
       ctx.assistantResponseKey = stored === undefined ? key : `entry:${stored}`;
       ctx.assistantErrorKey = stored ?? key;
       ctx.assistantModel = `${message.provider}/${message.model}`;
       ensureTurn(ctx, Number(message.timestamp) || ctx.now());
       return true;
     }
-    if (event.type === "message_update" && this.storedResponse) return true;
     if (event.type === "message_end" && omitted.has("/message")) {
       if (message?.role === "assistant") {
         if (ctx.turn && typeof message.stopReason === "string")
@@ -118,11 +119,12 @@ export class NekHistoryStreamProjection {
         applyAssistantErrorMarker(ctx, message as unknown as NekAssistantMessage);
         ctx.assistantResponseKey = undefined;
         ctx.assistantErrorKey = undefined;
-        this.storedResponse = false;
+        this.storedResponse = undefined;
       }
       return true; // Tool/custom/user bodies are owned by persisted locators.
     }
     if (event.type === "message_update") {
+      if (this.storedResponse === "seeded") return true;
       const update = event.assistantMessageEvent as { type: string; contentIndex: number };
       if (omitted.has("/assistantMessageEvent/content")) {
         if (update.type !== "text_end" && update.type !== "thinking_end")
@@ -142,6 +144,14 @@ export class NekHistoryStreamProjection {
         if (update.type !== "toolcall_end") throw new Error("invalid toolcall omission");
         return true; // Preserve streamed structured arguments/inputText, do not invent {}.
       }
+      // A locator may overtake queued appends or a replacement partial for this response.
+      if (
+        this.storedResponse === "text" &&
+        (update.type === "start" ||
+          update.type.startsWith("text_") ||
+          update.type.startsWith("thinking_"))
+      )
+        return true;
     }
     if (event.type === "compaction_end" && omitted.has("/result")) {
       applyCompactionEnd(
@@ -263,6 +273,11 @@ export class NekHistoryStreamProjection {
       replacements.set(old.rowId, row.rowId);
       merged.set(entity ?? row.rowId, row);
     }
+    const entry = validateHistoryDisplay(target.entry);
+    const assistant =
+      entry.type === "message" && entry.message.role === "assistant" ? entry.message : undefined;
+    const hasFinalBody =
+      assistant && assistant.stopReason !== "pending" && assistant.stopReason !== "deferred";
     for (const row of projected) {
       // A locator proves persistence, not completion. Publish the user immediately, but keep
       // cold replay's synthetic completed header out of every target until message_start.
@@ -271,7 +286,15 @@ export class NekHistoryStreamProjection {
         this.seeds.some((seed) => seed.role === "user" && seed.turnId === row.turnId)
       )
         continue;
-      const old = merged.get(row.entityId ?? row.rowId);
+      const key = row.entityId ?? row.rowId;
+      const old = merged.get(key);
+      if (old && (row.kind === "assistantText" || row.kind === "reasoning")) {
+        // The last partial can miss a batch. Adopt only the body, keeping the live response
+        // identity, timing and lifecycle until message_end (which carries no text).
+        if (hasFinalBody && old.kind === row.kind && old.text !== row.text)
+          merged.set(key, { ...old, text: row.text });
+        continue;
+      }
       const repeatedHeader =
         row.entityId === turn.id || row.entityId === `entry:${turn.header.id}:user`;
       if (
@@ -284,15 +307,9 @@ export class NekHistoryStreamProjection {
           ...old,
           marker: { ...row.marker, ...old.marker, summaryRef: row.marker.summaryRef },
         });
-      else if (
-        !old ||
-        (!repeatedHeader &&
-          row.kind !== "assistantText" &&
-          row.kind !== "reasoning" &&
-          !(target.role === "assistant" && row.kind === "toolCall"))
-      )
+      else if (!old || (!repeatedHeader && !(role === "assistant" && row.kind === "toolCall")))
         merged.set(
-          row.entityId ?? row.rowId,
+          key,
           old?.kind === "toolCall" && row.kind === "toolCall" && old.liveResult
             ? { ...row, liveResult: old.liveResult }
             : row,
@@ -319,10 +336,10 @@ export class NekHistoryStreamProjection {
       if (ctx.store.findRowId(entity) === undefined) source.aliases.delete(alias);
       else ctx.store.bindEntityAlias(alias, entity);
     }
-    const entry = validateHistoryDisplay(target.entry);
     if (entry.type === "message" && entry.message.role === "user") ctx.hasUserInput = true;
-    if (entry.type === "message" && entry.message.role === "assistant") {
-      const assistant = entry.message as NekAssistantMessage;
+    if (assistant) {
+      if (hasFinalBody && assistantKey !== undefined && assistantKey === ctx.assistantResponseKey)
+        this.storedResponse = "text";
       settleFailedAssistantResponse(
         ctx,
         assistant.stopReason,
